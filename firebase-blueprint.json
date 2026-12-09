@@ -1,0 +1,617 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile metadata isolated to the owning user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name for the user.",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address.",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["ownerId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Synced user customization settings (equipped pet avatar, surface theme, and next-study focus pin).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "selectedAvatarId": {
+          "type": "string",
+          "description": "Equipped pet reward ID, 'default', or empty string.",
+          "maxLength": 64
+        },
+        "themeSurface": {
+          "type": "string",
+          "description": "Active surface theme palette ID or empty string.",
+          "maxLength": 40
+        },
+        "nextFocus": {
+          "type": "object",
+          "description": "Next-task focus pin state (dateKey, activeTaskId, dismissedTaskIds)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["ownerId", "selectedAvatarId", "themeSurface", "nextFocus", "createdAt", "updatedAt"]
+    },
+    "DailyState": {
+      "title": "DailyState",
+      "description": "Active day checklist state for study tasks, five fixed prayers, physical activity, and daily review video.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dayLabel": {
+          "type": "string",
+          "description": "Human-readable label for the current active day.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "ISO calendar key YYYY-MM-DD for when this active day began.",
+          "minLength": 10,
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "studyTasks": {
+          "type": "array",
+          "description": "Bounded list of up to 50 daily study tasks, each with optional subject (<= 48 chars), optional isBonus bool, optional plannedMinutes/actualMinutes (>0..1440, decimals allowed e.g. 4.5), optional dual-timer integers (timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits), and up to 20 subtasks (with optional cancelled/isBonus bools and optional plannedMinutes/actualMinutes >0..1440)."
+        },
+        "prayers": {
+          "type": "object",
+          "description": "Fixed five daily Muslim prayers status map (fajr, dhuhr, asr, maghrib, isha)."
+        },
+        "physicalActivity": {
+          "type": "object",
+          "description": "Physical activity completion flag and optional short note."
+        },
+        "reviewVideo": {
+          "type": "object",
+          "description": "Daily review video completion flag and optional short note."
+        },
+        "socialConnections": {
+          "type": "object",
+          "description": "Healthy social connections status map (talkedFiveFriends with optional 0..50 count, and calledFriend)."
+        },
+        "dayNote": {
+          "type": "string",
+          "description": "Optional daily reflection note.",
+          "maxLength": 1500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when state was initialized."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": [
+        "ownerId",
+        "dayLabel",
+        "dateKey",
+        "studyTasks",
+        "prayers",
+        "physicalActivity",
+        "reviewVideo",
+        "socialConnections",
+        "dayNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyRecord": {
+      "title": "DailyRecord",
+      "description": "Archived record created manually when the user presses Start New Day.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dayLabel": {
+          "type": "string",
+          "description": "Human-readable day label.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "YYYY-MM-DD date key for sorting and graphing.",
+          "minLength": 10,
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "studyCompleted": {
+          "type": "number",
+          "description": "Number of completed study tasks."
+        },
+        "studyTotal": {
+          "type": "number",
+          "description": "Total number of study tasks planned."
+        },
+        "prayersCompleted": {
+          "type": "number",
+          "description": "Number of completed prayers out of 5."
+        },
+        "prayersTotal": {
+          "type": "number",
+          "description": "Fixed total of 5 daily prayers."
+        },
+        "physicalDone": {
+          "type": "boolean",
+          "description": "Whether physical activity was completed."
+        },
+        "videoDone": {
+          "type": "boolean",
+          "description": "Whether daily review video was completed."
+        },
+        "friendsTalkedDone": {
+          "type": "boolean",
+          "description": "Whether messaging 5+ friends was completed."
+        },
+        "friendsTalkedCount": {
+          "type": "number",
+          "description": "Exact count of friends messaged (0..50)."
+        },
+        "friendsCalledDone": {
+          "type": "boolean",
+          "description": "Whether calling a friend was completed."
+        },
+        "overallScore": {
+          "type": "number",
+          "description": "Weighted overall completion score from 0 to 150 (with bonus/pace boost)."
+        },
+        "studyTasks": {
+          "type": "array",
+          "description": "Snapshot of study tasks for that day (including optional dual-timer fields timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits)."
+        },
+        "prayers": {
+          "type": "object",
+          "description": "Snapshot of the five prayers status map."
+        },
+        "physicalNote": {
+          "type": "string",
+          "description": "Optional note about physical activity.",
+          "maxLength": 200
+        },
+        "videoNote": {
+          "type": "string",
+          "description": "Optional note about the daily review video.",
+          "maxLength": 200
+        },
+        "friendsTalkedNote": {
+          "type": "string",
+          "description": "Optional note about messaging friends.",
+          "maxLength": 200
+        },
+        "friendsCalledNote": {
+          "type": "string",
+          "description": "Optional note about calling a friend.",
+          "maxLength": 200
+        },
+        "dayNote": {
+          "type": "string",
+          "description": "Optional reflection note for the day.",
+          "maxLength": 1500
+        },
+        "archivedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the day was archived."
+        }
+      },
+      "required": [
+        "ownerId",
+        "dayLabel",
+        "dateKey",
+        "studyCompleted",
+        "studyTotal",
+        "prayersCompleted",
+        "prayersTotal",
+        "physicalDone",
+        "videoDone",
+        "friendsTalkedDone",
+        "friendsCalledDone",
+        "overallScore",
+        "studyTasks",
+        "prayers",
+        "physicalNote",
+        "videoNote",
+        "friendsTalkedNote",
+        "friendsCalledNote",
+        "dayNote",
+        "archivedAt"
+      ]
+    },
+    "StudyTemplate": {
+      "title": "StudyTemplate",
+      "description": "Reusable subject-specific subtask template created by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the template owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Template name (e.g., Arabic Lesson Flow).",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "subject": {
+          "type": "string",
+          "description": "Subject this template belongs to.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "steps": {
+          "type": "array",
+          "description": "Bounded list of 1 to 20 ordered subtask titles."
+        },
+        "stepPlannedMinutes": {
+          "type": "array",
+          "description": "Optional bounded list of target minutes (0..1440, decimals allowed) parallel to steps."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when template was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": ["ownerId", "name", "subject", "steps", "createdAt", "updatedAt"]
+    },
+    "WeeklyScheduleEvent": {
+      "title": "WeeklyScheduleEvent",
+      "description": "Weekly recurring or specific-date priority event scheduled by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the event owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Event or lesson title (e.g., English Lesson).",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subject": {
+          "type": "string",
+          "description": "Subject or category label.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "recurrence": {
+          "type": "string",
+          "description": "Whether the event repeats every week or occurs on a specific date ('weekly' | 'once')."
+        },
+        "dayOfWeek": {
+          "type": "number",
+          "description": "Weekday index 0 (Sunday) through 6 (Saturday)."
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "YYYY-MM-DD date key for one-off events, or empty string for repeating weekly events."
+        },
+        "startTime": {
+          "type": "string",
+          "description": "24-hour HH:MM start time (e.g., 22:00)."
+        },
+        "endTime": {
+          "type": "string",
+          "description": "Optional 24-hour HH:MM end time or empty string."
+        },
+        "priority": {
+          "type": "string",
+          "description": "Priority level ('high' | 'medium' | 'low')."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional short note (<= 200 chars).",
+          "maxLength": 200
+        },
+        "overrides": {
+          "type": "object",
+          "description": "Optional map of up to 60 YYYY-MM-DD per-date exceptions (cancelled bool or single-date startTime/endTime overrides) for repeating weekly lessons."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when event was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "subject",
+        "recurrence",
+        "dayOfWeek",
+        "dateKey",
+        "startTime",
+        "endTime",
+        "priority",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MistakeEntry": {
+      "title": "MistakeEntry",
+      "description": "End-of-day mistake reflection entry with category, lesson learned, and rule not to repeat.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "YYYY-MM-DD calendar date key for the day the mistake occurred.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "category": {
+          "type": "string",
+          "description": "Mistake category identifier ('studying' | 'time-management' | 'focus' | 'energy' | 'exam-strategy' | 'planning' | 'mindset' | 'other')."
+        },
+        "subject": {
+          "type": "string",
+          "description": "Optional subject tag or empty string.",
+          "maxLength": 48
+        },
+        "mistake": {
+          "type": "string",
+          "description": "Detailed description of what went wrong (supports long-form writing up to 20,000 chars).",
+          "maxLength": 20000
+        },
+        "lesson": {
+          "type": "string",
+          "description": "What was learned from this mistake (up to 20,000 chars).",
+          "maxLength": 20000
+        },
+        "avoidRepeat": {
+          "type": "string",
+          "description": "Concrete rule or action not to repeat this mistake (up to 20,000 chars).",
+          "maxLength": 20000
+        },
+        "resolved": {
+          "type": "boolean",
+          "description": "Whether the user marked this mistake pattern as corrected."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in epoch milliseconds."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client last-update timestamp in epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": [
+        "ownerId",
+        "dateKey",
+        "category",
+        "subject",
+        "mistake",
+        "lesson",
+        "avoidRepeat",
+        "resolved",
+        "createdAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OtherStuffItem": {
+      "title": "OtherStuffItem",
+      "description": "Untracked personal daily errand or optional copy pushed from a Calendar event (excluded from Ruvo scores and calendar grid).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Errand or item title.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional notes or calendar description.",
+          "maxLength": 2000
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Completion toggle state."
+        },
+        "priority": {
+          "type": "string",
+          "description": "Priority mark ('none' | 'high' | 'medium' | 'low')."
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "YYYY-MM-DD date key for the errand or pushed calendar occurrence.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "subject": {
+          "type": "string",
+          "description": "Optional subject/category label or empty string.",
+          "maxLength": 48
+        },
+        "startTime": {
+          "type": "string",
+          "description": "Optional 24-hour HH:MM start time or empty string."
+        },
+        "endTime": {
+          "type": "string",
+          "description": "Optional 24-hour HH:MM end time or empty string."
+        },
+        "fromCalendar": {
+          "type": "boolean",
+          "description": "True when copied from a Calendar event/lesson."
+        },
+        "sourceCalendarEventId": {
+          "type": "string",
+          "description": "Origin calendar event ID or empty string.",
+          "maxLength": 64
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in epoch milliseconds."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client last-update timestamp in epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when item was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "description",
+        "completed",
+        "priority",
+        "dateKey",
+        "subject",
+        "startTime",
+        "endTime",
+        "fromCalendar",
+        "sourceCalendarEventId",
+        "createdAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile metadata ('profile') and synced preferences ('preferences' via UserPreferences) strictly scoped to the authenticated user."
+    },
+    "/users/{userId}/state/{stateId}": {
+      "schema": { "$ref": "#/entities/DailyState" },
+      "description": "Active day checklist state document ('current') synced across devices."
+    },
+    "/users/{userId}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/DailyRecord" },
+      "description": "Archived daily records saved whenever the user triggers a manual new-day reset."
+    },
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/StudyTemplate" },
+      "description": "Reusable subject subtask templates created by the user."
+    },
+    "/users/{userId}/schedule/{eventId}": {
+      "schema": { "$ref": "#/entities/WeeklyScheduleEvent" },
+      "description": "Weekly recurring and specific-date priority calendar events created by the user."
+    },
+    "/users/{userId}/mistakes/{mistakeId}": {
+      "schema": { "$ref": "#/entities/MistakeEntry" },
+      "description": "Daily mistake reflection logs and rules not to repeat."
+    },
+    "/users/{userId}/otherStuff/{itemId}": {
+      "schema": { "$ref": "#/entities/OtherStuffItem" },
+      "description": "Untracked personal daily errands and items linked from the calendar."
+    }
+  }
+}

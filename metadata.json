@@ -1,0 +1,6 @@
+{
+  "name": "Mizan Daily",
+  "description": "Offline-first daily tracker for study goals, the five Muslim prayers, physical activity, daily review videos, and long-term progress graphs with cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

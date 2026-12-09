@@ -1,0 +1,373 @@
+'use client';
+
+import {
+  createEmptyNextStudyFocus,
+  createInitialDailyState,
+  sanitizeDailyState,
+  sanitizeMistakesList,
+  sanitizeOtherStuffList,
+  sanitizeScheduleEvents,
+  sanitizeStudyTemplates,
+  type DailyRecord,
+  type DailyState,
+  type MistakeEntry,
+  type NextStudyFocusState,
+  type OtherStuffItem,
+  type StudyTemplate,
+  type WeeklyScheduleEvent,
+} from './daily-tracker';
+
+const STORAGE_STATE_KEY = 'ruvo_daily_state_v2';
+const LEGACY_STORAGE_STATE_KEY = 'mizan_daily_state_v2';
+const STORAGE_RECORDS_KEY = 'ruvo_daily_records_v2';
+const LEGACY_STORAGE_RECORDS_KEY = 'mizan_daily_records_v2';
+const STORAGE_TEMPLATES_KEY = 'ruvo_study_templates_v1';
+const STORAGE_SCHEDULE_KEY = 'ruvo_weekly_schedule_v1';
+const STORAGE_MISTAKES_KEY = 'ruvo_mistakes_v1';
+const STORAGE_OTHER_STUFF_KEY = 'ruvo_other_stuff_v1';
+const STORAGE_CODEX_PAIRING_KEY = 'ruvo_codex_pairing_v1';
+const STORAGE_AVATAR_KEY = 'ruvo_selected_avatar_v1';
+const STORAGE_NEXT_FOCUS_KEY = 'ruvo_next_study_focus_v1';
+
+export interface LocalCodexPairing {
+  enabled: boolean;
+  keyId: string;
+  readToken: string;
+  syncSecret: string;
+  lastSyncedIso?: string;
+}
+
+export function loadLocalState(): DailyState {
+  if (typeof window === 'undefined') {
+    return createInitialDailyState();
+  }
+  try {
+    let raw = window.localStorage.getItem(STORAGE_STATE_KEY);
+    if (!raw) {
+      raw = window.localStorage.getItem(LEGACY_STORAGE_STATE_KEY);
+      if (raw) {
+        window.localStorage.setItem(STORAGE_STATE_KEY, raw);
+      }
+    }
+    if (!raw) {
+      return createInitialDailyState();
+    }
+    const parsed = JSON.parse(raw) as DailyState;
+    return sanitizeDailyState(parsed);
+  } catch {
+    return createInitialDailyState();
+  }
+}
+
+export function saveLocalState(state: DailyState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify(sanitizeDailyState(state)));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadLocalRecords(): DailyRecord[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+  try {
+    let raw = window.localStorage.getItem(STORAGE_RECORDS_KEY);
+    if (!raw) {
+      raw = window.localStorage.getItem(LEGACY_STORAGE_RECORDS_KEY);
+      if (raw) {
+        window.localStorage.setItem(STORAGE_RECORDS_KEY, raw);
+      }
+    }
+    if (!raw) {
+      return [];
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as (DailyRecord & { isSample?: boolean })[])
+      .filter((r) => !r.isSample)
+      .map((r) => ({
+        ...r,
+        friendsTalkedDone: Boolean(r.friendsTalkedDone),
+        friendsCalledDone: Boolean(r.friendsCalledDone),
+        friendsTalkedNote: String(r.friendsTalkedNote ?? ''),
+        friendsCalledNote: String(r.friendsCalledNote ?? ''),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalRecords(records: DailyRecord[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_RECORDS_KEY, JSON.stringify(records));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadLocalTemplates(): StudyTemplate[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_TEMPLATES_KEY);
+    if (!raw) {
+      return [];
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeStudyTemplates(parsed as StudyTemplate[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalTemplates(templates: StudyTemplate[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_TEMPLATES_KEY,
+      JSON.stringify(sanitizeStudyTemplates(templates))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearLocalTemplatesCopy(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_TEMPLATES_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export function loadLocalSchedule(): WeeklyScheduleEvent[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_SCHEDULE_KEY);
+    if (!raw) {
+      return [];
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeScheduleEvents(parsed as WeeklyScheduleEvent[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalSchedule(events: WeeklyScheduleEvent[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_SCHEDULE_KEY,
+      JSON.stringify(sanitizeScheduleEvents(events))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearLocalScheduleCopy(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_SCHEDULE_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export function loadLocalMistakes(): MistakeEntry[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_MISTAKES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeMistakesList(parsed as Partial<MistakeEntry>[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalMistakes(mistakes: MistakeEntry[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_MISTAKES_KEY,
+      JSON.stringify(sanitizeMistakesList(mistakes))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearLocalMistakesCopy(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_MISTAKES_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export function loadLocalOtherStuff(): OtherStuffItem[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_OTHER_STUFF_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeOtherStuffList(parsed as Partial<OtherStuffItem>[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalOtherStuff(items: OtherStuffItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_OTHER_STUFF_KEY,
+      JSON.stringify(sanitizeOtherStuffList(items))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearLocalOtherStuffCopy(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_OTHER_STUFF_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export function loadLocalCodexPairing(): LocalCodexPairing | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_CODEX_PAIRING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LocalCodexPairing>;
+    if (!parsed || typeof parsed.readToken !== 'string' || typeof parsed.syncSecret !== 'string') {
+      return null;
+    }
+    return {
+      enabled: Boolean(parsed.enabled),
+      keyId: typeof parsed.keyId === 'string' ? parsed.keyId : 'default',
+      readToken: parsed.readToken,
+      syncSecret: parsed.syncSecret,
+      lastSyncedIso: typeof parsed.lastSyncedIso === 'string' ? parsed.lastSyncedIso : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalCodexPairing(pairing: LocalCodexPairing | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!pairing) {
+      window.localStorage.removeItem(STORAGE_CODEX_PAIRING_KEY);
+    } else {
+      window.localStorage.setItem(STORAGE_CODEX_PAIRING_KEY, JSON.stringify(pairing));
+    }
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadSelectedAvatarId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.localStorage.getItem(STORAGE_AVATAR_KEY);
+    return val ? val.slice(0, 64) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSelectedAvatarId(avatarId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!avatarId) {
+      window.localStorage.removeItem(STORAGE_AVATAR_KEY);
+    } else {
+      window.localStorage.setItem(STORAGE_AVATAR_KEY, avatarId.slice(0, 64));
+    }
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadLocalNextFocus(dateKey: string): NextStudyFocusState {
+  if (typeof window === 'undefined') {
+    return createEmptyNextStudyFocus(dateKey);
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_NEXT_FOCUS_KEY);
+    if (!raw) return createEmptyNextStudyFocus(dateKey);
+    const parsed = JSON.parse(raw) as Partial<NextStudyFocusState>;
+    if (!parsed || parsed.dateKey !== dateKey) {
+      return createEmptyNextStudyFocus(dateKey);
+    }
+    return {
+      dateKey,
+      activeTaskId: typeof parsed.activeTaskId === 'string' ? parsed.activeTaskId : null,
+      dismissedTaskIds: Array.isArray(parsed.dismissedTaskIds)
+        ? parsed.dismissedTaskIds.filter((x): x is string => typeof x === 'string')
+        : [],
+    };
+  } catch {
+    return createEmptyNextStudyFocus(dateKey);
+  }
+}
+
+export function saveLocalNextFocus(focus: NextStudyFocusState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_NEXT_FOCUS_KEY, JSON.stringify(focus));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearLocalStateOnly(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_STATE_KEY);
+    window.localStorage.removeItem(LEGACY_STORAGE_STATE_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export function clearLocalRecordsCopy(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_RECORDS_KEY);
+    window.localStorage.removeItem(LEGACY_STORAGE_RECORDS_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export function clearLocalPhoneCopy(): void {
+  clearLocalStateOnly();
+  clearLocalRecordsCopy();
+}
+
+

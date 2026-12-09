@@ -1,0 +1,1019 @@
+'use client';
+
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Timestamp,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import { computeStableTimestampFallback } from './cloud-merge';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  computeDaySummary,
+  createEmptyNextStudyFocus,
+  createEmptySocialConnections,
+  createInitialDailyState,
+  LIMITS,
+  sanitizeDailyState,
+  sanitizeFriendCount,
+  sanitizeMistakeEntry,
+  sanitizeNote,
+  sanitizeOtherStuffItem,
+  sanitizeScheduleEvent,
+  sanitizeStudyTasks,
+  sanitizeStudyTemplate,
+  sanitizeText,
+  type DailyRecord,
+  type DailyState,
+  type MistakeEntry,
+  type NextStudyFocusState,
+  type OtherStuffItem,
+  type StudyTemplate,
+  type WeeklyScheduleEvent,
+} from './daily-tracker';
+import { normalizeSurfaceId, type SurfaceThemeId } from './themes';
+
+const RECORDS_QUERY_LIMIT = 500;
+
+function isNotFoundError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code;
+  const msg = err instanceof Error ? err.message : String(err);
+  return code === 'not-found' || msg.includes('No document to update');
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code;
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    code === 'permission-denied' ||
+    msg.includes('Missing or insufficient permissions') ||
+    msg.includes('PERMISSION_DENIED')
+  );
+}
+
+async function writeOwnedDocument(
+  ref: ReturnType<typeof doc>,
+  uid: string,
+  createFields: Record<string, unknown>,
+  updateFields: Record<string, unknown>,
+  existsInCloud: boolean
+): Promise<void> {
+  const createPayload = {
+    ownerId: uid,
+    ...createFields,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  const updatePayload = {
+    ...updateFields,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (existsInCloud) {
+    try {
+      await updateDoc(ref, updatePayload);
+      return;
+    } catch (updateErr) {
+      if (isNotFoundError(updateErr)) {
+        await setDoc(ref, createPayload);
+        return;
+      }
+      if (isPermissionDeniedError(updateErr)) {
+        const snap = await getDoc(ref);
+        if (!snap.exists()) {
+          await setDoc(ref, createPayload);
+          return;
+        }
+        const raw = snap.data();
+        if (!raw.ownerId || !raw.createdAt) {
+          await setDoc(ref, {
+            ...createPayload,
+            ...(raw.createdAt ? { createdAt: raw.createdAt } : {}),
+            ...(typeof raw.createdAtMs === 'number' ? { createdAtMs: raw.createdAtMs } : {}),
+          });
+          return;
+        }
+      }
+      throw updateErr;
+    }
+  }
+
+  const existingSnap = await getDoc(ref);
+  if (existingSnap.exists()) {
+    const raw = existingSnap.data();
+    if (!raw.ownerId || !raw.createdAt) {
+      await setDoc(ref, {
+        ...createPayload,
+        ...(raw.createdAt ? { createdAt: raw.createdAt } : {}),
+        ...(typeof raw.createdAtMs === 'number' ? { createdAtMs: raw.createdAtMs } : {}),
+      });
+      return;
+    }
+    await updateDoc(ref, updatePayload);
+    return;
+  }
+  await setDoc(ref, createPayload);
+}
+
+function serializeDailyStatePayload(uid: string, state: DailyState) {
+  const clean = sanitizeDailyState(state);
+  return {
+    ownerId: uid,
+    dayLabel: clean.dayLabel,
+    dateKey: clean.dateKey,
+    studyTasks: clean.studyTasks,
+    prayers: clean.prayers,
+    physicalActivity: clean.physicalActivity,
+    reviewVideo: clean.reviewVideo,
+    socialConnections: clean.socialConnections,
+    dayNote: clean.dayNote,
+  };
+}
+
+function serializeRecordCreatePayload(uid: string, archivedRecord: DailyRecord) {
+  const exactCount = sanitizeFriendCount(
+    archivedRecord.friendsTalkedCount ?? (archivedRecord.friendsTalkedDone ? 5 : 0)
+  );
+  const cleanArchiveState = sanitizeDailyState({
+    dayLabel: archivedRecord.dayLabel,
+    dateKey: archivedRecord.dateKey,
+    studyTasks: archivedRecord.studyTasks,
+    prayers: archivedRecord.prayers,
+    physicalActivity: {
+      completed: archivedRecord.physicalDone,
+      note: archivedRecord.physicalNote,
+    },
+    reviewVideo: {
+      completed: archivedRecord.videoDone,
+      note: archivedRecord.videoNote,
+    },
+    socialConnections: {
+      talkedFiveFriends: {
+        completed: archivedRecord.friendsTalkedDone,
+        note: archivedRecord.friendsTalkedNote,
+        count: exactCount,
+      },
+      calledFriend: {
+        completed: archivedRecord.friendsCalledDone,
+        note: archivedRecord.friendsCalledNote,
+      },
+    },
+    dayNote: archivedRecord.dayNote,
+  });
+  const summary = computeDaySummary(cleanArchiveState);
+
+  return {
+    ownerId: uid,
+    dayLabel: cleanArchiveState.dayLabel,
+    dateKey: cleanArchiveState.dateKey,
+    studyCompleted: summary.studyCompleted,
+    studyTotal: summary.studyTotal,
+    prayersCompleted: summary.prayersCompleted,
+    prayersTotal: 5,
+    physicalDone: summary.physicalDone,
+    videoDone: summary.videoDone,
+    friendsTalkedDone: summary.friendsTalkedDone,
+    friendsTalkedCount: exactCount,
+    friendsCalledDone: summary.friendsCalledDone,
+    overallScore: summary.overallScore,
+    studyTasks: cleanArchiveState.studyTasks,
+    prayers: cleanArchiveState.prayers,
+    physicalNote: sanitizeNote(cleanArchiveState.physicalActivity.note, LIMITS.MAX_NOTE_LEN),
+    videoNote: sanitizeNote(cleanArchiveState.reviewVideo.note, LIMITS.MAX_NOTE_LEN),
+    friendsTalkedNote: sanitizeNote(
+      cleanArchiveState.socialConnections.talkedFiveFriends.note,
+      LIMITS.MAX_NOTE_LEN
+    ),
+    friendsCalledNote: sanitizeNote(
+      cleanArchiveState.socialConnections.calledFriend.note,
+      LIMITS.MAX_NOTE_LEN
+    ),
+    dayNote: sanitizeNote(cleanArchiveState.dayNote, LIMITS.MAX_DAY_NOTE_LEN),
+    archivedAt: serverTimestamp(),
+  };
+}
+
+export interface CloudUserPreferences {
+  selectedAvatarId: string | null;
+  themeSurface: SurfaceThemeId | null;
+  nextFocus: NextStudyFocusState;
+}
+
+export async function upsertUserProfile(user: User): Promise<void> {
+  const path = `users/${user.uid}/private/profile`;
+  const ref = doc(db, 'users', user.uid, 'private', 'profile');
+  const displayName = sanitizeText(user.displayName ?? 'Ruvo User', 120) || 'Ruvo User';
+  const email = sanitizeText(user.email ?? '', 200);
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: user.uid,
+        displayName,
+        email,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const raw = snap.data();
+      if (!raw.ownerId || !raw.createdAt) {
+        await setDoc(ref, {
+          ownerId: user.uid,
+          displayName,
+          email,
+          createdAt: raw.createdAt ?? serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(ref, {
+          displayName,
+          email,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToUserPreferences(
+  uid: string,
+  onData: (prefs: CloudUserPreferences | null, exists: boolean, fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/private/preferences`;
+  const ref = doc(db, 'users', uid, 'private', 'preferences');
+
+  return onSnapshot(
+    ref,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData(null, false, snapshot.metadata.fromCache);
+        return;
+      }
+      const raw = snapshot.data();
+      const rawAvatar =
+        typeof raw.selectedAvatarId === 'string' && raw.selectedAvatarId.trim()
+          ? raw.selectedAvatarId.trim().slice(0, 64)
+          : null;
+      const rawSurface =
+        typeof raw.themeSurface === 'string' ? normalizeSurfaceId(raw.themeSurface) : null;
+      const rawFocus =
+        raw.nextFocus && typeof raw.nextFocus === 'object'
+          ? (raw.nextFocus as Partial<NextStudyFocusState>)
+          : undefined;
+      const dateKey =
+        rawFocus?.dateKey && LIMITS.DATE_KEY_REGEX.test(rawFocus.dateKey)
+          ? rawFocus.dateKey
+          : '';
+      const nextFocus: NextStudyFocusState = dateKey
+        ? {
+            dateKey,
+            activeTaskId:
+              typeof rawFocus?.activeTaskId === 'string' && rawFocus.activeTaskId
+                ? rawFocus.activeTaskId.slice(0, LIMITS.MAX_TASK_ID_LEN)
+                : null,
+            dismissedTaskIds: Array.isArray(rawFocus?.dismissedTaskIds)
+              ? rawFocus.dismissedTaskIds
+                  .filter((id): id is string => typeof id === 'string' && id.length > 0)
+                  .slice(0, LIMITS.MAX_STUDY_TASKS)
+              : [],
+          }
+        : createEmptyNextStudyFocus('');
+
+      onData(
+        {
+          selectedAvatarId: rawAvatar,
+          themeSurface: rawSurface,
+          nextFocus,
+        },
+        true,
+        snapshot.metadata.fromCache
+      );
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveUserPreferences(
+  uid: string,
+  prefs: CloudUserPreferences,
+  existsInCloud: boolean
+): Promise<void> {
+  const path = `users/${uid}/private/preferences`;
+  const ref = doc(db, 'users', uid, 'private', 'preferences');
+  const normalizedSurface = normalizeSurfaceId(prefs.themeSurface) ?? '';
+  const mutableFields = {
+    selectedAvatarId: prefs.selectedAvatarId ? prefs.selectedAvatarId.slice(0, 64) : '',
+    themeSurface: normalizedSurface,
+    nextFocus: {
+      dateKey:
+        prefs.nextFocus.dateKey && LIMITS.DATE_KEY_REGEX.test(prefs.nextFocus.dateKey)
+          ? prefs.nextFocus.dateKey
+          : '',
+      activeTaskId: prefs.nextFocus.activeTaskId
+        ? prefs.nextFocus.activeTaskId.slice(0, LIMITS.MAX_TASK_ID_LEN)
+        : '',
+      dismissedTaskIds: (prefs.nextFocus.dismissedTaskIds ?? [])
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        .slice(0, LIMITS.MAX_STUDY_TASKS),
+    },
+  };
+
+  try {
+    await writeOwnedDocument(ref, uid, mutableFields, mutableFields, existsInCloud);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToDailyState(
+  uid: string,
+  onData: (state: DailyState | null, exists: boolean, fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/state/current`;
+  const ref = doc(db, 'users', uid, 'state', 'current');
+
+  return onSnapshot(
+    ref,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData(null, false, snapshot.metadata.fromCache);
+        return;
+      }
+      const raw = snapshot.data();
+      const parsed = sanitizeDailyState({
+        dayLabel: String(raw.dayLabel ?? ''),
+        dateKey: String(raw.dateKey ?? ''),
+        studyTasks: Array.isArray(raw.studyTasks) ? raw.studyTasks : [],
+        prayers: raw.prayers ?? createInitialDailyState().prayers,
+        physicalActivity: raw.physicalActivity ?? { completed: false, note: '' },
+        reviewVideo: raw.reviewVideo ?? { completed: false, note: '' },
+        socialConnections: raw.socialConnections ?? createEmptySocialConnections(),
+        dayNote: String(raw.dayNote ?? ''),
+      });
+      onData(parsed, true, snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveDailyState(
+  uid: string,
+  state: DailyState,
+  existsInCloud: boolean
+): Promise<void> {
+  const path = `users/${uid}/state/current`;
+  const ref = doc(db, 'users', uid, 'state', 'current');
+  const payload = serializeDailyStatePayload(uid, state);
+  const mutableFields = {
+    dayLabel: payload.dayLabel,
+    dateKey: payload.dateKey,
+    studyTasks: payload.studyTasks,
+    prayers: payload.prayers,
+    physicalActivity: payload.physicalActivity,
+    reviewVideo: payload.reviewVideo,
+    socialConnections: payload.socialConnections,
+    dayNote: payload.dayNote,
+  };
+
+  try {
+    await writeOwnedDocument(ref, uid, mutableFields, mutableFields, existsInCloud);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToRecords(
+  uid: string,
+  onData: (records: DailyRecord[], fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/records`;
+  const q = query(
+    collection(db, 'users', uid, 'records'),
+    where('ownerId', '==', uid),
+    limit(RECORDS_QUERY_LIMIT)
+  );
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: DailyRecord[] = snapshot.docs.map((d) => {
+        const raw = d.data();
+        const ts = raw.archivedAt as Timestamp | undefined;
+        const archivedAtMs =
+          ts && typeof ts.toMillis === 'function'
+            ? ts.toMillis()
+            : computeStableTimestampFallback(d.id);
+        const friendsTalkedDone = Boolean(raw.friendsTalkedDone);
+        const friendsTalkedCount =
+          typeof raw.friendsTalkedCount === 'number'
+            ? sanitizeFriendCount(raw.friendsTalkedCount)
+            : friendsTalkedDone
+            ? 5
+            : 0;
+        return {
+          id: d.id,
+          dayLabel: String(raw.dayLabel ?? ''),
+          dateKey: String(raw.dateKey ?? ''),
+          studyCompleted: Number(raw.studyCompleted ?? 0),
+          studyTotal: Number(raw.studyTotal ?? 0),
+          prayersCompleted: Number(raw.prayersCompleted ?? 0),
+          prayersTotal: Number(raw.prayersTotal ?? 5),
+          physicalDone: Boolean(raw.physicalDone),
+          videoDone: Boolean(raw.videoDone),
+          friendsTalkedDone,
+          friendsTalkedCount,
+          friendsCalledDone: Boolean(raw.friendsCalledDone),
+          overallScore: Number(raw.overallScore ?? 0),
+          studyTasks: sanitizeStudyTasks(Array.isArray(raw.studyTasks) ? raw.studyTasks : []),
+          prayers: raw.prayers ?? createInitialDailyState().prayers,
+          physicalNote: String(raw.physicalNote ?? ''),
+          videoNote: String(raw.videoNote ?? ''),
+          friendsTalkedNote: String(raw.friendsTalkedNote ?? ''),
+          friendsCalledNote: String(raw.friendsCalledNote ?? ''),
+          dayNote: String(raw.dayNote ?? ''),
+          archivedAtMs,
+        };
+      });
+      list.sort((a, b) => {
+        if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+        return a.archivedAtMs - b.archivedAtMs;
+      });
+      onData(list, snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveArchivedRecordToCloud(
+  uid: string,
+  archivedRecord: DailyRecord
+): Promise<void> {
+  const safeRecordId =
+    archivedRecord.id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128) ||
+    `rec_${Date.now()}`;
+  const recordPath = `users/${uid}/records/${safeRecordId}`;
+  const recordRef = doc(db, 'users', uid, 'records', safeRecordId);
+  try {
+    const existing = await getDoc(recordRef);
+    if (existing.exists()) {
+      return;
+    }
+    await setDoc(recordRef, serializeRecordCreatePayload(uid, archivedRecord));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, recordPath);
+  }
+}
+
+export async function archiveDayAtomic(
+  uid: string,
+  archivedRecord: DailyRecord,
+  nextDayState: DailyState,
+  stateExistsInCloud: boolean
+): Promise<void> {
+  const safeRecordId =
+    archivedRecord.id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128) ||
+    `rec_${Date.now()}`;
+  const recordPath = `users/${uid}/records/${safeRecordId}`;
+  const stateRef = doc(db, 'users', uid, 'state', 'current');
+  const recordRef = doc(db, 'users', uid, 'records', safeRecordId);
+
+  const nextPayload = serializeDailyStatePayload(uid, nextDayState);
+
+  try {
+    const stateSnap = await getDoc(stateRef);
+    const stateRaw = stateSnap.exists() ? stateSnap.data() : null;
+    const canUpdateExistingState = Boolean(
+      stateSnap.exists() && stateRaw?.ownerId && stateRaw?.createdAt
+    );
+    const recordSnap = await getDoc(recordRef);
+    const batch = writeBatch(db);
+    if (!recordSnap.exists()) {
+      batch.set(recordRef, serializeRecordCreatePayload(uid, archivedRecord));
+    }
+
+    if (!canUpdateExistingState) {
+      batch.set(stateRef, {
+        ...nextPayload,
+        createdAt: stateRaw?.createdAt ?? serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(stateRef, {
+        dayLabel: nextPayload.dayLabel,
+        dateKey: nextPayload.dateKey,
+        studyTasks: nextPayload.studyTasks,
+        prayers: nextPayload.prayers,
+        physicalActivity: nextPayload.physicalActivity,
+        reviewVideo: nextPayload.reviewVideo,
+        socialConnections: nextPayload.socialConnections,
+        dayNote: nextPayload.dayNote,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, recordPath);
+  }
+}
+
+export async function deleteArchivedRecord(uid: string, recordId: string): Promise<void> {
+  const safeId = recordId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  const path = `users/${uid}/records/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'records', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToTemplates(
+  uid: string,
+  onData: (templates: StudyTemplate[], fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/templates`;
+  const q = query(
+    collection(db, 'users', uid, 'templates'),
+    where('ownerId', '==', uid),
+    limit(LIMITS.MAX_TEMPLATES)
+  );
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: StudyTemplate[] = [];
+      for (const d of snapshot.docs) {
+        const raw = d.data();
+        const ts = raw.updatedAt as Timestamp | undefined;
+        const updatedAtMs =
+          ts && typeof ts.toMillis === 'function'
+            ? ts.toMillis()
+            : computeStableTimestampFallback(d.id);
+        const parsed = sanitizeStudyTemplate(
+          {
+            id: d.id,
+            name: String(raw.name ?? ''),
+            subject: String(raw.subject ?? ''),
+            steps: Array.isArray(raw.steps) ? raw.steps.map(String) : [],
+            stepPlannedMinutes: Array.isArray(raw.stepPlannedMinutes)
+              ? raw.stepPlannedMinutes.map((n: unknown) => Number(n ?? 0))
+              : undefined,
+            updatedAtMs,
+          },
+          d.id
+        );
+        if (parsed) {
+          list.push(parsed);
+        }
+      }
+      list.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onData(list, snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveTemplateToCloud(
+  uid: string,
+  template: StudyTemplate,
+  existsInCloud: boolean
+): Promise<void> {
+  const clean = sanitizeStudyTemplate(template, template.id);
+  if (!clean) return;
+  const safeId = clean.id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128) || `tpl_${Date.now()}`;
+  const path = `users/${uid}/templates/${safeId}`;
+  const ref = doc(db, 'users', uid, 'templates', safeId);
+
+  const createFields: Record<string, unknown> = {
+    name: clean.name,
+    subject: clean.subject,
+    steps: clean.steps,
+  };
+  if (clean.stepPlannedMinutes && clean.stepPlannedMinutes.length > 0) {
+    createFields.stepPlannedMinutes = clean.stepPlannedMinutes;
+  }
+
+  const updateFields = {
+    name: clean.name,
+    subject: clean.subject,
+    steps: clean.steps,
+    stepPlannedMinutes: clean.stepPlannedMinutes ?? [],
+  };
+
+  try {
+    await writeOwnedDocument(ref, uid, createFields, updateFields, existsInCloud);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteTemplateFromCloud(uid: string, templateId: string): Promise<void> {
+  const safeId = templateId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/templates/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'templates', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToScheduleEvents(
+  uid: string,
+  onData: (events: WeeklyScheduleEvent[], fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/schedule`;
+  const q = query(
+    collection(db, 'users', uid, 'schedule'),
+    where('ownerId', '==', uid),
+    limit(LIMITS.MAX_SCHEDULE_EVENTS)
+  );
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: WeeklyScheduleEvent[] = [];
+      for (const d of snapshot.docs) {
+        const raw = d.data();
+        const ts = raw.updatedAt as Timestamp | undefined;
+        const updatedAtMs =
+          ts && typeof ts.toMillis === 'function'
+            ? ts.toMillis()
+            : computeStableTimestampFallback(d.id);
+        const parsed = sanitizeScheduleEvent(
+          {
+            id: d.id,
+            title: String(raw.title ?? ''),
+            subject: String(raw.subject ?? ''),
+            recurrence: raw.recurrence === 'once' ? 'once' : 'weekly',
+            dayOfWeek: Number(raw.dayOfWeek ?? 0),
+            dateKey: String(raw.dateKey ?? ''),
+            startTime: String(raw.startTime ?? ''),
+            endTime: String(raw.endTime ?? ''),
+            priority:
+              raw.priority === 'high' || raw.priority === 'low' ? raw.priority : 'medium',
+            note: String(raw.note ?? ''),
+            overrides: raw.overrides,
+            updatedAtMs,
+          },
+          d.id
+        );
+        if (parsed) {
+          list.push(parsed);
+        }
+      }
+      onData(list, snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveScheduleEventToCloud(
+  uid: string,
+  event: WeeklyScheduleEvent,
+  existsInCloud: boolean
+): Promise<void> {
+  const clean = sanitizeScheduleEvent(event, event.id);
+  if (!clean) return;
+  const safeId = clean.id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128) || `evt_${Date.now()}`;
+  const path = `users/${uid}/schedule/${safeId}`;
+  const ref = doc(db, 'users', uid, 'schedule', safeId);
+
+  const basePayload = {
+    title: clean.title,
+    subject: clean.subject,
+    recurrence: clean.recurrence,
+    dayOfWeek: clean.dayOfWeek,
+    dateKey: clean.dateKey ?? '',
+    startTime: clean.startTime,
+    endTime: clean.endTime ?? '',
+    priority: clean.priority,
+    note: clean.note ?? '',
+  };
+
+  const createFields = {
+    ...basePayload,
+    ...(clean.overrides ? { overrides: clean.overrides } : {}),
+  };
+
+  const updateFields = {
+    ...basePayload,
+    overrides: clean.overrides ?? {},
+  };
+
+  try {
+    await writeOwnedDocument(ref, uid, createFields, updateFields, existsInCloud);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteScheduleEventFromCloud(uid: string, eventId: string): Promise<void> {
+  const safeId = eventId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/schedule/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'schedule', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToMistakes(
+  uid: string,
+  onData: (mistakes: MistakeEntry[], fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/mistakes`;
+  const q = query(
+    collection(db, 'users', uid, 'mistakes'),
+    where('ownerId', '==', uid),
+    limit(LIMITS.MAX_MISTAKES)
+  );
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: MistakeEntry[] = [];
+      for (const d of snapshot.docs) {
+        const raw = d.data();
+        const tsCreated = raw.createdAt as Timestamp | undefined;
+        const tsUpdated = raw.updatedAt as Timestamp | undefined;
+        const fallbackMs = computeStableTimestampFallback(d.id);
+        const createdAtMs =
+          typeof raw.createdAtMs === 'number' && Number.isFinite(raw.createdAtMs)
+            ? raw.createdAtMs
+            : tsCreated && typeof tsCreated.toMillis === 'function'
+              ? tsCreated.toMillis()
+              : fallbackMs;
+        const updatedAtMs =
+          typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
+            ? raw.updatedAtMs
+            : tsUpdated && typeof tsUpdated.toMillis === 'function'
+              ? tsUpdated.toMillis()
+              : createdAtMs;
+
+        const parsed = sanitizeMistakeEntry(
+          {
+            id: d.id,
+            dateKey: String(raw.dateKey ?? ''),
+            category: raw.category,
+            subject: typeof raw.subject === 'string' && raw.subject.trim() ? raw.subject : undefined,
+            mistake: String(raw.mistake ?? ''),
+            lesson: String(raw.lesson ?? ''),
+            avoidRepeat: String(raw.avoidRepeat ?? ''),
+            resolved: Boolean(raw.resolved),
+            createdAtMs,
+            updatedAtMs,
+          },
+          d.id
+        );
+        if (parsed) {
+          list.push(parsed);
+        }
+      }
+      list.sort((a, b) => {
+        if (a.dateKey !== b.dateKey) return b.dateKey.localeCompare(a.dateKey);
+        return b.createdAtMs - a.createdAtMs;
+      });
+      onData(list, snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveMistakeToCloud(
+  uid: string,
+  entry: MistakeEntry,
+  existsInCloud: boolean
+): Promise<void> {
+  const clean = sanitizeMistakeEntry(entry, entry.id);
+  if (!clean) return;
+  const safeId = clean.id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128) || `mst_${Date.now()}`;
+  const path = `users/${uid}/mistakes/${safeId}`;
+  const ref = doc(db, 'users', uid, 'mistakes', safeId);
+
+  const mutableFields = {
+    dateKey: clean.dateKey,
+    category: clean.category,
+    subject: clean.subject ?? '',
+    mistake: clean.mistake,
+    lesson: clean.lesson,
+    avoidRepeat: clean.avoidRepeat,
+    resolved: Boolean(clean.resolved),
+    updatedAtMs: clean.updatedAtMs,
+  };
+
+  const createFields = {
+    ...mutableFields,
+    createdAtMs: clean.createdAtMs,
+  };
+
+  try {
+    await writeOwnedDocument(ref, uid, createFields, mutableFields, existsInCloud);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteMistakeFromCloud(uid: string, mistakeId: string): Promise<void> {
+  const safeId = mistakeId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/mistakes/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'mistakes', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToOtherStuff(
+  uid: string,
+  onData: (items: OtherStuffItem[], fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/otherStuff`;
+  const q = query(
+    collection(db, 'users', uid, 'otherStuff'),
+    where('ownerId', '==', uid),
+    limit(LIMITS.MAX_OTHER_STUFF)
+  );
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: OtherStuffItem[] = [];
+      for (const d of snapshot.docs) {
+        const raw = d.data();
+        const tsCreated = raw.createdAt as Timestamp | undefined;
+        const tsUpdated = raw.updatedAt as Timestamp | undefined;
+        const fallbackMs = computeStableTimestampFallback(d.id);
+        const createdAtMs =
+          typeof raw.createdAtMs === 'number' && Number.isFinite(raw.createdAtMs)
+            ? raw.createdAtMs
+            : tsCreated && typeof tsCreated.toMillis === 'function'
+              ? tsCreated.toMillis()
+              : fallbackMs;
+        const updatedAtMs =
+          typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
+            ? raw.updatedAtMs
+            : tsUpdated && typeof tsUpdated.toMillis === 'function'
+              ? tsUpdated.toMillis()
+              : createdAtMs;
+
+        const parsed = sanitizeOtherStuffItem(
+          {
+            id: d.id,
+            title: String(raw.title ?? ''),
+            description: String(raw.description ?? ''),
+            completed: Boolean(raw.completed),
+            priority: raw.priority,
+            dateKey: String(raw.dateKey ?? ''),
+            subject: String(raw.subject ?? ''),
+            startTime: String(raw.startTime ?? ''),
+            endTime: String(raw.endTime ?? ''),
+            fromCalendar: Boolean(raw.fromCalendar),
+            sourceCalendarEventId: String(raw.sourceCalendarEventId ?? ''),
+            createdAtMs,
+            updatedAtMs,
+          },
+          d.id
+        );
+        if (parsed) {
+          list.push(parsed);
+        }
+      }
+      const prioRank: Record<OtherStuffItem['priority'], number> = {
+        high: 0,
+        medium: 1,
+        low: 2,
+        none: 3,
+      };
+      list.sort((a, b) => {
+        if (a.completed !== b.completed) return Number(a.completed) - Number(b.completed);
+        if (prioRank[a.priority] !== prioRank[b.priority]) {
+          return prioRank[a.priority] - prioRank[b.priority];
+        }
+        return b.createdAtMs - a.createdAtMs;
+      });
+      onData(list, snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveOtherStuffToCloud(
+  uid: string,
+  item: OtherStuffItem,
+  existsInCloud: boolean
+): Promise<void> {
+  const clean = sanitizeOtherStuffItem(item, item.id);
+  if (!clean) return;
+  const safeId = clean.id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128) || `oth_${Date.now()}`;
+  const path = `users/${uid}/otherStuff/${safeId}`;
+  const ref = doc(db, 'users', uid, 'otherStuff', safeId);
+
+  const mutableFields = {
+    title: clean.title,
+    description: clean.description ?? '',
+    completed: Boolean(clean.completed),
+    priority: clean.priority,
+    dateKey: clean.dateKey,
+    subject: clean.subject ?? '',
+    startTime: clean.startTime ?? '',
+    endTime: clean.endTime ?? '',
+    fromCalendar: Boolean(clean.fromCalendar),
+    sourceCalendarEventId: clean.sourceCalendarEventId ?? '',
+    updatedAtMs: clean.updatedAtMs,
+  };
+
+  const createFields = {
+    ...mutableFields,
+    createdAtMs: clean.createdAtMs,
+  };
+
+  try {
+    await writeOwnedDocument(ref, uid, createFields, mutableFields, existsInCloud);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteOtherStuffFromCloud(uid: string, itemId: string): Promise<void> {
+  const safeId = itemId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/otherStuff/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'otherStuff', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

@@ -1,0 +1,1801 @@
+import {
+  addDaysToDateKey,
+  formatHumanDayLabel,
+  getLocalDateKey,
+  LIMITS,
+  normalizeSubject,
+  PRAYER_LIST,
+  roundMinutesValue,
+  sanitizeFriendCount,
+  sanitizeMinutes,
+  sanitizeMultilineTitle,
+  sanitizeNote,
+  sanitizeText,
+  SCORE_WEIGHTS,
+  type DailyRecord,
+  type DailyState,
+  type DaySummary,
+  type PrayersMap,
+  type SocialConnectionsMap,
+  type StudyBreakdown,
+  type StudySubtask,
+  type StudyTask,
+  type StudyTemplate,
+  type SubtaskStats,
+  type TrendAnalysis,
+} from './tracker-shared.ts';
+
+export function createEmptyPrayers(): PrayersMap {
+  return {
+    fajr: false,
+    dhuhr: false,
+    asr: false,
+    maghrib: false,
+    isha: false,
+  };
+}
+
+export function createEmptySocialConnections(): SocialConnectionsMap {
+  return {
+    talkedFiveFriends: { completed: false, note: '', count: 0 },
+    calledFriend: { completed: false, note: '' },
+  };
+}
+
+export function createInitialDailyState(now: Date = new Date()): DailyState {
+  return {
+    dayLabel: formatHumanDayLabel(now),
+    dateKey: getLocalDateKey(now),
+    studyTasks: [],
+    prayers: createEmptyPrayers(),
+    physicalActivity: { completed: false, note: '' },
+    reviewVideo: { completed: false, note: '' },
+    socialConnections: createEmptySocialConnections(),
+    dayNote: '',
+  };
+}
+
+export function createHydrationSafeState(): DailyState {
+  return {
+    dayLabel: 'Today',
+    dateKey: '1970-01-01',
+    studyTasks: [],
+    prayers: createEmptyPrayers(),
+    physicalActivity: { completed: false, note: '' },
+    reviewVideo: { completed: false, note: '' },
+    socialConnections: createEmptySocialConnections(),
+    dayNote: '',
+  };
+}
+
+export function sanitizeStudySubtasks(subtasks: StudySubtask[] | undefined): StudySubtask[] {
+  if (!Array.isArray(subtasks)) return [];
+  return subtasks
+    .slice(0, LIMITS.MAX_SUBTASKS)
+    .map((sub, idx) => {
+      const cleanTitle = sanitizeMultilineTitle(sub?.title ?? '', LIMITS.MAX_TASK_TITLE_LEN);
+      const cleanId =
+        String(sub?.id || `sub-${idx}`)
+          .replace(/[^a-zA-Z0-9_\-]/g, '')
+          .slice(0, LIMITS.MAX_TASK_ID_LEN) || `sub-${idx}`;
+      const isCancelled = Boolean(sub?.cancelled);
+      const cleanSub: StudySubtask = {
+        id: cleanId,
+        title: cleanTitle || 'Untitled step',
+        completed: isCancelled ? false : Boolean(sub?.completed),
+      };
+      if (isCancelled) {
+        cleanSub.cancelled = true;
+      }
+      if (sub?.isBonus) {
+        cleanSub.isBonus = true;
+      }
+      const planned = sanitizeMinutes(sub?.plannedMinutes);
+      if (planned !== undefined) {
+        cleanSub.plannedMinutes = planned;
+      }
+      const actual = sanitizeMinutes(sub?.actualMinutes);
+      if (actual !== undefined) {
+        cleanSub.actualMinutes = actual;
+      }
+      return cleanSub;
+    });
+}
+
+export function sanitizeStudyTemplate(
+  tpl: Partial<StudyTemplate> | null | undefined,
+  fallbackId = 'tpl_default'
+): StudyTemplate | null {
+  if (!tpl || typeof tpl !== 'object') return null;
+  const cleanName = sanitizeText(tpl.name ?? '', LIMITS.MAX_TEMPLATE_NAME_LEN);
+  const rawSteps = Array.isArray(tpl.steps) ? tpl.steps : [];
+  const rawStepMinutes = Array.isArray(tpl.stepPlannedMinutes) ? tpl.stepPlannedMinutes : [];
+
+  const cleanSteps: string[] = [];
+  const cleanMinutes: number[] = [];
+
+  for (let i = 0; i < rawSteps.length && cleanSteps.length < LIMITS.MAX_SUBTASKS; i++) {
+    const cleanStep = sanitizeText(String(rawSteps[i] ?? ''), LIMITS.MAX_TASK_TITLE_LEN);
+    if (cleanStep.length > 0) {
+      cleanSteps.push(cleanStep);
+      cleanMinutes.push(sanitizeMinutes(rawStepMinutes[i]) ?? 0);
+    }
+  }
+
+  if (!cleanName || cleanSteps.length === 0) return null;
+
+  const cleanId =
+    String(tpl.id || fallbackId)
+      .replace(/[^a-zA-Z0-9_\-]/g, '')
+      .slice(0, LIMITS.MAX_TASK_ID_LEN) || fallbackId;
+
+  const hasAnyStepTarget = cleanMinutes.some((m) => m > 0);
+
+  const sanitized: StudyTemplate = {
+    id: cleanId,
+    name: cleanName,
+    subject: normalizeSubject(tpl.subject),
+    steps: cleanSteps,
+    updatedAtMs:
+      typeof tpl.updatedAtMs === 'number' && Number.isFinite(tpl.updatedAtMs)
+        ? tpl.updatedAtMs
+        : Date.now(),
+  };
+
+  if (hasAnyStepTarget) {
+    sanitized.stepPlannedMinutes = cleanMinutes;
+  }
+
+  return sanitized;
+}
+
+export function sanitizeStudyTemplates(
+  templates: Partial<StudyTemplate>[] | undefined
+): StudyTemplate[] {
+  if (!Array.isArray(templates)) return [];
+  const out: StudyTemplate[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < templates.length && out.length < LIMITS.MAX_TEMPLATES; i++) {
+    const clean = sanitizeStudyTemplate(templates[i], `tpl_${i}`);
+    if (clean && !seen.has(clean.id)) {
+      seen.add(clean.id);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function buildSubtasksFromTemplate(
+  template: StudyTemplate,
+  idPrefix: string
+): StudySubtask[] {
+  const safePrefix =
+    String(idPrefix || 'task').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 40) || 'task';
+  return template.steps
+    .slice(0, LIMITS.MAX_SUBTASKS)
+    .map((step, idx) => {
+      const planned = sanitizeMinutes(template.stepPlannedMinutes?.[idx]);
+      const subtask: StudySubtask = {
+        id: `${safePrefix}_sub_${idx}`,
+        title: sanitizeText(step, LIMITS.MAX_TASK_TITLE_LEN) || 'Untitled step',
+        completed: false,
+      };
+      if (planned !== undefined) {
+        subtask.plannedMinutes = planned;
+      }
+      return subtask;
+    });
+}
+
+export function getTemplatesForSubject(
+  templates: StudyTemplate[],
+  subject: string
+): StudyTemplate[] {
+  const target = normalizeSubject(subject).toLowerCase();
+  return templates
+    .filter((t) => normalizeSubject(t.subject).toLowerCase() === target)
+    .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+}
+
+export function appendTemplateSubtasks(
+  existingSubtasks: StudySubtask[] | undefined,
+  template: StudyTemplate,
+  idPrefix: string
+): StudySubtask[] {
+  const existing = Array.isArray(existingSubtasks) ? existingSubtasks : [];
+  if (existing.length >= LIMITS.MAX_SUBTASKS) {
+    return existing.slice(0, LIMITS.MAX_SUBTASKS);
+  }
+  const fresh = buildSubtasksFromTemplate(template, idPrefix);
+  return [...existing, ...fresh].slice(0, LIMITS.MAX_SUBTASKS);
+}
+
+export function groupTemplatesBySubject(
+  templates: StudyTemplate[],
+  prioritySubject?: string
+): Array<{ subject: string; templates: StudyTemplate[] }> {
+  const groups = new Map<string, StudyTemplate[]>();
+  const sorted = [...templates].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  for (const tpl of sorted) {
+    const subj = normalizeSubject(tpl.subject);
+    const list = groups.get(subj);
+    if (list) {
+      list.push(tpl);
+    } else {
+      groups.set(subj, [tpl]);
+    }
+  }
+  const entries = Array.from(groups.entries()).map(([subject, list]) => ({
+    subject,
+    templates: list,
+  }));
+  const priorityLower = prioritySubject ? normalizeSubject(prioritySubject).toLowerCase() : null;
+  entries.sort((a, b) => {
+    if (priorityLower) {
+      const aMatch = a.subject.toLowerCase() === priorityLower;
+      const bMatch = b.subject.toLowerCase() === priorityLower;
+      if (aMatch && !bMatch) return -1;
+      if (!aMatch && bMatch) return 1;
+    }
+    return a.subject.localeCompare(b.subject);
+  });
+  return entries;
+}
+
+export interface DurationEval {
+  status: 'none' | 'target-only' | 'logged-only' | 'on-time' | 'over-time';
+  bonusRatio: number;
+  bonusPct: number;
+  label: string;
+  detail?: string;
+}
+
+export interface ResolvedTaskDuration {
+  plannedMinutes?: number;
+  actualMinutes?: number;
+  plannedFromSubtasks: boolean;
+  actualFromSubtasks: boolean;
+  hasPartialSubtaskActuals: boolean;
+  hasSubtaskDurationPair: boolean;
+  timedSubtasksCount: number;
+}
+
+function sanitizeSummedMinutes(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === '') return undefined;
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return undefined;
+  const rounded = roundMinutesValue(num);
+  if (rounded <= 0) return undefined;
+  return Math.min(LIMITS.MAX_MINUTES * LIMITS.MAX_SUBTASKS, rounded);
+}
+
+/**
+ * Resolves effective target (planned) and actual durations for a study task.
+ * Any non-cancelled subtasks that have plannedMinutes (or actualMinutes) are summed
+ * automatically to form the main task's duration for that dimension.
+ * When subtasks have plannedMinutes but only a subset have actualMinutes logged,
+ * `hasPartialSubtaskActuals` is flagged so partial logged time is not mislabeled as "early".
+ */
+export function resolveTaskDuration(task: StudyTask): ResolvedTaskDuration {
+  const activeSubs = (task.subtasks ?? []).filter((s) => !s.cancelled);
+
+  let subPlannedSum = 0;
+  let subPlannedCount = 0;
+  let subActualSum = 0;
+  let subActualCount = 0;
+  let plannedSubsMissingActual = 0;
+  let hasSubtaskDurationPair = false;
+  let timedSubtasksCount = 0;
+
+  for (const s of activeSubs) {
+    const sp = sanitizeMinutes(s.plannedMinutes);
+    const sa = sanitizeMinutes(s.actualMinutes);
+    if (sp || sa) timedSubtasksCount++;
+    if (sp) {
+      subPlannedSum += sp;
+      subPlannedCount++;
+      if (!sa) {
+        plannedSubsMissingActual++;
+      } else {
+        hasSubtaskDurationPair = true;
+      }
+    }
+    if (sa) {
+      subActualSum += sa;
+      subActualCount++;
+    }
+  }
+
+  const plannedFromSubtasks = subPlannedCount > 0;
+  const actualFromSubtasks = subActualCount > 0;
+  const plannedMinutes = plannedFromSubtasks
+    ? roundMinutesValue(subPlannedSum)
+    : sanitizeMinutes(task.plannedMinutes);
+  const actualMinutes = actualFromSubtasks
+    ? roundMinutesValue(subActualSum)
+    : sanitizeMinutes(task.actualMinutes);
+
+  const hasPartialSubtaskActuals =
+    plannedFromSubtasks && actualFromSubtasks && plannedSubsMissingActual > 0;
+
+  return {
+    plannedMinutes,
+    actualMinutes,
+    plannedFromSubtasks,
+    actualFromSubtasks,
+    hasPartialSubtaskActuals,
+    hasSubtaskDurationPair,
+    timedSubtasksCount,
+  };
+}
+
+export interface EvaluateDurationOptions {
+  hideBonusPct?: boolean;
+  partialActuals?: boolean;
+  allowSummedTotal?: boolean;
+}
+
+/**
+ * Evaluates optional planned vs actual time duration on a task or subtask.
+ * - On time or faster (actual <= planned): +10% base boost plus up to +5% for speed margin (+10%..+15% max)
+ * - Over target (actual > planned): -3% pace adjustment to encourage working faster
+ * - Missing either duration or not completed yet: 0 boost (strictly optional)
+ */
+export function evaluateDurationPerformance(
+  plannedMinutes?: number,
+  actualMinutes?: number,
+  completed = false,
+  options?: EvaluateDurationOptions
+): DurationEval {
+  const normalize = options?.allowSummedTotal ? sanitizeSummedMinutes : sanitizeMinutes;
+  const planned = normalize(plannedMinutes);
+  const actual = normalize(actualMinutes);
+
+  if (planned && actual) {
+    if (options?.partialActuals) {
+      return {
+        status: 'target-only',
+        bonusRatio: 0,
+        bonusPct: 0,
+        label: `${actual}m logged · ${planned}m goal`,
+        detail: `Target ${planned}m from subtasks · ${actual}m logged so far`,
+      };
+    }
+
+    const diff = roundMinutesValue(actual - planned);
+    const earlyDelta = roundMinutesValue(planned - actual);
+    const timingText =
+      diff < 0 ? `${earlyDelta}m early` : diff === 0 ? 'On time' : `${diff}m late`;
+    const detail = `Target ${planned}m · Actual ${actual}m (${timingText})`;
+
+    if (!completed) {
+      return {
+        status: actual <= planned ? 'on-time' : 'over-time',
+        bonusRatio: 0,
+        bonusPct: 0,
+        label: `${actual}m (goal ${planned}m) · ${timingText}`,
+        detail,
+      };
+    }
+    if (actual <= planned) {
+      const speedMargin = (planned - actual) / planned;
+      const bonusRatio = Math.min(0.15, Number((0.1 + 0.05 * speedMargin).toFixed(4)));
+      const bonusPct = Math.min(15, Math.round(bonusRatio * 100));
+      return {
+        status: 'on-time',
+        bonusRatio,
+        bonusPct,
+        label: options?.hideBonusPct
+          ? `${actual}m (goal ${planned}m) · ${timingText}`
+          : `${actual}m (goal ${planned}m) · ${timingText} (+${bonusPct}%)`,
+        detail,
+      };
+    }
+    return {
+      status: 'over-time',
+      bonusRatio: -0.03,
+      bonusPct: -3,
+      label: options?.hideBonusPct
+        ? `${actual}m (goal ${planned}m) · ${timingText}`
+        : `${actual}m (goal ${planned}m) · ${timingText} (-3%)`,
+      detail,
+    };
+  }
+
+  if (planned) {
+    return {
+      status: 'target-only',
+      bonusRatio: 0,
+      bonusPct: 0,
+      label: `${planned}m target`,
+      detail: `Target duration: ${planned}m`,
+    };
+  }
+
+  if (actual) {
+    return {
+      status: 'logged-only',
+      bonusRatio: 0,
+      bonusPct: 0,
+      label: `${actual}m spent`,
+      detail: `Actual time spent: ${actual}m`,
+    };
+  }
+
+  return {
+    status: 'none',
+    bonusRatio: 0,
+    bonusPct: 0,
+    label: '',
+  };
+}
+
+export function computeTaskCompletionFromSubtasks(
+  subtasks: StudySubtask[] | undefined,
+  fallbackCompleted = false
+): boolean {
+  const list = subtasks ?? [];
+  if (list.length === 0) return fallbackCompleted;
+  const activeRegular = list.filter((s) => !s.cancelled && !s.isBonus);
+  if (activeRegular.length > 0) {
+    return activeRegular.every((s) => s.completed);
+  }
+  const activeBonus = list.filter((s) => !s.cancelled && s.isBonus);
+  if (activeBonus.length === 0) return false;
+  return activeBonus.every((s) => s.completed);
+}
+
+export function computeTaskBaseProgress(task: StudyTask): number {
+  const subs = task.subtasks ?? [];
+  if (subs.length === 0) {
+    return task.completed ? 1 : 0;
+  }
+  const activeRegular = subs.filter((s) => !s.cancelled && !s.isBonus);
+  if (activeRegular.length > 0) {
+    if (task.completed) return 1;
+    const done = activeRegular.filter((s) => s.completed).length;
+    return done / activeRegular.length;
+  }
+  const activeBonus = subs.filter((s) => !s.cancelled && s.isBonus);
+  if (activeBonus.length === 0) return task.completed ? 1 : 0;
+  if (task.completed) return 1;
+  const doneBonus = activeBonus.filter((s) => s.completed).length;
+  return doneBonus / activeBonus.length;
+}
+
+export function computeTaskProgress(task: StudyTask): number {
+  const subs = task.subtasks ?? [];
+  const base = computeTaskBaseProgress(task);
+
+  const activeRegular = subs.filter((s) => !s.cancelled && !s.isBonus);
+  const activeBonus = subs.filter((s) => !s.cancelled && s.isBonus);
+
+  let bonusSubBoost = 0;
+  if (activeRegular.length > 0 && activeBonus.length > 0) {
+    const doneBonus = activeBonus.filter((s) => s.completed).length;
+    bonusSubBoost = Math.min(0.45, doneBonus * 0.15);
+  }
+
+  let subTimeBoost = 0;
+  const activeSubsCount = activeRegular.length > 0 ? activeRegular.length : activeBonus.length;
+  if (activeSubsCount > 0) {
+    const rawSubTimeSum = subs.reduce((sum, sub) => {
+      if (sub.cancelled || !sub.completed) return sum;
+      return (
+        sum + evaluateDurationPerformance(sub.plannedMinutes, sub.actualMinutes, true).bonusRatio
+      );
+    }, 0);
+    subTimeBoost = rawSubTimeSum / activeSubsCount;
+  }
+
+  const resolved = resolveTaskDuration(task);
+  const taskTimeBoost =
+    !resolved.hasSubtaskDurationPair && !resolved.hasPartialSubtaskActuals
+      ? evaluateDurationPerformance(resolved.plannedMinutes, resolved.actualMinutes, task.completed, {
+          allowSummedTotal: resolved.plannedFromSubtasks || resolved.actualFromSubtasks,
+        }).bonusRatio
+      : 0;
+
+  return Math.max(
+    0,
+    Math.min(1.5, Number((base + bonusSubBoost + subTimeBoost + taskTimeBoost).toFixed(4)))
+  );
+}
+
+export function computeStudyBreakdown(tasks: StudyTask[]): StudyBreakdown {
+  const regularTasks = tasks.filter((t) => !t.isBonus);
+  const bonusTasks = tasks.filter((t) => Boolean(t.isBonus));
+
+  const regularTotal = regularTasks.length;
+  const regularCompleted = regularTasks.filter((t) => t.completed).length;
+  const bonusTasksTotal = bonusTasks.length;
+  const bonusTasksCompleted = bonusTasks.filter((t) => t.completed).length;
+
+  let baseRatio = 0;
+  let effectiveRatio = 0;
+  let bonusLiftRatio = 0;
+  let timeBoostRatio = 0;
+
+  if (regularTotal > 0) {
+    const baseSum = regularTasks.reduce((sum, t) => sum + computeTaskBaseProgress(t), 0);
+    const effectiveSum = regularTasks.reduce((sum, t) => sum + computeTaskProgress(t), 0);
+    baseRatio = baseSum / regularTotal;
+    const regularAvg = effectiveSum / regularTotal;
+
+    const bonusTaskLift = bonusTasks.reduce(
+      (sum, t) => sum + computeTaskProgress(t) * 0.25,
+      0
+    );
+    const bonusTaskBaseLift = bonusTasks.reduce(
+      (sum, t) => sum + computeTaskBaseProgress(t) * 0.25,
+      0
+    );
+
+    const regularSubBonusSum = regularTasks.reduce((sum, t) => {
+      const subs = t.subtasks ?? [];
+      const activeReg = subs.filter((s) => !s.cancelled && !s.isBonus);
+      const activeBon = subs.filter((s) => !s.cancelled && s.isBonus);
+      if (activeReg.length > 0 && activeBon.length > 0) {
+        return sum + Math.min(0.45, activeBon.filter((s) => s.completed).length * 0.15);
+      }
+      return sum;
+    }, 0);
+
+    effectiveRatio = Math.max(
+      0,
+      Math.min(1.5, Number((regularAvg + bonusTaskLift).toFixed(4)))
+    );
+    const maxBonusHeadroom = Math.max(0, Number((1.5 - baseRatio).toFixed(4)));
+    bonusLiftRatio = Math.min(
+      maxBonusHeadroom,
+      Math.max(0, Number((bonusTaskBaseLift + regularSubBonusSum / regularTotal).toFixed(4)))
+    );
+    timeBoostRatio = Number((effectiveRatio - baseRatio - bonusLiftRatio).toFixed(4));
+  } else if (bonusTasksTotal > 0) {
+    const rawBaseBonus = bonusTasks.reduce(
+      (sum, t) => sum + computeTaskBaseProgress(t) * 0.25,
+      0
+    );
+    const rawEffBonus = bonusTasks.reduce(
+      (sum, t) => sum + computeTaskProgress(t) * 0.25,
+      0
+    );
+    baseRatio = 0;
+    effectiveRatio = Math.max(0, Math.min(0.5, Number(rawEffBonus.toFixed(4))));
+    bonusLiftRatio = Math.min(0.5, Math.max(0, Number(rawBaseBonus.toFixed(4))));
+    timeBoostRatio = Number((effectiveRatio - bonusLiftRatio).toFixed(4));
+  }
+
+  let timedCompletedOnTime = 0;
+  let timedCompletedOverTime = 0;
+  let totalPlannedMinutes = 0;
+  let totalActualMinutes = 0;
+
+  for (const t of tasks) {
+    const resolved = resolveTaskDuration(t);
+    if (resolved.plannedMinutes) totalPlannedMinutes += resolved.plannedMinutes;
+    if (resolved.actualMinutes) totalActualMinutes += resolved.actualMinutes;
+
+    if (!resolved.hasSubtaskDurationPair && !resolved.hasPartialSubtaskActuals) {
+      const tEval = evaluateDurationPerformance(
+        resolved.plannedMinutes,
+        resolved.actualMinutes,
+        t.completed,
+        { allowSummedTotal: resolved.plannedFromSubtasks || resolved.actualFromSubtasks }
+      );
+      if (t.completed && tEval.status === 'on-time') timedCompletedOnTime++;
+      if (t.completed && tEval.status === 'over-time') timedCompletedOverTime++;
+    }
+
+    for (const s of t.subtasks ?? []) {
+      if (s.cancelled) continue;
+      const sPlanned = sanitizeMinutes(s.plannedMinutes);
+      const sActual = sanitizeMinutes(s.actualMinutes);
+      const sEval = evaluateDurationPerformance(sPlanned, sActual, s.completed);
+      if (s.completed && sEval.status === 'on-time') timedCompletedOnTime++;
+      if (s.completed && sEval.status === 'over-time') timedCompletedOverTime++;
+    }
+  }
+
+  const basePct = Math.round((baseRatio + Number.EPSILON) * 100);
+  const effectivePct = Math.round((effectiveRatio + Number.EPSILON) * 100);
+  const bonusLiftPct = Math.min(
+    Math.max(0, 150 - basePct),
+    Math.round((bonusLiftRatio + Number.EPSILON) * 100)
+  );
+  const timeBoostPct = effectivePct - basePct - bonusLiftPct;
+
+  return {
+    regularTotal,
+    regularCompleted,
+    bonusTasksTotal,
+    bonusTasksCompleted,
+    baseRatio,
+    effectiveRatio,
+    basePct,
+    effectivePct,
+    bonusLiftPct,
+    timeBoostPct,
+    timedCompletedOnTime,
+    timedCompletedOverTime,
+    totalPlannedMinutes: roundMinutesValue(totalPlannedMinutes),
+    totalActualMinutes: roundMinutesValue(totalActualMinutes),
+  };
+}
+
+export function computeStudyProgressRatio(tasks: StudyTask[]): number {
+  return computeStudyBreakdown(tasks).effectiveRatio;
+}
+
+export function computeRecordStudyProgressPct(
+  record: Pick<DailyRecord, 'studyCompleted' | 'studyTotal' | 'studyTasks'>
+): number {
+  if (Array.isArray(record.studyTasks) && record.studyTasks.length > 0) {
+    return computeStudyBreakdown(record.studyTasks).effectivePct;
+  }
+  return record.studyTotal > 0 ? Math.round((record.studyCompleted / record.studyTotal) * 100) : 0;
+}
+
+export function computeRecordStudyBasePct(
+  record: Pick<DailyRecord, 'studyCompleted' | 'studyTotal' | 'studyTasks'>
+): number {
+  if (Array.isArray(record.studyTasks) && record.studyTasks.length > 0) {
+    return computeStudyBreakdown(record.studyTasks).basePct;
+  }
+  return record.studyTotal > 0 ? Math.round((record.studyCompleted / record.studyTotal) * 100) : 0;
+}
+
+export function reorderStudyTask(
+  tasks: StudyTask[],
+  taskId: string,
+  destination: 'up' | 'down' | string
+): StudyTask[] {
+  const fromIdx = tasks.findIndex((t) => t.id === taskId);
+  if (fromIdx === -1) return tasks;
+  const subj = normalizeSubject(tasks[fromIdx].subject);
+
+  if (destination === 'up' || destination === 'down') {
+    const step = destination === 'up' ? -1 : 1;
+    let targetIdx = -1;
+    for (let i = fromIdx + step; i >= 0 && i < tasks.length; i += step) {
+      if (normalizeSubject(tasks[i].subject) === subj) {
+        targetIdx = i;
+        break;
+      }
+    }
+    if (targetIdx === -1) return tasks;
+    const next = [...tasks];
+    const tmp = next[fromIdx];
+    next[fromIdx] = next[targetIdx];
+    next[targetIdx] = tmp;
+    return next;
+  }
+
+  const toIdx = tasks.findIndex((t) => t.id === destination);
+  if (toIdx === -1 || toIdx === fromIdx) return tasks;
+  if (normalizeSubject(tasks[toIdx].subject) !== subj) return tasks;
+  const next = [...tasks];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
+export function reorderStudySubtask(
+  subtasks: StudySubtask[],
+  subtaskId: string,
+  destination: 'up' | 'down' | string
+): StudySubtask[] {
+  const fromIdx = subtasks.findIndex((s) => s.id === subtaskId);
+  if (fromIdx === -1) return subtasks;
+
+  let toIdx = -1;
+  if (destination === 'up') {
+    toIdx = fromIdx - 1;
+  } else if (destination === 'down') {
+    toIdx = fromIdx + 1;
+  } else {
+    toIdx = subtasks.findIndex((s) => s.id === destination);
+  }
+
+  if (toIdx < 0 || toIdx >= subtasks.length || toIdx === fromIdx) {
+    return subtasks;
+  }
+  const next = [...subtasks];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
+export function sanitizeTimerEpochMs(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return undefined;
+  const floored = Math.floor(num);
+  if (floored < 1 || floored > LIMITS.MAX_TIMER_EPOCH_MS) return undefined;
+  return floored;
+}
+
+export function sanitizeFocusSeconds(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return undefined;
+  const floored = Math.floor(num);
+  if (floored < 0) return 0;
+  return Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, floored);
+}
+
+export function sanitizeFocusSplits(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const clean: number[] = [];
+  for (const item of raw.slice(0, LIMITS.MAX_FOCUS_SPLITS)) {
+    const sec = sanitizeFocusSeconds(item);
+    if (sec !== undefined) {
+      clean.push(sec);
+    }
+  }
+  return clean;
+}
+
+export function sanitizeStudyTasks(tasks: StudyTask[]): StudyTask[] {
+  return tasks
+    .slice(0, LIMITS.MAX_STUDY_TASKS)
+    .map((task, idx) => {
+      const cleanTitle = sanitizeMultilineTitle(task.title, LIMITS.MAX_TASK_TITLE_LEN);
+      const cleanId =
+        String(task.id || `task-${idx}`)
+          .replace(/[^a-zA-Z0-9_\-]/g, '')
+          .slice(0, LIMITS.MAX_TASK_ID_LEN) || `task-${idx}`;
+      const cleanTask: StudyTask = {
+        id: cleanId,
+        title: cleanTitle || 'Untitled study item',
+        completed: Boolean(task.completed),
+        subject: normalizeSubject(task.subject),
+        subtasks: sanitizeStudySubtasks(task.subtasks),
+      };
+      if (task.isBonus) {
+        cleanTask.isBonus = true;
+      }
+      const planned = sanitizeMinutes(task.plannedMinutes);
+      if (planned !== undefined) {
+        cleanTask.plannedMinutes = planned;
+      }
+      const actual = sanitizeMinutes(task.actualMinutes);
+      if (actual !== undefined) {
+        cleanTask.actualMinutes = actual;
+      }
+      const timerStartedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+      if (timerStartedAt !== undefined) {
+        cleanTask.timerStartedAt = timerStartedAt;
+        const focusAccumulatedSec = sanitizeFocusSeconds(task.focusAccumulatedSec);
+        if (focusAccumulatedSec !== undefined) {
+          cleanTask.focusAccumulatedSec = focusAccumulatedSec;
+        }
+        const focusCheckpointSec = sanitizeFocusSeconds(task.focusCheckpointSec);
+        if (focusCheckpointSec !== undefined) {
+          cleanTask.focusCheckpointSec = focusCheckpointSec;
+        }
+        const focusSplits = sanitizeFocusSplits(task.focusSplits);
+        if (focusSplits.length > 0) {
+          cleanTask.focusSplits = focusSplits;
+        }
+        const timerFinishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
+        if (timerFinishedAt !== undefined) {
+          cleanTask.timerFinishedAt = Math.max(timerStartedAt, timerFinishedAt);
+        } else {
+          const focusResumedAt = sanitizeTimerEpochMs(task.focusResumedAt);
+          if (focusResumedAt !== undefined) {
+            cleanTask.focusResumedAt = Math.max(timerStartedAt, focusResumedAt);
+          }
+        }
+      }
+      return cleanTask;
+    });
+}
+
+export function sanitizeSocialConnections(
+  raw?: Partial<SocialConnectionsMap> | null
+): SocialConnectionsMap {
+  const count = sanitizeFriendCount(raw?.talkedFiveFriends?.count);
+  const talkedDone = Boolean(raw?.talkedFiveFriends?.completed);
+  return {
+    talkedFiveFriends: {
+      completed: talkedDone,
+      note: sanitizeNote(raw?.talkedFiveFriends?.note ?? '', LIMITS.MAX_NOTE_LEN),
+      count: talkedDone && count === 0 ? 5 : count,
+    },
+    calledFriend: {
+      completed: Boolean(raw?.calledFriend?.completed),
+      note: sanitizeNote(raw?.calledFriend?.note ?? '', LIMITS.MAX_NOTE_LEN),
+    },
+  };
+}
+
+export function sanitizeDailyState(
+  state: DailyState,
+  fallbackDate: Date = new Date()
+): DailyState {
+  const dateKey = LIMITS.DATE_KEY_REGEX.test(state.dateKey)
+    ? state.dateKey
+    : getLocalDateKey(fallbackDate);
+  const dayLabel =
+    sanitizeText(state.dayLabel, LIMITS.MAX_DAY_LABEL_LEN) || formatHumanDayLabel(fallbackDate);
+
+  return {
+    dayLabel,
+    dateKey,
+    studyTasks: sanitizeStudyTasks(Array.isArray(state.studyTasks) ? state.studyTasks : []),
+    prayers: {
+      fajr: Boolean(state.prayers?.fajr),
+      dhuhr: Boolean(state.prayers?.dhuhr),
+      asr: Boolean(state.prayers?.asr),
+      maghrib: Boolean(state.prayers?.maghrib),
+      isha: Boolean(state.prayers?.isha),
+    },
+    physicalActivity: {
+      completed: Boolean(state.physicalActivity?.completed),
+      note: sanitizeNote(state.physicalActivity?.note ?? '', LIMITS.MAX_NOTE_LEN),
+    },
+    reviewVideo: {
+      completed: Boolean(state.reviewVideo?.completed),
+      note: sanitizeNote(state.reviewVideo?.note ?? '', LIMITS.MAX_NOTE_LEN),
+    },
+    socialConnections: sanitizeSocialConnections(state.socialConnections),
+    dayNote: sanitizeNote(state.dayNote ?? '', LIMITS.MAX_DAY_NOTE_LEN),
+  };
+}
+
+export function computeSubtaskStats(tasks: StudyTask[]): SubtaskStats {
+  let total = 0;
+  let completed = 0;
+  let skipped = 0;
+  let remaining = 0;
+  let bonusTotal = 0;
+  let bonusCompleted = 0;
+
+  for (const task of tasks) {
+    const subs = task.subtasks ?? [];
+    for (const sub of subs) {
+      total++;
+      if (sub.isBonus && !sub.cancelled) {
+        bonusTotal++;
+        if (sub.completed) bonusCompleted++;
+      }
+      if (sub.cancelled) {
+        skipped++;
+      } else if (sub.completed) {
+        completed++;
+      } else {
+        remaining++;
+      }
+    }
+  }
+
+  const activeTotal = completed + remaining;
+  const completionPct = activeTotal > 0 ? Math.round((completed / activeTotal) * 100) : 0;
+  const skippedPct = total > 0 ? Math.round((skipped / total) * 100) : 0;
+
+  return {
+    total,
+    completed,
+    skipped,
+    remaining,
+    activeTotal,
+    bonusTotal,
+    bonusCompleted,
+    completionPct,
+    skippedPct,
+  };
+}
+
+export function computeDaySummary(state: DailyState): DaySummary {
+  const studyTotal = state.studyTasks.length;
+  const studyCompleted = state.studyTasks.filter((t) => t.completed).length;
+  const studyBreakdown = computeStudyBreakdown(state.studyTasks);
+
+  const regularTasks = state.studyTasks.filter((t) => !t.isBonus);
+  const totalTaskProgress = regularTasks.reduce(
+    (sum, task) => sum + computeTaskBaseProgress(task),
+    0
+  );
+  const studyEquivalentCompleted = Number(totalTaskProgress.toFixed(2));
+  const studyBasePct = studyBreakdown.basePct;
+  const studyPct = studyBreakdown.effectivePct;
+  const subtasks = computeSubtaskStats(state.studyTasks);
+
+  const prayersTotal = 5;
+  const prayersCompleted = PRAYER_LIST.reduce(
+    (acc, p) => (state.prayers[p.key] ? acc + 1 : acc),
+    0
+  );
+  const prayersPct = Math.round((prayersCompleted / prayersTotal) * 100);
+
+  const physicalDone = Boolean(state.physicalActivity.completed);
+  const videoDone = Boolean(state.reviewVideo.completed);
+  const friendsTalkedDone = Boolean(state.socialConnections?.talkedFiveFriends?.completed);
+  const friendsCalledDone = Boolean(state.socialConnections?.calledFriend?.completed);
+  const habitsCompleted =
+    (physicalDone ? 1 : 0) +
+    (videoDone ? 1 : 0) +
+    (friendsTalkedDone ? 1 : 0) +
+    (friendsCalledDone ? 1 : 0);
+  const habitsTotal = 4;
+
+  let overallScore: number;
+  const nonStudyMax =
+    SCORE_WEIGHTS.PRAYERS +
+    SCORE_WEIGHTS.FRIENDS_TALK +
+    SCORE_WEIGHTS.FRIENDS_CALL +
+    SCORE_WEIGHTS.PHYSICAL +
+    SCORE_WEIGHTS.VIDEO;
+
+  const nonStudyEarned =
+    (prayersCompleted / prayersTotal) * SCORE_WEIGHTS.PRAYERS +
+    (friendsTalkedDone ? SCORE_WEIGHTS.FRIENDS_TALK : 0) +
+    (friendsCalledDone ? SCORE_WEIGHTS.FRIENDS_CALL : 0) +
+    (physicalDone ? SCORE_WEIGHTS.PHYSICAL : 0) +
+    (videoDone ? SCORE_WEIGHTS.VIDEO : 0);
+
+  if (studyBreakdown.regularTotal > 0) {
+    const weighted = studyBreakdown.effectiveRatio * SCORE_WEIGHTS.STUDY + nonStudyEarned;
+    overallScore = Math.min(LIMITS.MAX_SCORE_WITH_BONUS, Math.round(weighted));
+  } else {
+    const scaledBase = (nonStudyEarned / nonStudyMax) * 100;
+    const bonusStudyBoost = studyBreakdown.effectiveRatio * SCORE_WEIGHTS.STUDY;
+    overallScore = Math.min(
+      LIMITS.MAX_SCORE_WITH_BONUS,
+      Math.round(scaledBase + bonusStudyBoost)
+    );
+  }
+
+  const hasPartialOrBonus =
+    studyPct !== (studyTotal > 0 ? Math.round((studyCompleted / studyTotal) * 100) : 0);
+  const studySegment = hasPartialOrBonus
+    ? `${studyPct}% Study (${studyCompleted}/${studyTotal} full)`
+    : `${studyCompleted}/${studyTotal} Study`;
+  const summaryText = `${studySegment} · ${prayersCompleted}/5 Prayers · ${habitsCompleted}/4 Recharge & Friends`;
+
+  return {
+    studyCompleted,
+    studyEquivalentCompleted,
+    studyTotal,
+    studyBasePct,
+    studyPct,
+    studyBreakdown,
+    subtasks,
+    prayersCompleted,
+    prayersTotal,
+    prayersPct,
+    habitsCompleted,
+    habitsTotal,
+    physicalDone,
+    videoDone,
+    friendsTalkedDone,
+    friendsCalledDone,
+    overallScore,
+    summaryText,
+  };
+}
+
+export type NextDayMode = 'manual' | 'auto';
+
+export function resolveNextDayDate(
+  currentDateKey: string,
+  mode: NextDayMode = 'manual',
+  now: Date = new Date()
+): { dateKey: string; dayLabel: string } {
+  const target =
+    mode === 'auto'
+      ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0)
+      : addDaysToDateKey(currentDateKey, 1, now);
+  return {
+    dateKey: getLocalDateKey(target),
+    dayLabel: formatHumanDayLabel(target),
+  };
+}
+
+function buildCarriedOverTasks(tasks: StudyTask[], stamp: number): StudyTask[] {
+  return tasks
+    .filter((t) => !t.completed)
+    .map((t, idx) => {
+      const carried: StudyTask = {
+        id: `carry_${stamp}_${idx}`,
+        title: t.title,
+        completed: false,
+        subject: normalizeSubject(t.subject),
+        ...(t.isBonus ? { isBonus: true } : {}),
+        ...(sanitizeMinutes(t.plannedMinutes) !== undefined
+          ? { plannedMinutes: sanitizeMinutes(t.plannedMinutes) }
+          : {}),
+        ...(sanitizeMinutes(t.actualMinutes) !== undefined
+          ? { actualMinutes: sanitizeMinutes(t.actualMinutes) }
+          : {}),
+        subtasks: sanitizeStudySubtasks(t.subtasks).map((s, sIdx) => ({
+          id: `csub_${stamp}_${idx}_${sIdx}`,
+          title: s.title,
+          completed: s.completed,
+          ...(s.cancelled ? { cancelled: true } : {}),
+          ...(s.isBonus ? { isBonus: true } : {}),
+          ...(s.plannedMinutes !== undefined ? { plannedMinutes: s.plannedMinutes } : {}),
+          ...(s.actualMinutes !== undefined ? { actualMinutes: s.actualMinutes } : {}),
+        })),
+      };
+      const startedAt = sanitizeTimerEpochMs(t.timerStartedAt);
+      if (startedAt !== undefined) {
+        carried.timerStartedAt = startedAt;
+        const acc = sanitizeFocusSeconds(t.focusAccumulatedSec);
+        if (acc !== undefined) carried.focusAccumulatedSec = acc;
+        const checkpoint = sanitizeFocusSeconds(t.focusCheckpointSec);
+        if (checkpoint !== undefined) carried.focusCheckpointSec = checkpoint;
+        const splits = sanitizeFocusSplits(t.focusSplits);
+        if (splits.length > 0) carried.focusSplits = splits;
+        const finishedAt = sanitizeTimerEpochMs(t.timerFinishedAt);
+        if (finishedAt !== undefined) {
+          carried.timerFinishedAt = Math.max(startedAt, finishedAt);
+        } else {
+          const resumedAt = sanitizeTimerEpochMs(t.focusResumedAt);
+          if (resumedAt !== undefined) carried.focusResumedAt = Math.max(startedAt, resumedAt);
+        }
+      }
+      return carried;
+    });
+}
+
+export interface ArchiveOptions {
+  recordId?: string;
+  overrideDayLabel?: string;
+  carryOverUnfinishedStudy?: boolean;
+  nextDayMode?: NextDayMode;
+  now?: Date;
+}
+
+export function archiveAndResetDay(
+  currentState: DailyState,
+  options: ArchiveOptions = {}
+): { archivedRecord: DailyRecord; nextDayState: DailyState } {
+  const now = options.now ?? new Date();
+  const cleanState = sanitizeDailyState(currentState, now);
+  const summary = computeDaySummary(cleanState);
+
+  const dayLabel = options.overrideDayLabel
+    ? sanitizeText(options.overrideDayLabel, LIMITS.MAX_DAY_LABEL_LEN) || cleanState.dayLabel
+    : cleanState.dayLabel;
+
+  const rawId = options.recordId ?? `rec_${cleanState.dateKey}_${now.getTime()}`;
+  const safeId = rawId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128) || `rec_${now.getTime()}`;
+
+  const archivedRecord: DailyRecord = {
+    id: safeId,
+    dayLabel,
+    dateKey: cleanState.dateKey,
+    studyCompleted: summary.studyCompleted,
+    studyTotal: summary.studyTotal,
+    prayersCompleted: summary.prayersCompleted,
+    prayersTotal: 5,
+    physicalDone: summary.physicalDone,
+    videoDone: summary.videoDone,
+    friendsTalkedDone: summary.friendsTalkedDone,
+    friendsTalkedCount: sanitizeFriendCount(cleanState.socialConnections.talkedFiveFriends.count),
+    friendsCalledDone: summary.friendsCalledDone,
+    overallScore: summary.overallScore,
+    studyTasks: cleanState.studyTasks,
+    prayers: { ...cleanState.prayers },
+    physicalNote: cleanState.physicalActivity.note.trim(),
+    videoNote: cleanState.reviewVideo.note.trim(),
+    friendsTalkedNote: cleanState.socialConnections.talkedFiveFriends.note.trim(),
+    friendsCalledNote: cleanState.socialConnections.calledFriend.note.trim(),
+    dayNote: cleanState.dayNote.trim(),
+    archivedAtMs: now.getTime(),
+  };
+
+  const carriedTasks: StudyTask[] = options.carryOverUnfinishedStudy
+    ? buildCarriedOverTasks(cleanState.studyTasks, now.getTime())
+    : [];
+
+  const nextDates = resolveNextDayDate(
+    cleanState.dateKey,
+    options.nextDayMode ?? 'manual',
+    now
+  );
+
+  const nextDayState: DailyState = {
+    dayLabel: nextDates.dayLabel,
+    dateKey: nextDates.dateKey,
+    studyTasks: carriedTasks,
+    prayers: createEmptyPrayers(),
+    physicalActivity: { completed: false, note: '' },
+    reviewVideo: { completed: false, note: '' },
+    socialConnections: createEmptySocialConnections(),
+    dayNote: '',
+  };
+
+  return { archivedRecord, nextDayState };
+}
+
+export function dropAndJumpToToday(
+  currentState: DailyState,
+  options: { carryOverUnfinishedStudy?: boolean; now?: Date } = {}
+): DailyState {
+  const now = options.now ?? new Date();
+  const cleanState = sanitizeDailyState(currentState, now);
+  const carriedTasks = options.carryOverUnfinishedStudy
+    ? buildCarriedOverTasks(cleanState.studyTasks, now.getTime())
+    : [];
+  const todayDates = resolveNextDayDate(cleanState.dateKey, 'auto', now);
+  return {
+    dayLabel: todayDates.dayLabel,
+    dateKey: todayDates.dateKey,
+    studyTasks: carriedTasks,
+    prayers: createEmptyPrayers(),
+    physicalActivity: { completed: false, note: '' },
+    reviewVideo: { completed: false, note: '' },
+    socialConnections: createEmptySocialConnections(),
+    dayNote: '',
+  };
+}
+
+export function computeTrendAnalysis(records: DailyRecord[]): TrendAnalysis {
+  if (records.length === 0) {
+    return {
+      totalDays: 0,
+      averageScore: 0,
+      averagePrayers: 0,
+      averageStudyRate: 0,
+      averageSubtaskRate: 0,
+      subtasks: computeSubtaskStats([]),
+      currentPrayerStreak: 0,
+      longestPrayerStreak: 0,
+      bestDay: null,
+      trendDelta: 0,
+      trendLabel: 'Archive your first day to start the curve',
+    };
+  }
+
+  const ordered = [...records].sort((a, b) => {
+    if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+    return a.archivedAtMs - b.archivedAtMs;
+  });
+
+  const totalDays = ordered.length;
+  const averageScore = Math.round(
+    ordered.reduce((sum, r) => sum + r.overallScore, 0) / totalDays
+  );
+  const averagePrayers = Number(
+    (ordered.reduce((sum, r) => sum + r.prayersCompleted, 0) / totalDays).toFixed(1)
+  );
+
+  const daysWithStudy = ordered.filter(
+    (r) => r.studyTotal > 0 || (Array.isArray(r.studyTasks) && r.studyTasks.length > 0)
+  );
+  const averageStudyRate =
+    daysWithStudy.length > 0
+      ? Math.round(
+          daysWithStudy.reduce((sum, r) => sum + computeRecordStudyProgressPct(r), 0) /
+            daysWithStudy.length
+        )
+      : 0;
+
+  const subtasks = computeSubtaskStats(ordered.flatMap((r) => r.studyTasks ?? []));
+  const perDaySubtaskStats = ordered
+    .map((r) => computeSubtaskStats(r.studyTasks ?? []))
+    .filter((s) => s.activeTotal > 0);
+  const averageSubtaskRate =
+    perDaySubtaskStats.length > 0
+      ? Math.round(
+          perDaySubtaskStats.reduce((sum, s) => sum + s.completionPct, 0) /
+            perDaySubtaskStats.length
+        )
+      : 0;
+
+  let currentPrayerStreak = 0;
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    if (ordered[i].prayersCompleted === 5) {
+      currentPrayerStreak++;
+    } else {
+      break;
+    }
+  }
+
+  let longestPrayerStreak = 0;
+  let runningStreak = 0;
+  for (const r of ordered) {
+    if (r.prayersCompleted === 5) {
+      runningStreak++;
+      if (runningStreak > longestPrayerStreak) {
+        longestPrayerStreak = runningStreak;
+      }
+    } else {
+      runningStreak = 0;
+    }
+  }
+
+  const bestDay = ordered.reduce((best, r) =>
+    r.overallScore >= best.overallScore ? r : best
+  );
+
+  let trendDelta = 0;
+  if (ordered.length >= 2) {
+    const split = Math.max(1, Math.floor(ordered.length / 2));
+    const earlier = ordered.slice(0, ordered.length - split);
+    const recent = ordered.slice(ordered.length - split);
+    const earlierAvg = earlier.reduce((s, r) => s + r.overallScore, 0) / earlier.length;
+    const recentAvg = recent.reduce((s, r) => s + r.overallScore, 0) / recent.length;
+    trendDelta = Math.round(recentAvg - earlierAvg);
+  }
+
+  let trendLabel = 'Steady pace';
+  if (ordered.length === 1) {
+    trendLabel = 'Baseline recorded';
+  } else if (trendDelta >= 5) {
+    trendLabel = `Upward curve (+${trendDelta}% vs earlier)`;
+  } else if (trendDelta > 0) {
+    trendLabel = `Climbing (+${trendDelta}%)`;
+  } else if (trendDelta <= -5) {
+    trendLabel = `Dip of ${Math.abs(trendDelta)}% — time to bounce back`;
+  } else if (trendDelta < 0) {
+    trendLabel = `Slight dip (${trendDelta}%)`;
+  }
+
+  return {
+    totalDays,
+    averageScore,
+    averagePrayers,
+    averageStudyRate,
+    averageSubtaskRate,
+    subtasks,
+    currentPrayerStreak,
+    longestPrayerStreak,
+    bestDay,
+    trendDelta,
+    trendLabel,
+  };
+}
+
+export function computeVsYesterdayDelta(
+  records: DailyRecord[],
+  todayState?: DailyState
+): number | null {
+  if (records.length === 0) return null;
+  const ordered = [...records].sort((a, b) => {
+    if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+    return a.archivedAtMs - b.archivedAtMs;
+  });
+
+  if (todayState) {
+    const summary = computeDaySummary(todayState);
+    const hasTodayActivity =
+      summary.studyTotal > 0 || summary.prayersCompleted > 0 || summary.habitsCompleted > 0;
+    if (hasTodayActivity) {
+      const latestArchived = ordered[ordered.length - 1];
+      return summary.overallScore - latestArchived.overallScore;
+    }
+  }
+
+  if (ordered.length >= 2) {
+    return ordered[ordered.length - 1].overallScore - ordered[ordered.length - 2].overallScore;
+  }
+
+  return null;
+}
+
+export type StudyTaskTimerStatus = 'idle' | 'running' | 'paused' | 'finished';
+
+export interface StudyTaskTimingSnapshot {
+  status: StudyTaskTimerStatus;
+  focusedSec: number;
+  elapsedSec: number;
+}
+
+export function startStudyTaskTimer(task: StudyTask, nowMs: number = Date.now()): StudyTask {
+  const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  const next: StudyTask = {
+    ...task,
+    completed: false,
+    timerStartedAt: epoch,
+    focusAccumulatedSec: 0,
+    focusResumedAt: epoch,
+  };
+  delete next.timerFinishedAt;
+  delete next.focusCheckpointSec;
+  delete next.focusSplits;
+  return next;
+}
+
+export function pauseStudyTaskFocus(task: StudyTask, nowMs: number = Date.now()): StudyTask {
+  const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+  if (startedAt === undefined || sanitizeTimerEpochMs(task.timerFinishedAt) !== undefined) {
+    return task;
+  }
+  const resumedAt = sanitizeTimerEpochMs(task.focusResumedAt);
+  if (resumedAt === undefined) {
+    return task;
+  }
+  const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  const baseAcc = sanitizeFocusSeconds(task.focusAccumulatedSec) ?? 0;
+  const segmentSec = Math.max(0, Math.floor((epoch - resumedAt) / 1000));
+  const nextAcc = Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, baseAcc + segmentSec);
+  const next: StudyTask = {
+    ...task,
+    timerStartedAt: startedAt,
+    focusAccumulatedSec: nextAcc,
+  };
+  delete next.focusResumedAt;
+  return next;
+}
+
+export function resumeStudyTaskFocus(task: StudyTask, nowMs: number = Date.now()): StudyTask {
+  const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+  if (startedAt === undefined || sanitizeTimerEpochMs(task.timerFinishedAt) !== undefined) {
+    return task;
+  }
+  if (sanitizeTimerEpochMs(task.focusResumedAt) !== undefined) {
+    return task;
+  }
+  const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  return {
+    ...task,
+    timerStartedAt: startedAt,
+    focusAccumulatedSec: sanitizeFocusSeconds(task.focusAccumulatedSec) ?? 0,
+    focusResumedAt: Math.max(startedAt, epoch),
+  };
+}
+
+export function resetStudyTaskTimer(
+  task: StudyTask,
+  options?: { clearLoggedTime?: boolean; resetCompletion?: boolean }
+): StudyTask {
+  const next: StudyTask = { ...task };
+  delete next.timerStartedAt;
+  delete next.focusAccumulatedSec;
+  delete next.focusResumedAt;
+  delete next.timerFinishedAt;
+  delete next.focusCheckpointSec;
+  delete next.focusSplits;
+
+  if (options?.clearLoggedTime) {
+    delete next.actualMinutes;
+    if (next.subtasks) {
+      next.subtasks = next.subtasks.map((sub) => {
+        if (sub.actualMinutes === undefined) return sub;
+        const cleanSub = { ...sub };
+        delete cleanSub.actualMinutes;
+        return cleanSub;
+      });
+    }
+  }
+
+  if (options?.resetCompletion) {
+    next.completed = false;
+    if (next.subtasks) {
+      next.subtasks = next.subtasks.map((sub) =>
+        sub.cancelled ? sub : { ...sub, completed: false }
+      );
+    }
+  }
+
+  return next;
+}
+
+export function clearSubtaskLoggedTime(task: StudyTask, subtaskId: string): StudyTask {
+  if (!task.subtasks || task.subtasks.length === 0) return task;
+  let changed = false;
+  const nextSubtasks = task.subtasks.map((sub) => {
+    if (sub.id !== subtaskId || sub.actualMinutes === undefined) return sub;
+    changed = true;
+    const cleanSub = { ...sub };
+    delete cleanSub.actualMinutes;
+    return cleanSub;
+  });
+  if (!changed) return task;
+  return {
+    ...task,
+    subtasks: nextSubtasks,
+  };
+}
+
+function addLoggedMinutes(
+  existingMinutes: number | undefined,
+  deltaMinutes: number | undefined
+): number | undefined {
+  const delta = sanitizeMinutes(deltaMinutes);
+  const base = sanitizeMinutes(existingMinutes);
+  if (delta === undefined) return base;
+  if (base === undefined) return delta;
+  return Math.min(LIMITS.MAX_MINUTES, roundMinutesValue(base + delta));
+}
+
+export function finishStudyTaskTimer(
+  task: StudyTask,
+  nowMs: number = Date.now(),
+  options?: { activeSubtaskId?: string; completeTask?: boolean }
+): StudyTask {
+  const shouldComplete = options?.completeTask ?? true;
+  const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+  if (startedAt === undefined) {
+    return shouldComplete
+      ? {
+          ...task,
+          completed: true,
+        }
+      : task;
+  }
+  const existingFinishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
+  if (existingFinishedAt !== undefined) {
+    return shouldComplete && !task.completed
+      ? {
+          ...task,
+          completed: true,
+        }
+      : task;
+  }
+  const baseAcc = sanitizeFocusSeconds(task.focusAccumulatedSec) ?? 0;
+  const resumedAt = sanitizeTimerEpochMs(task.focusResumedAt);
+  const segmentSec =
+    resumedAt !== undefined ? Math.max(0, Math.floor((epoch - resumedAt) / 1000)) : 0;
+  const finalFocusSec = Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, baseAcc + segmentSec);
+  const finishedAt = Math.max(startedAt, epoch);
+
+  const next: StudyTask = {
+    ...task,
+    completed: shouldComplete ? true : task.completed,
+    timerStartedAt: startedAt,
+    focusAccumulatedSec: finalFocusSec,
+    timerFinishedAt: finishedAt,
+  };
+  delete next.focusResumedAt;
+
+  const activeSubs = (task.subtasks ?? []).filter((s) => !s.cancelled);
+  if (activeSubs.length === 0) {
+    const loggedTaskMinutes = splitSecondsToLoggedMinutes(finalFocusSec);
+    const totalMinutes = addLoggedMinutes(task.actualMinutes, loggedTaskMinutes);
+    if (totalMinutes !== undefined) {
+      next.actualMinutes = totalMinutes;
+    }
+    return next;
+  }
+
+  const prevCheckpoint = Math.min(
+    finalFocusSec,
+    sanitizeFocusSeconds(task.focusCheckpointSec) ?? 0
+  );
+  const trailingSplitSec = Math.max(0, finalFocusSec - prevCheckpoint);
+  if (trailingSplitSec > 0) {
+    const existingSplits = sanitizeFocusSplits(task.focusSplits);
+    next.focusSplits = [...existingSplits, trailingSplitSec].slice(-LIMITS.MAX_FOCUS_SPLITS);
+    next.focusCheckpointSec = finalFocusSec;
+
+    const trailingMinutes = splitSecondsToLoggedMinutes(trailingSplitSec);
+    if (trailingMinutes !== undefined && next.subtasks) {
+      const targetSub =
+        (options?.activeSubtaskId
+          ? activeSubs.find((s) => s.id === options.activeSubtaskId && !s.completed)
+          : undefined) ??
+        (options?.activeSubtaskId
+          ? activeSubs.find((s) => s.id === options.activeSubtaskId)
+          : undefined) ??
+        activeSubs.find((s) => !s.completed && !s.isBonus) ??
+        activeSubs.find((s) => !s.completed);
+      if (targetSub) {
+        next.subtasks = next.subtasks.map((sub) => {
+          if (sub.id !== targetSub.id) return sub;
+          const totalSubMinutes = addLoggedMinutes(sub.actualMinutes, trailingMinutes);
+          return totalSubMinutes !== undefined ? { ...sub, actualMinutes: totalSubMinutes } : sub;
+        });
+      }
+    }
+  }
+
+  return next;
+}
+
+export function stopAndSaveStudyTaskTimer(
+  task: StudyTask,
+  nowMs: number = Date.now(),
+  options?: { activeSubtaskId?: string }
+): StudyTask {
+  return finishStudyTaskTimer(task, nowMs, {
+    activeSubtaskId: options?.activeSubtaskId,
+    completeTask: false,
+  });
+}
+
+export function computeStudyTaskTimings(
+  task: StudyTask,
+  nowMs: number = Date.now()
+): StudyTaskTimingSnapshot {
+  const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+  if (startedAt === undefined) {
+    return { status: 'idle', focusedSec: 0, elapsedSec: 0 };
+  }
+  const finishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
+  const baseAcc = sanitizeFocusSeconds(task.focusAccumulatedSec) ?? 0;
+  if (finishedAt !== undefined) {
+    const elapsedSec = Math.max(0, Math.floor((finishedAt - startedAt) / 1000));
+    return {
+      status: 'finished',
+      focusedSec: Math.min(baseAcc, LIMITS.MAX_FOCUS_ACCUMULATED_SEC),
+      elapsedSec,
+    };
+  }
+
+  const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  const elapsedSec = Math.max(0, Math.floor((epoch - startedAt) / 1000));
+  const resumedAt = sanitizeTimerEpochMs(task.focusResumedAt);
+  if (resumedAt !== undefined) {
+    const activeSegSec = Math.max(0, Math.floor((epoch - resumedAt) / 1000));
+    return {
+      status: 'running',
+      focusedSec: Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, baseAcc + activeSegSec),
+      elapsedSec,
+    };
+  }
+
+  return {
+    status: 'paused',
+    focusedSec: baseAcc,
+    elapsedSec,
+  };
+}
+
+export interface SubjectTimeStats {
+  focusedSec: number;
+  elapsedSec: number;
+  loggedMinutes: number;
+}
+
+export function computeSubjectTimeStats(
+  tasks: StudyTask[],
+  nowMs: number = Date.now()
+): Record<string, SubjectTimeStats> {
+  const out: Record<string, SubjectTimeStats> = {};
+  for (const task of tasks) {
+    const subj = normalizeSubject(task.subject);
+    if (!out[subj]) {
+      out[subj] = { focusedSec: 0, elapsedSec: 0, loggedMinutes: 0 };
+    }
+    const snap = computeStudyTaskTimings(task, nowMs);
+    if (snap.status !== 'idle') {
+      out[subj].focusedSec += snap.focusedSec;
+      out[subj].elapsedSec += snap.elapsedSec;
+    }
+    const resolved = resolveTaskDuration(task);
+    if (resolved.actualMinutes !== undefined) {
+      out[subj].loggedMinutes = roundMinutesValue(
+        out[subj].loggedMinutes + resolved.actualMinutes
+      );
+    }
+  }
+  return out;
+}
+
+export function formatSavedStudyDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(totalSeconds) ? totalSeconds : 0));
+  if (safe === 0) return '0 min';
+  if (safe < 60) return `${safe} sec`;
+  const totalMins = Math.floor(safe / 60);
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hrs > 0 && mins > 0) return `${hrs} hr ${mins} min`;
+  if (hrs > 0) return `${hrs} hr`;
+  return `${mins} min`;
+}
+
+export function formatLiveTimerClock(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(totalSeconds) ? totalSeconds : 0));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (hrs > 0) {
+    return `${hrs}:${pad(mins)}:${pad(secs)}`;
+  }
+  return `${pad(mins)}:${pad(secs)}`;
+}
+
+export function splitSecondsToLoggedMinutes(splitSeconds: number): number | undefined {
+  if (!Number.isFinite(splitSeconds) || splitSeconds <= 0) return undefined;
+  const tenths = Math.round((splitSeconds / 60) * 10) / 10;
+  return Math.min(LIMITS.MAX_MINUTES, Math.max(0.1, tenths));
+}
+
+export function computeCurrentFocusSplitSec(
+  task: StudyTask,
+  nowMs: number = Date.now()
+): number {
+  const snap = computeStudyTaskTimings(task, nowMs);
+  if (snap.status !== 'running' && snap.status !== 'paused') {
+    return 0;
+  }
+  const checkpoint = Math.min(
+    snap.focusedSec,
+    sanitizeFocusSeconds(task.focusCheckpointSec) ?? 0
+  );
+  return Math.max(0, snap.focusedSec - checkpoint);
+}
+
+export function recordStudyTaskFocusSplit(
+  task: StudyTask,
+  nowMs: number = Date.now(),
+  options?: { subtaskId?: string; minAutoMinutes?: boolean }
+): { task: StudyTask; splitSec: number; loggedMinutes?: number } {
+  const snap = computeStudyTaskTimings(task, nowMs);
+  if (snap.status !== 'running' && snap.status !== 'paused') {
+    return { task, splitSec: 0 };
+  }
+  const prevCheckpoint = Math.min(
+    snap.focusedSec,
+    sanitizeFocusSeconds(task.focusCheckpointSec) ?? 0
+  );
+  const splitSec = Math.max(0, snap.focusedSec - prevCheckpoint);
+  const existingSplits = sanitizeFocusSplits(task.focusSplits);
+  const nextSplits = [...existingSplits, splitSec].slice(-LIMITS.MAX_FOCUS_SPLITS);
+  const loggedMinutes = splitSecondsToLoggedMinutes(splitSec);
+
+  let nextSubtasks = task.subtasks;
+  if (options?.subtaskId && nextSubtasks && loggedMinutes !== undefined) {
+    nextSubtasks = nextSubtasks.map((sub) => {
+      if (sub.id !== options.subtaskId || sub.cancelled) return sub;
+      if (options.minAutoMinutes && splitSec < 30) return sub;
+      if (options.minAutoMinutes && sub.actualMinutes !== undefined) return sub;
+      const nextActual = options.minAutoMinutes
+        ? loggedMinutes
+        : addLoggedMinutes(sub.actualMinutes, loggedMinutes);
+      return nextActual !== undefined
+        ? {
+            ...sub,
+            actualMinutes: nextActual,
+          }
+        : sub;
+    });
+  }
+
+  return {
+    task: {
+      ...task,
+      ...(nextSubtasks ? { subtasks: nextSubtasks } : {}),
+      focusCheckpointSec: snap.focusedSec,
+      focusSplits: nextSplits,
+    },
+    splitSec,
+    loggedMinutes,
+  };
+}
+
+export function completeSubtaskWithFocusSplit(
+  task: StudyTask,
+  subtaskId: string,
+  nowMs: number = Date.now()
+): { task: StudyTask; splitSec: number; loggedMinutes?: number; completedTask: boolean } {
+  const targetSub = (task.subtasks ?? []).find((s) => s.id === subtaskId);
+  if (!targetSub || targetSub.cancelled) {
+    return { task, splitSec: 0, completedTask: task.completed };
+  }
+
+  let updated: StudyTask = {
+    ...task,
+    subtasks: (task.subtasks ?? []).map((sub) => {
+      if (sub.id !== subtaskId) return sub;
+      const nextSub: StudySubtask = { ...sub, completed: true };
+      delete nextSub.cancelled;
+      return nextSub;
+    }),
+  };
+
+  let splitSec = 0;
+  let loggedMinutes: number | undefined;
+  const timing = computeStudyTaskTimings(updated, nowMs);
+  if (timing.status === 'running' || timing.status === 'paused') {
+    const pendingSplit = computeCurrentFocusSplitSec(updated, nowMs);
+    if (pendingSplit > 0) {
+      const splitRes = recordStudyTaskFocusSplit(updated, nowMs, { subtaskId });
+      updated = splitRes.task;
+      splitSec = splitRes.splitSec;
+      loggedMinutes = splitRes.loggedMinutes;
+    }
+  }
+
+  const nextCompleted = computeTaskCompletionFromSubtasks(updated.subtasks, updated.completed);
+  updated = {
+    ...updated,
+    completed: nextCompleted,
+  };
+
+  const completedTask = !task.completed && nextCompleted;
+  if (
+    completedTask &&
+    updated.timerStartedAt !== undefined &&
+    updated.timerFinishedAt === undefined
+  ) {
+    updated = finishStudyTaskTimer(updated, nowMs, { activeSubtaskId: subtaskId });
+  }
+
+  return {
+    task: updated,
+    splitSec,
+    loggedMinutes,
+    completedTask,
+  };
+}
+
+export function findActiveTimerTask(tasks: StudyTask[]): StudyTask | null {
+  let firstPaused: StudyTask | null = null;
+  for (const task of tasks) {
+    const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+    if (startedAt === undefined || sanitizeTimerEpochMs(task.timerFinishedAt) !== undefined) {
+      continue;
+    }
+    if (sanitizeTimerEpochMs(task.focusResumedAt) !== undefined) {
+      return task;
+    }
+    if (!firstPaused) {
+      firstPaused = task;
+    }
+  }
+  return firstPaused;
+}
+
+export function pickStopwatchTask(
+  tasks: StudyTask[],
+  preferredTaskId?: string | null,
+  nextTaskId?: string | null
+): StudyTask | null {
+  if (tasks.length === 0) return null;
+  if (preferredTaskId) {
+    const preferred = tasks.find((t) => t.id === preferredTaskId);
+    if (preferred) return preferred;
+  }
+  const activeTimer = findActiveTimerTask(tasks);
+  if (activeTimer) return activeTimer;
+  if (nextTaskId) {
+    const nextTask = tasks.find((t) => t.id === nextTaskId && !t.completed);
+    if (nextTask) return nextTask;
+  }
+  const firstIncomplete = tasks.find((t) => !t.completed);
+  return firstIncomplete ?? tasks[0] ?? null;
+}
+
+export interface StopwatchSubtaskResolution {
+  subtask: StudySubtask | null;
+  stepNumber: number;
+  totalActive: number;
+  completedActive: number;
+}
+
+export function resolveCurrentStopwatchSubtask(
+  task: StudyTask | null,
+  preferredSubtaskId?: string | null
+): StopwatchSubtaskResolution {
+  if (!task) {
+    return { subtask: null, stepNumber: 0, totalActive: 0, completedActive: 0 };
+  }
+  const activeSubs = (task.subtasks ?? []).filter((s) => !s.cancelled);
+  const totalActive = activeSubs.length;
+  const completedActive = activeSubs.filter((s) => s.completed).length;
+
+  if (totalActive === 0) {
+    return { subtask: null, stepNumber: 0, totalActive: 0, completedActive: 0 };
+  }
+
+  let selectedIdx = -1;
+  if (preferredSubtaskId) {
+    selectedIdx = activeSubs.findIndex((s) => s.id === preferredSubtaskId);
+  }
+  if (selectedIdx === -1) {
+    selectedIdx = activeSubs.findIndex((s) => !s.completed && !s.isBonus);
+  }
+  if (selectedIdx === -1) {
+    selectedIdx = activeSubs.findIndex((s) => !s.completed);
+  }
+
+  if (selectedIdx === -1) {
+    return { subtask: null, stepNumber: 0, totalActive, completedActive };
+  }
+
+  return {
+    subtask: activeSubs[selectedIdx],
+    stepNumber: selectedIdx + 1,
+    totalActive,
+    completedActive,
+  };
+}
+

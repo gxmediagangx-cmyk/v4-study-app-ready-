@@ -1,0 +1,273 @@
+'use client';
+
+import React from 'react';
+import type { User } from 'firebase/auth';
+import { Cloud, LogOut, Sparkles } from 'lucide-react';
+import type {
+  DailyRecord,
+  DailyState,
+  StudyTemplate,
+  TrendAnalysis,
+} from '@/lib/daily-tracker';
+import type { CodexStorageProbe } from '@/hooks/useCodexBridge';
+import type { LocalCodexPairing } from '@/lib/local-storage';
+import { CodexConnectCard } from './CodexConnectCard';
+import { ProgressChart } from './ProgressChart';
+import { PWAInstallButton } from './PWAControls';
+import { TemplatesManagerPanel } from './TemplateBoardModal';
+import { ThemeStudioPanel, ThemeToggle } from './ThemeToggle';
+
+interface WorkspaceProgressViewProps {
+  trend: TrendAnalysis;
+  records: DailyRecord[];
+  dailyState: DailyState;
+}
+
+export function WorkspaceProgressView({
+  trend,
+  records,
+  dailyState,
+}: WorkspaceProgressViewProps) {
+  return (
+    <div className="space-y-5">
+      <section aria-label="Long-term averages" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Days Recorded</p>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+            {trend.totalDays}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Archived daily cycles</p>
+        </div>
+        <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Average Score</p>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-violet-600 dark:text-violet-400 tabular-nums">
+            {trend.averageScore}%
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{trend.trendLabel}</p>
+        </div>
+        <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Prayers Average</p>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+            {trend.averagePrayers}/5
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {trend.currentPrayerStreak}d current · {trend.longestPrayerStreak}d best
+          </p>
+        </div>
+        <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Study Completion
+          </p>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+            {trend.averageStudyRate}%
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {trend.subtasks.total > 0
+              ? `Subtasks: ${trend.subtasks.completed} done · ${trend.subtasks.skipped} skipped`
+              : 'Planned tasks completed'}
+          </p>
+        </div>
+      </section>
+
+      <ProgressChart records={records} todayState={dailyState} />
+
+      <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 text-sm text-slate-600 dark:text-slate-400">
+        <h3 className="font-display font-semibold text-slate-900 dark:text-white">
+          How your daily score is calculated
+        </h3>
+        <p className="mt-1.5 leading-relaxed">
+          <strong>77% Core Focus:</strong> <strong>55% Study Plan</strong> +{' '}
+          <strong>22% Five Prayers</strong>.{' '}
+          <strong>23% Connections &amp; Recharge:</strong> <strong>9% Friends</strong> (4.5%
+          messaging 5+ friends + 4.5% calling a friend), <strong>7% Physical Activity</strong>, and{' '}
+          <strong>7% Daily Review Video</strong>. Optional time targets give +10% on time and up to
+          +15% maximum when completed early (or -3% when finished late to encourage working faster),
+          while Bonus tasks and Bonus subtasks add extra lift on top of your base plan without
+          penalizing you if skipped.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+interface WorkspaceSettingsViewProps {
+  user: User | null;
+  syncError?: string | null;
+  onRetrySync?: () => void;
+  templates: StudyTemplate[];
+  codexPairing: LocalCodexPairing | null;
+  codexSyncing: boolean;
+  codexStatusError?: string | null;
+  codexStorage?: CodexStorageProbe | null;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onOpenCalendar: () => void;
+  onSaveTemplate: (payload: {
+    id?: string;
+    name: string;
+    subject: string;
+    steps: string[];
+    stepPlannedMinutes?: number[];
+  }) => Promise<void> | void;
+  onDeleteTemplate: (templateId: string) => Promise<void> | void;
+  onGenerateCodexPairing: () => Promise<void>;
+  onSyncCodexNow: () => Promise<void>;
+  onRevokeCodexPairing: () => Promise<void>;
+}
+
+export function WorkspaceSettingsView({
+  user,
+  syncError,
+  onRetrySync,
+  templates,
+  codexPairing,
+  codexSyncing,
+  codexStatusError,
+  codexStorage,
+  onSignIn,
+  onSignOut,
+  onOpenCalendar,
+  onSaveTemplate,
+  onDeleteTemplate,
+  onGenerateCodexPairing,
+  onSyncCodexNow,
+  onRevokeCodexPairing,
+}: WorkspaceSettingsViewProps) {
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <section className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 space-y-4">
+        <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+          Cloud Sync &amp; Account
+        </h2>
+        {user ? (
+          <div className="space-y-3">
+            <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#12172B] border border-slate-200 dark:border-[#242B45]">
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                {user.displayName || 'Ruvo User'}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">{user.email}</p>
+              {syncError ? (
+                <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">
+                  Local-first mode active ({syncError})
+                </p>
+              ) : !user.emailVerified ? (
+                <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">
+                  Email verification required before Firebase sync
+                </p>
+              ) : (
+                <p className="mt-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+                  Connected to Firebase Firestore
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {syncError && onRetrySync && (
+                <button
+                  type="button"
+                  onClick={onRetrySync}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 rounded-lg transition-colors"
+                >
+                  Retry Firebase Sync
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#161C33] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-lg transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Sign out</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Currently running offline on this device. Sign in with Google to sync your daily
+              checklist and archived records to Firebase.
+            </p>
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg transition-colors"
+            >
+              <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Sign in to Sync</span>
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+            Themes, Colors &amp; App Install
+          </h2>
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            <PWAInstallButton />
+          </div>
+        </div>
+
+        <ThemeStudioPanel />
+
+        <div className="p-3.5 rounded-lg bg-violet-500/5 border border-violet-500/20 text-xs text-slate-600 dark:text-slate-300 flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Sparkles className="w-4 h-4 text-violet-500 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-semibold text-slate-900 dark:text-white">
+                Weekly &amp; Monthly Priority Calendar Active
+              </p>
+              <p className="mt-0.5 text-slate-500 dark:text-slate-400 leading-relaxed">
+                Schedule repeating weekly lessons or specific dates, expand any day full screen, and
+                send items to Today&apos;s Study Plan.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenCalendar}
+            className="px-2.5 py-1.5 text-[11px] font-semibold text-violet-600 dark:text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 rounded-md whitespace-nowrap shrink-0"
+          >
+            Open Calendar
+          </button>
+        </div>
+      </section>
+
+      <section
+        id="settings-subtask-templates"
+        aria-labelledby="settings-subtask-templates-heading"
+        className="lg:col-span-2 bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 space-y-4"
+      >
+        <div className="space-y-1">
+          <h2
+            id="settings-subtask-templates-heading"
+            className="font-display text-sm font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100"
+          >
+            Custom Subtask Templates
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            Save multiple reusable custom subtask sets per subject (for example, Arabic Set 1,
+            Arabic Set 2, or Chemistry sets). When picking a set inside any main task, its steps
+            append after any subtasks you already wrote.
+          </p>
+        </div>
+        <TemplatesManagerPanel
+          templates={templates}
+          onSaveTemplate={onSaveTemplate}
+          onDeleteTemplate={onDeleteTemplate}
+        />
+      </section>
+
+      <CodexConnectCard
+        pairing={codexPairing}
+        syncing={codexSyncing}
+        statusError={codexStatusError}
+        storageInfo={codexStorage}
+        onGeneratePairing={onGenerateCodexPairing}
+        onSyncNow={onSyncCodexNow}
+        onRevokePairing={onRevokeCodexPairing}
+      />
+    </div>
+  );
+}

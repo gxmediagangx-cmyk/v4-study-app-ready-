@@ -1,0 +1,402 @@
+export type PrayerKey = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
+
+export interface PrayerDefinition {
+  key: PrayerKey;
+  name: string;
+  arabic: string;
+  subtitle: string;
+}
+
+export const PRAYER_LIST: readonly PrayerDefinition[] = [
+  { key: 'fajr', name: 'Fajr', arabic: 'الفجر', subtitle: 'Dawn prayer' },
+  { key: 'dhuhr', name: 'Dhuhr', arabic: 'الظهر', subtitle: 'Midday prayer' },
+  { key: 'asr', name: 'Asr', arabic: 'العصر', subtitle: 'Afternoon prayer' },
+  { key: 'maghrib', name: 'Maghrib', arabic: 'المغرب', subtitle: 'Sunset prayer' },
+  { key: 'isha', name: 'Isha', arabic: 'العشاء', subtitle: 'Night prayer' },
+] as const;
+
+export type PrayersMap = Record<PrayerKey, boolean>;
+
+export const SENIOR_3_SUBJECTS = [
+  'Chemistry',
+  'Physics',
+  'Biology',
+  'Mathematics',
+  'Arabic',
+  'English',
+  'French',
+  'German',
+  'Geology',
+  'General',
+] as const;
+
+export const LESSON_SUBTASK_PRESET = [
+  'Watch the lesson',
+  'Solve on it',
+  'See your mistakes',
+] as const;
+
+export interface StudySubtask {
+  id: string;
+  title: string;
+  completed: boolean;
+  cancelled?: boolean;
+  isBonus?: boolean;
+  plannedMinutes?: number;
+  actualMinutes?: number;
+}
+
+export interface StudyTask {
+  id: string;
+  title: string;
+  completed: boolean;
+  subject?: string;
+  subtasks?: StudySubtask[];
+  isBonus?: boolean;
+  plannedMinutes?: number;
+  actualMinutes?: number;
+  timerStartedAt?: number;
+  focusAccumulatedSec?: number;
+  focusResumedAt?: number;
+  timerFinishedAt?: number;
+  focusCheckpointSec?: number;
+  focusSplits?: number[];
+}
+
+export interface StudyTemplate {
+  id: string;
+  name: string;
+  subject: string;
+  steps: string[];
+  /** Parallel to steps: 0 = no target estimate, 1..1440 = target minutes */
+  stepPlannedMinutes?: number[];
+  updatedAtMs: number;
+}
+
+export type SchedulePriority = 'high' | 'medium' | 'low';
+export type ScheduleRecurrence = 'weekly' | 'once';
+
+export interface WeeklyScheduleDateOverride {
+  cancelled?: boolean;
+  startTime?: string; // 'HH:MM' 24h override for that specific dateKey only
+  endTime?: string; // 'HH:MM' 24h override for that specific dateKey only
+}
+
+export interface WeeklyScheduleEvent {
+  id: string;
+  title: string;
+  subject: string;
+  recurrence: ScheduleRecurrence;
+  dayOfWeek: number; // 0 = Sunday .. 6 = Saturday
+  dateKey?: string; // 'YYYY-MM-DD' for 'once' events
+  startTime: string; // 'HH:MM' 24h
+  endTime?: string; // optional 'HH:MM' 24h
+  priority: SchedulePriority;
+  note?: string;
+  /** Per-date overrides for recurring weekly lessons, keyed by 'YYYY-MM-DD' */
+  overrides?: Record<string, WeeklyScheduleDateOverride>;
+  updatedAtMs: number;
+}
+
+export interface ResolvedScheduleOccurrence extends WeeklyScheduleEvent {
+  occurrenceDateKey?: string;
+  isCancelledForDate?: boolean;
+  isTimeOverriddenForDate?: boolean;
+  baseStartTime?: string;
+  baseEndTime?: string;
+}
+
+export const WEEKDAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
+
+export const WEEKDAY_SHORT_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+export interface HabitEntry {
+  completed: boolean;
+  note: string;
+}
+
+export interface FriendHabitEntry extends HabitEntry {
+  count?: number;
+}
+
+export interface SocialConnectionsMap {
+  talkedFiveFriends: FriendHabitEntry;
+  calledFriend: HabitEntry;
+}
+
+export interface DailyState {
+  dayLabel: string;
+  dateKey: string;
+  studyTasks: StudyTask[];
+  prayers: PrayersMap;
+  physicalActivity: HabitEntry;
+  reviewVideo: HabitEntry;
+  socialConnections: SocialConnectionsMap;
+  dayNote: string;
+}
+
+export interface DailyRecord {
+  id: string;
+  dayLabel: string;
+  dateKey: string;
+  studyCompleted: number;
+  studyTotal: number;
+  prayersCompleted: number;
+  prayersTotal: number;
+  physicalDone: boolean;
+  videoDone: boolean;
+  friendsTalkedDone: boolean;
+  friendsTalkedCount?: number;
+  friendsCalledDone: boolean;
+  overallScore: number;
+  studyTasks: StudyTask[];
+  prayers: PrayersMap;
+  physicalNote: string;
+  videoNote: string;
+  friendsTalkedNote: string;
+  friendsCalledNote: string;
+  dayNote: string;
+  archivedAtMs: number;
+}
+
+export interface SubtaskStats {
+  total: number;
+  completed: number;
+  skipped: number;
+  remaining: number;
+  activeTotal: number;
+  bonusTotal: number;
+  bonusCompleted: number;
+  completionPct: number;
+  skippedPct: number;
+}
+
+export interface StudyBreakdown {
+  regularTotal: number;
+  regularCompleted: number;
+  bonusTasksTotal: number;
+  bonusTasksCompleted: number;
+  baseRatio: number;
+  effectiveRatio: number;
+  basePct: number;
+  effectivePct: number;
+  bonusLiftPct: number;
+  timeBoostPct: number;
+  timedCompletedOnTime: number;
+  timedCompletedOverTime: number;
+  totalPlannedMinutes: number;
+  totalActualMinutes: number;
+}
+
+export interface DaySummary {
+  studyCompleted: number;
+  studyEquivalentCompleted: number;
+  studyTotal: number;
+  studyBasePct: number;
+  studyPct: number;
+  studyBreakdown: StudyBreakdown;
+  subtasks: SubtaskStats;
+  prayersCompleted: number;
+  prayersTotal: number;
+  prayersPct: number;
+  habitsCompleted: number;
+  habitsTotal: number;
+  physicalDone: boolean;
+  videoDone: boolean;
+  friendsTalkedDone: boolean;
+  friendsCalledDone: boolean;
+  overallScore: number;
+  summaryText: string;
+}
+
+export interface TrendAnalysis {
+  totalDays: number;
+  averageScore: number;
+  averagePrayers: number;
+  averageStudyRate: number;
+  averageSubtaskRate: number;
+  subtasks: SubtaskStats;
+  currentPrayerStreak: number;
+  longestPrayerStreak: number;
+  bestDay: DailyRecord | null;
+  trendDelta: number;
+  trendLabel: string;
+}
+
+export type AchievementCategory = 'study' | 'prayers' | 'habits' | 'mastery';
+
+export interface PetAvatarReward {
+  id: string;
+  name: string;
+  species: string;
+  imageSrc?: string;
+}
+
+export interface Achievement {
+  id: string;
+  title: string;
+  description: string;
+  unlocked: boolean;
+  progress: number;
+  target: number;
+  tone: 'violet' | 'blue' | 'emerald' | 'amber' | 'fuchsia';
+  category: AchievementCategory;
+  rewardAvatar: PetAvatarReward;
+}
+
+// Blueprint-synchronized volumetric limits
+export const LIMITS = {
+  MAX_STUDY_TASKS: 50,
+  MAX_SUBTASKS: 20,
+  MAX_TEMPLATES: 40,
+  MAX_TEMPLATE_NAME_LEN: 80,
+  MAX_SCHEDULE_EVENTS: 100,
+  MAX_SCHEDULE_OVERRIDES: 60,
+  MAX_EVENT_TITLE_LEN: 120,
+  MAX_EVENT_NOTE_LEN: 200,
+  MAX_TASK_ID_LEN: 64,
+  MAX_TASK_TITLE_LEN: 200,
+  MAX_SUBJECT_LEN: 48,
+  MAX_NOTE_LEN: 200,
+  MAX_DAY_NOTE_LEN: 1500,
+  MAX_DAY_LABEL_LEN: 64,
+  MAX_MINUTES: 1440,
+  MAX_TIMER_EPOCH_MS: 9_999_999_999_999,
+  MAX_FOCUS_ACCUMULATED_SEC: 604_800,
+  MAX_FOCUS_SPLITS: 20,
+  MAX_FRIEND_COUNT: 50,
+  MAX_SCORE_WITH_BONUS: 150,
+  MAX_MISTAKES: 250,
+  MAX_MISTAKE_TEXT_LEN: 20000,
+  MAX_OTHER_STUFF: 120,
+  MAX_OTHER_DESC_LEN: 2000,
+  DATE_KEY_REGEX: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
+  TIME_24H_REGEX: /^([01][0-9]|2[0-3]):[0-5][0-9]$/,
+  RECORD_ID_REGEX: /^[a-zA-Z0-9_\-]+$/,
+} as const;
+
+// Overall score base weights (sum = 100):
+// Study (55%) + Prayers (22%) = 77% core focus
+// Connections/Friends (9%) + Physical Activity (7%) + Review Video (7%) = 23% recharge
+export const SCORE_WEIGHTS = {
+  STUDY: 55,
+  PRAYERS: 22,
+  FRIENDS_TALK: 4.5,
+  FRIENDS_CALL: 4.5,
+  PHYSICAL: 7,
+  VIDEO: 7,
+} as const;
+
+export function getLocalDateKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function formatHumanDayLabel(date: Date = new Date()): string {
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+export function addDaysToDateKey(
+  dateKey: string,
+  deltaDays: number,
+  fallbackDate: Date = new Date()
+): Date {
+  const match = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(dateKey);
+  if (!match) {
+    const d = new Date(
+      fallbackDate.getFullYear(),
+      fallbackDate.getMonth(),
+      fallbackDate.getDate(),
+      12,
+      0,
+      0
+    );
+    d.setDate(d.getDate() + deltaDays);
+    return d;
+  }
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0);
+  d.setDate(d.getDate() + deltaDays);
+  return d;
+}
+
+export function getWeekdayIndexFromDateKey(
+  dateKey: string,
+  fallbackDate: Date = new Date()
+): number {
+  const match = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(dateKey);
+  if (!match) return fallbackDate.getDay();
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0).getDay();
+}
+
+export function normalizeScheduleTime(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!LIMITS.TIME_24H_REGEX.test(trimmed)) return '';
+  return trimmed;
+}
+
+export function formatTime12h(time24: string): string {
+  const clean = normalizeScheduleTime(time24);
+  if (!clean) return time24;
+  const [hhStr, mmStr] = clean.split(':');
+  const hh = Number(hhStr);
+  const period = hh >= 12 ? 'PM' : 'AM';
+  const hour12 = hh % 12 === 0 ? 12 : hh % 12;
+  return `${hour12}:${mmStr} ${period}`;
+}
+
+export function sanitizeText(value: string, maxLength: number): string {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, maxLength);
+}
+
+export function sanitizeMultilineTitle(value: string, maxLength: number): string {
+  return String(value ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter((line) => line.length > 0)
+    .join('\n')
+    .slice(0, maxLength);
+}
+
+export function sanitizeNote(value: string, maxLength: number): string {
+  return String(value ?? '').slice(0, maxLength);
+}
+
+export function normalizeSubject(subject?: string): string {
+  const clean = sanitizeText(subject ?? '', LIMITS.MAX_SUBJECT_LEN);
+  return clean || 'General';
+}
+
+export function roundMinutesValue(num: number): number {
+  return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+
+export function sanitizeMinutes(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === '') return undefined;
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return undefined;
+  const rounded = roundMinutesValue(num);
+  if (rounded <= 0) return undefined;
+  return Math.min(LIMITS.MAX_MINUTES, rounded);
+}
+
+export function sanitizeFriendCount(value: unknown): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.min(LIMITS.MAX_FRIEND_COUNT, Math.round(num));
+}

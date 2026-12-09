@@ -1,0 +1,1266 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --font-body: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+    --ruvo-canvas: #f5f7fb;
+    --ruvo-chrome: #ffffff;
+    --ruvo-card: #ffffff;
+    --ruvo-inner: #eef2f8;
+    --ruvo-elevated: #e2e8f2;
+    --ruvo-border-subtle: #e5ebf3;
+    --ruvo-border: #d0dae8;
+    --ruvo-accent: #2563eb;
+    --ruvo-accent-hover: #1d4ed8;
+    --ruvo-accent-pressed: #1e40af;
+    --ruvo-on-accent: #ffffff;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  html {
+    font-family: var(--font-body);
+    background-color: #f5f7fb;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html.dark,
+  html.dark body {
+    background-color: #080d18;
+    color: #f1f5f9;
+  }
+
+  html:not(.dark)[data-surface="cloud-white"],
+  html:not(.dark)[data-surface="cloud-white"] body {
+    background-color: #f5f7fb;
+    color: #0f172a;
+  }
+
+  html:not(.dark)[data-surface="warm-paper"],
+  html:not(.dark)[data-surface="warm-paper"] body {
+    background-color: #f5f0e6;
+    color: #2b2118;
+  }
+
+  html.dark[data-surface="obsidian-blue"],
+  html.dark[data-surface="obsidian-blue"] body {
+    background-color: #080d18;
+    color: #f1f5f9;
+  }
+
+  html.dark[data-surface="graphite-silver"],
+  html.dark[data-surface="graphite-silver"] body {
+    background-color: #101216;
+    color: #f3f5f8;
+  }
+
+  html.dark[data-surface="deep-forest"],
+  html.dark[data-surface="deep-forest"] body {
+    background-color: #07130f;
+    color: #ecfdf5;
+  }
+
+  html.dark[data-surface="midnight-violet"],
+  html.dark[data-surface="midnight-violet"] body {
+    background-color: #100d1c;
+    color: #f5f3ff;
+  }
+
+  html.dark[data-surface="burgundy-noir"],
+  html.dark[data-surface="burgundy-noir"] body {
+    background-color: #160b12;
+    color: #fff1f5;
+  }
+
+  html.dark[data-surface="dark-teal"],
+  html.dark[data-surface="dark-teal"] body {
+    background-color: #071619;
+    color: #ecfeff;
+  }
+
+  html.dark[data-surface="espresso-bronze"],
+  html.dark[data-surface="espresso-bronze"] body {
+    background-color: #17100c;
+    color: #faf3ed;
+  }
+
+  html.dark[data-surface="arctic-blue"],
+  html.dark[data-surface="arctic-blue"] body {
+    background-color: #0b1420;
+    color: #eff6ff;
+  }
+
+  html.dark[data-surface="ember-noir"],
+  html.dark[data-surface="ember-noir"] body {
+    background-color: #15100d;
+    color: #fbf3ee;
+  }
+
+  html.dark[data-surface="jade-shadow"],
+  html.dark[data-surface="jade-shadow"] body {
+    background-color: #0c1512;
+    color: #eefbf4;
+  }
+
+  html.dark[data-surface="orchid-night"],
+  html.dark[data-surface="orchid-night"] body {
+    background-color: #150f18;
+    color: #faf4fd;
+  }
+
+  html.dark[data-surface="rosewood-night"],
+  html.dark[data-surface="rosewood-night"] body {
+    background-color: #180f14;
+    color: #fdf2f6;
+  }
+
+  html.dark[data-surface="deep-petrol"],
+  html.dark[data-surface="deep-petrol"] body {
+    background-color: #0b1519;
+    color: #eef9fb;
+  }
+
+  html.dark[data-surface="golden-dusk"],
+  html.dark[data-surface="golden-dusk"] body {
+    background-color: #17140c;
+    color: #fdf9ee;
+  }
+
+  html:not(.dark)[data-surface="porcelain-blue"],
+  html:not(.dark)[data-surface="porcelain-blue"] body {
+    background-color: #f0f5fc;
+    color: #102033;
+  }
+
+  html:not(.dark)[data-surface="sage-linen"],
+  html:not(.dark)[data-surface="sage-linen"] body {
+    background-color: #f1f5ef;
+    color: #162419;
+  }
+
+  html:not(.dark)[data-surface="rose-blush"],
+  html:not(.dark)[data-surface="rose-blush"] body {
+    background-color: #fbf0f3;
+    color: #2c161d;
+  }
+
+  html:not(.dark)[data-surface="lilac-haze"],
+  html:not(.dark)[data-surface="lilac-haze"] body {
+    background-color: #f4f0fa;
+    color: #1f172e;
+  }
+
+  html:not(.dark)[data-surface="apricot-cream"],
+  html:not(.dark)[data-surface="apricot-cream"] body {
+    background-color: #fff3e9;
+    color: #2d1d12;
+  }
+
+  html:not(.dark)[data-surface="soft-lemon"],
+  html:not(.dark)[data-surface="soft-lemon"] body {
+    background-color: #f7f5e8;
+    color: #252212;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono, .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* ==========================================================================
+   22 Curated Themes — Unified Surface, Border & Accent Token Sets
+   ========================================================================== */
+
+/* 1. Obsidian Blue (Default Dark Theme) */
+html.dark,
+html.dark[data-surface="obsidian-blue"] {
+  --ruvo-canvas: #080d18;
+  --ruvo-chrome: #0b1221;
+  --ruvo-card: #111b2b;
+  --ruvo-inner: #172438;
+  --ruvo-elevated: #1e2e47;
+  --ruvo-border-subtle: #1a273d;
+  --ruvo-border: #253652;
+  --ruvo-accent: #3b82f6;
+  --ruvo-accent-hover: #60a5fa;
+  --ruvo-accent-pressed: #2563eb;
+  --ruvo-on-accent: #080d18;
+
+  --color-violet-50: #eff6ff;
+  --color-violet-100: #dbeafe;
+  --color-violet-200: #bfdbfe;
+  --color-violet-300: #93c5fd;
+  --color-violet-400: #60a5fa;
+  --color-violet-500: #60a5fa;
+  --color-violet-600: #3b82f6;
+  --color-violet-700: #2563eb;
+  --color-violet-800: #1d4ed8;
+  --color-violet-900: #1e3a8a;
+  --color-violet-950: #080d18;
+  --color-indigo-400: #60a5fa;
+  --color-indigo-500: #3b82f6;
+  --color-indigo-600: #2563eb;
+  --color-indigo-700: #1d4ed8;
+}
+
+/* 2. Graphite Silver */
+html.dark[data-surface="graphite-silver"] {
+  --ruvo-canvas: #101216;
+  --ruvo-chrome: #14181e;
+  --ruvo-card: #1a2028;
+  --ruvo-inner: #222933;
+  --ruvo-elevated: #2c3542;
+  --ruvo-border-subtle: #262d38;
+  --ruvo-border: #343d4b;
+  --ruvo-accent: #a8b4c4;
+  --ruvo-accent-hover: #bcc6d4;
+  --ruvo-accent-pressed: #8d9bae;
+  --ruvo-on-accent: #101216;
+
+  --color-violet-50: #f4f6f8;
+  --color-violet-100: #e6ebf1;
+  --color-violet-200: #cfd7e2;
+  --color-violet-300: #c3ccd8;
+  --color-violet-400: #bcc6d4;
+  --color-violet-500: #bcc6d4;
+  --color-violet-600: #a8b4c4;
+  --color-violet-700: #8d9bae;
+  --color-violet-800: #667589;
+  --color-violet-900: #394452;
+  --color-violet-950: #101216;
+  --color-indigo-400: #bcc6d4;
+  --color-indigo-500: #a8b4c4;
+  --color-indigo-600: #8d9bae;
+  --color-indigo-700: #667589;
+}
+
+/* 3. Deep Forest */
+html.dark[data-surface="deep-forest"] {
+  --ruvo-canvas: #07130f;
+  --ruvo-chrome: #0a1a14;
+  --ruvo-card: #10231b;
+  --ruvo-inner: #152e24;
+  --ruvo-elevated: #1c3c2f;
+  --ruvo-border-subtle: #183328;
+  --ruvo-border: #234739;
+  --ruvo-accent: #27ae78;
+  --ruvo-accent-hover: #38c48b;
+  --ruvo-accent-pressed: #1e9062;
+  --ruvo-on-accent: #07130f;
+
+  --color-violet-50: #ecfdf5;
+  --color-violet-100: #d1fae5;
+  --color-violet-200: #a7f3d0;
+  --color-violet-300: #6ee7b7;
+  --color-violet-400: #38c48b;
+  --color-violet-500: #38c48b;
+  --color-violet-600: #27ae78;
+  --color-violet-700: #1e9062;
+  --color-violet-800: #166c49;
+  --color-violet-900: #0f4c34;
+  --color-violet-950: #07130f;
+  --color-indigo-400: #38c48b;
+  --color-indigo-500: #27ae78;
+  --color-indigo-600: #1e9062;
+  --color-indigo-700: #166c49;
+}
+
+/* 4. Midnight Violet */
+html.dark[data-surface="midnight-violet"] {
+  --ruvo-canvas: #100d1c;
+  --ruvo-chrome: #151125;
+  --ruvo-card: #1d1830;
+  --ruvo-inner: #26203e;
+  --ruvo-elevated: #312950;
+  --ruvo-border-subtle: #292243;
+  --ruvo-border: #382f5b;
+  --ruvo-accent: #8b7cf6;
+  --ruvo-accent-hover: #9f92fa;
+  --ruvo-accent-pressed: #7564e8;
+  --ruvo-on-accent: #100d1c;
+
+  --color-violet-50: #f5f3ff;
+  --color-violet-100: #ede9fe;
+  --color-violet-200: #ddd6fe;
+  --color-violet-300: #c4b5fd;
+  --color-violet-400: #a79af9;
+  --color-violet-500: #9f92fa;
+  --color-violet-600: #8b7cf6;
+  --color-violet-700: #7564e8;
+  --color-violet-800: #5d4bc7;
+  --color-violet-900: #3e3189;
+  --color-violet-950: #100d1c;
+  --color-indigo-400: #9f92fa;
+  --color-indigo-500: #8b7cf6;
+  --color-indigo-600: #7564e8;
+  --color-indigo-700: #5d4bc7;
+}
+
+/* 5. Burgundy Noir */
+html.dark[data-surface="burgundy-noir"] {
+  --ruvo-canvas: #160b12;
+  --ruvo-chrome: #1c0e17;
+  --ruvo-card: #25131d;
+  --ruvo-inner: #311927;
+  --ruvo-elevated: #402133;
+  --ruvo-border-subtle: #361c2b;
+  --ruvo-border: #49263a;
+  --ruvo-accent: #c45a78;
+  --ruvo-accent-hover: #d3708c;
+  --ruvo-accent-pressed: #ac4462;
+  --ruvo-on-accent: #160b12;
+
+  --color-violet-50: #fff1f5;
+  --color-violet-100: #ffe1ea;
+  --color-violet-200: #fec3d5;
+  --color-violet-300: #ea9bb2;
+  --color-violet-400: #da7d98;
+  --color-violet-500: #d3708c;
+  --color-violet-600: #c45a78;
+  --color-violet-700: #ac4462;
+  --color-violet-800: #89334d;
+  --color-violet-900: #5b1e31;
+  --color-violet-950: #160b12;
+  --color-indigo-400: #d3708c;
+  --color-indigo-500: #c45a78;
+  --color-indigo-600: #ac4462;
+  --color-indigo-700: #89334d;
+}
+
+/* 6. Dark Teal */
+html.dark[data-surface="dark-teal"] {
+  --ruvo-canvas: #071619;
+  --ruvo-chrome: #0a1d21;
+  --ruvo-card: #10262b;
+  --ruvo-inner: #153339;
+  --ruvo-elevated: #1d4249;
+  --ruvo-border-subtle: #19373d;
+  --ruvo-border: #244c54;
+  --ruvo-accent: #26a6a1;
+  --ruvo-accent-hover: #35bbb6;
+  --ruvo-accent-pressed: #1e8b87;
+  --ruvo-on-accent: #071619;
+
+  --color-violet-50: #ecfeff;
+  --color-violet-100: #cffafe;
+  --color-violet-200: #a5f3fc;
+  --color-violet-300: #6fd5d1;
+  --color-violet-400: #46c4bf;
+  --color-violet-500: #35bbb6;
+  --color-violet-600: #26a6a1;
+  --color-violet-700: #1e8b87;
+  --color-violet-800: #176a67;
+  --color-violet-900: #104947;
+  --color-violet-950: #071619;
+  --color-indigo-400: #35bbb6;
+  --color-indigo-500: #26a6a1;
+  --color-indigo-600: #1e8b87;
+  --color-indigo-700: #176a67;
+}
+
+/* 7. Espresso Bronze */
+html.dark[data-surface="espresso-bronze"] {
+  --ruvo-canvas: #17100c;
+  --ruvo-chrome: #1d140f;
+  --ruvo-card: #261b15;
+  --ruvo-inner: #32241c;
+  --ruvo-elevated: #412e24;
+  --ruvo-border-subtle: #37271e;
+  --ruvo-border: #4b3529;
+  --ruvo-accent: #c18a5a;
+  --ruvo-accent-hover: #d09d70;
+  --ruvo-accent-pressed: #aa7344;
+  --ruvo-on-accent: #17100c;
+
+  --color-violet-50: #fcf6f0;
+  --color-violet-100: #f6e7d8;
+  --color-violet-200: #ebcfb4;
+  --color-violet-300: #dfb48e;
+  --color-violet-400: #d5a377;
+  --color-violet-500: #d09d70;
+  --color-violet-600: #c18a5a;
+  --color-violet-700: #aa7344;
+  --color-violet-800: #875933;
+  --color-violet-900: #593a21;
+  --color-violet-950: #17100c;
+  --color-indigo-400: #d09d70;
+  --color-indigo-500: #c18a5a;
+  --color-indigo-600: #aa7344;
+  --color-indigo-700: #875933;
+}
+
+/* 8. Arctic Blue */
+html.dark[data-surface="arctic-blue"] {
+  --ruvo-canvas: #0b1420;
+  --ruvo-chrome: #0f1b2b;
+  --ruvo-card: #172638;
+  --ruvo-inner: #1e3249;
+  --ruvo-elevated: #27405d;
+  --ruvo-border-subtle: #22364e;
+  --ruvo-border: #2f4a6a;
+  --ruvo-accent: #7fb8e8;
+  --ruvo-accent-hover: #96c7f0;
+  --ruvo-accent-pressed: #66a5da;
+  --ruvo-on-accent: #0b1420;
+
+  --color-violet-50: #eff7ff;
+  --color-violet-100: #dceefe;
+  --color-violet-200: #bddff9;
+  --color-violet-300: #a5d0f4;
+  --color-violet-400: #96c7f0;
+  --color-violet-500: #96c7f0;
+  --color-violet-600: #7fb8e8;
+  --color-violet-700: #66a5da;
+  --color-violet-800: #467fb3;
+  --color-violet-900: #294c70;
+  --color-violet-950: #0b1420;
+  --color-indigo-400: #96c7f0;
+  --color-indigo-500: #7fb8e8;
+  --color-indigo-600: #66a5da;
+  --color-indigo-700: #467fb3;
+}
+
+/* 9. Cloud White (Light Theme) */
+html:not(.dark)[data-surface="cloud-white"] {
+  --ruvo-canvas: #f5f7fb;
+  --ruvo-chrome: #ffffff;
+  --ruvo-card: #ffffff;
+  --ruvo-inner: #eef2f8;
+  --ruvo-elevated: #e2e8f2;
+  --ruvo-border-subtle: #e5ebf3;
+  --ruvo-border: #d0dae8;
+  --ruvo-accent: #2563eb;
+  --ruvo-accent-hover: #1d4ed8;
+  --ruvo-accent-pressed: #1e40af;
+  --ruvo-on-accent: #ffffff;
+
+  --color-violet-50: #eff6ff;
+  --color-violet-100: #dbeafe;
+  --color-violet-200: #bfdbfe;
+  --color-violet-300: #93c5fd;
+  --color-violet-400: #60a5fa;
+  --color-violet-500: #1d4ed8;
+  --color-violet-600: #2563eb;
+  --color-violet-700: #1d4ed8;
+  --color-violet-800: #1e40af;
+  --color-violet-900: #1e3a8a;
+  --color-violet-950: #172554;
+  --color-indigo-400: #60a5fa;
+  --color-indigo-500: #3b82f6;
+  --color-indigo-600: #1d4ed8;
+  --color-indigo-700: #1e40af;
+}
+
+/* 10. Warm Paper (Light Theme) */
+html:not(.dark)[data-surface="warm-paper"] {
+  --ruvo-canvas: #f5f0e6;
+  --ruvo-chrome: #faf6ed;
+  --ruvo-card: #fff9ef;
+  --ruvo-inner: #f0e8d9;
+  --ruvo-elevated: #e5d9c3;
+  --ruvo-border-subtle: #e6dcc9;
+  --ruvo-border: #d6c6ad;
+  --ruvo-accent: #9a6a3a;
+  --ruvo-accent-hover: #83582e;
+  --ruvo-accent-pressed: #6e4824;
+  --ruvo-on-accent: #ffffff;
+
+  --color-violet-50: #fbf6ee;
+  --color-violet-100: #f4e8d6;
+  --color-violet-200: #e7cfaf;
+  --color-violet-300: #d4b082;
+  --color-violet-400: #ba8a56;
+  --color-violet-500: #83582e;
+  --color-violet-600: #9a6a3a;
+  --color-violet-700: #83582e;
+  --color-violet-800: #6e4824;
+  --color-violet-900: #55361b;
+  --color-violet-950: #2b1a0c;
+  --color-indigo-400: #ba8a56;
+  --color-indigo-500: #9a6a3a;
+  --color-indigo-600: #83582e;
+  --color-indigo-700: #6e4824;
+}
+
+/* 11. Ember Noir */
+html.dark[data-surface="ember-noir"] {
+  --ruvo-canvas: #15100d;
+  --ruvo-chrome: #1b1410;
+  --ruvo-card: #241a15;
+  --ruvo-inner: #2e211b;
+  --ruvo-elevated: #3a2a22;
+  --ruvo-border-subtle: #33251e;
+  --ruvo-border: #463329;
+  --ruvo-accent: #e28a5b;
+  --ruvo-accent-hover: #eca076;
+  --ruvo-accent-pressed: #cb7345;
+  --ruvo-on-accent: #15100d;
+
+  --color-violet-50: #fdf4ee;
+  --color-violet-100: #fbe4d5;
+  --color-violet-200: #f6c7aa;
+  --color-violet-300: #f0ab83;
+  --color-violet-400: #eca076;
+  --color-violet-500: #ea976b;
+  --color-violet-600: #e28a5b;
+  --color-violet-700: #cb7345;
+  --color-violet-800: #a2552e;
+  --color-violet-900: #6b351b;
+  --color-violet-950: #15100d;
+  --color-indigo-400: #eca076;
+  --color-indigo-500: #e28a5b;
+  --color-indigo-600: #cb7345;
+  --color-indigo-700: #a2552e;
+}
+
+/* 12. Jade Shadow */
+html.dark[data-surface="jade-shadow"] {
+  --ruvo-canvas: #0c1512;
+  --ruvo-chrome: #101c18;
+  --ruvo-card: #17251e;
+  --ruvo-inner: #1e3027;
+  --ruvo-elevated: #273d32;
+  --ruvo-border-subtle: #21362b;
+  --ruvo-border: #2e4a3c;
+  --ruvo-accent: #65b88a;
+  --ruvo-accent-hover: #7cc79d;
+  --ruvo-accent-pressed: #4fa274;
+  --ruvo-on-accent: #0c1512;
+
+  --color-violet-50: #eefbf4;
+  --color-violet-100: #d6f5e3;
+  --color-violet-200: #b0e9c9;
+  --color-violet-300: #8edbb0;
+  --color-violet-400: #7cc79d;
+  --color-violet-500: #73c296;
+  --color-violet-600: #65b88a;
+  --color-violet-700: #4fa274;
+  --color-violet-800: #397d58;
+  --color-violet-900: #224f37;
+  --color-violet-950: #0c1512;
+  --color-indigo-400: #7cc79d;
+  --color-indigo-500: #65b88a;
+  --color-indigo-600: #4fa274;
+  --color-indigo-700: #397d58;
+}
+
+/* 13. Orchid Night */
+html.dark[data-surface="orchid-night"] {
+  --ruvo-canvas: #150f18;
+  --ruvo-chrome: #1b1320;
+  --ruvo-card: #24182a;
+  --ruvo-inner: #2e1f36;
+  --ruvo-elevated: #3b2845;
+  --ruvo-border-subtle: #33233c;
+  --ruvo-border: #463152;
+  --ruvo-accent: #bd86d8;
+  --ruvo-accent-hover: #cb9be3;
+  --ruvo-accent-pressed: #a66ec3;
+  --ruvo-on-accent: #150f18;
+
+  --color-violet-50: #faf4fd;
+  --color-violet-100: #f3e4fa;
+  --color-violet-200: #e4c6f4;
+  --color-violet-300: #d5aaec;
+  --color-violet-400: #cb9be3;
+  --color-violet-500: #c592de;
+  --color-violet-600: #bd86d8;
+  --color-violet-700: #a66ec3;
+  --color-violet-800: #814f9c;
+  --color-violet-900: #512e64;
+  --color-violet-950: #150f18;
+  --color-indigo-400: #cb9be3;
+  --color-indigo-500: #bd86d8;
+  --color-indigo-600: #a66ec3;
+  --color-indigo-700: #814f9c;
+}
+
+/* 14. Rosewood Night */
+html.dark[data-surface="rosewood-night"] {
+  --ruvo-canvas: #180f14;
+  --ruvo-chrome: #1f131a;
+  --ruvo-card: #291a22;
+  --ruvo-inner: #34212b;
+  --ruvo-elevated: #422b37;
+  --ruvo-border-subtle: #392430;
+  --ruvo-border: #4e3241;
+  --ruvo-accent: #db8299;
+  --ruvo-accent-hover: #e598ac;
+  --ruvo-accent-pressed: #c46b82;
+  --ruvo-on-accent: #180f14;
+
+  --color-violet-50: #fdf2f6;
+  --color-violet-100: #fae2ea;
+  --color-violet-200: #f4c3d3;
+  --color-violet-300: #eca3b9;
+  --color-violet-400: #e598ac;
+  --color-violet-500: #e08fa3;
+  --color-violet-600: #db8299;
+  --color-violet-700: #c46b82;
+  --color-violet-800: #994c61;
+  --color-violet-900: #612c3c;
+  --color-violet-950: #180f14;
+  --color-indigo-400: #e598ac;
+  --color-indigo-500: #db8299;
+  --color-indigo-600: #c46b82;
+  --color-indigo-700: #994c61;
+}
+
+/* 15. Deep Petrol */
+html.dark[data-surface="deep-petrol"] {
+  --ruvo-canvas: #0b1519;
+  --ruvo-chrome: #0f1d22;
+  --ruvo-card: #17262c;
+  --ruvo-inner: #1e3139;
+  --ruvo-elevated: #273f49;
+  --ruvo-border-subtle: #21363e;
+  --ruvo-border: #2e4a55;
+  --ruvo-accent: #68b9b5;
+  --ruvo-accent-hover: #7fc7c3;
+  --ruvo-accent-pressed: #52a39f;
+  --ruvo-on-accent: #0b1519;
+
+  --color-violet-50: #eef9fb;
+  --color-violet-100: #d6f1f0;
+  --color-violet-200: #b2e2e0;
+  --color-violet-300: #90d2cf;
+  --color-violet-400: #7fc7c3;
+  --color-violet-500: #74c0bc;
+  --color-violet-600: #68b9b5;
+  --color-violet-700: #52a39f;
+  --color-violet-800: #3a7d7a;
+  --color-violet-900: #224f4e;
+  --color-violet-950: #0b1519;
+  --color-indigo-400: #7fc7c3;
+  --color-indigo-500: #68b9b5;
+  --color-indigo-600: #52a39f;
+  --color-indigo-700: #3a7d7a;
+}
+
+/* 16. Golden Dusk */
+html.dark[data-surface="golden-dusk"] {
+  --ruvo-canvas: #17140c;
+  --ruvo-chrome: #1e1a10;
+  --ruvo-card: #292314;
+  --ruvo-inner: #352d1a;
+  --ruvo-elevated: #443a22;
+  --ruvo-border-subtle: #3b321d;
+  --ruvo-border: #514529;
+  --ruvo-accent: #d4b15f;
+  --ruvo-accent-hover: #dfc178;
+  --ruvo-accent-pressed: #be9a48;
+  --ruvo-on-accent: #17140c;
+
+  --color-violet-50: #fdf9ee;
+  --color-violet-100: #f8eed4;
+  --color-violet-200: #eedaa7;
+  --color-violet-300: #e3c87f;
+  --color-violet-400: #dfc178;
+  --color-violet-500: #dab96c;
+  --color-violet-600: #d4b15f;
+  --color-violet-700: #be9a48;
+  --color-violet-800: #947431;
+  --color-violet-900: #5c461c;
+  --color-violet-950: #17140c;
+  --color-indigo-400: #dfc178;
+  --color-indigo-500: #d4b15f;
+  --color-indigo-600: #be9a48;
+  --color-indigo-700: #947431;
+}
+
+/* 17. Porcelain Blue (Light Theme) */
+html:not(.dark)[data-surface="porcelain-blue"] {
+  --ruvo-canvas: #f0f5fc;
+  --ruvo-chrome: #f8fbff;
+  --ruvo-card: #ffffff;
+  --ruvo-inner: #e7eff9;
+  --ruvo-elevated: #dce7f5;
+  --ruvo-border-subtle: #dfeafa;
+  --ruvo-border: #c8d8ee;
+  --ruvo-accent: #477dbb;
+  --ruvo-accent-hover: #396ca6;
+  --ruvo-accent-pressed: #2e5a8d;
+  --ruvo-on-accent: #ffffff;
+
+  --color-violet-50: #f1f6fc;
+  --color-violet-100: #e1ecf9;
+  --color-violet-200: #c3daf3;
+  --color-violet-300: #98bfe9;
+  --color-violet-400: #669ad5;
+  --color-violet-500: #396ca6;
+  --color-violet-600: #477dbb;
+  --color-violet-700: #336298;
+  --color-violet-800: #284e7a;
+  --color-violet-900: #1e3b5c;
+  --color-violet-950: #102033;
+  --color-indigo-400: #669ad5;
+  --color-indigo-500: #477dbb;
+  --color-indigo-600: #396ca6;
+  --color-indigo-700: #2e5a8d;
+}
+
+/* 18. Sage Linen (Light Theme) */
+html:not(.dark)[data-surface="sage-linen"] {
+  --ruvo-canvas: #f1f5ef;
+  --ruvo-chrome: #f9fbf7;
+  --ruvo-card: #ffffff;
+  --ruvo-inner: #e8efe5;
+  --ruvo-elevated: #dce6d8;
+  --ruvo-border-subtle: #e1e9dd;
+  --ruvo-border: #c9d7c4;
+  --ruvo-accent: #63896b;
+  --ruvo-accent-hover: #53765a;
+  --ruvo-accent-pressed: #436249;
+  --ruvo-on-accent: #0d1910;
+
+  --color-violet-50: #f2f7f3;
+  --color-violet-100: #e2ece4;
+  --color-violet-200: #c5dac9;
+  --color-violet-300: #9ec0a6;
+  --color-violet-400: #7da385;
+  --color-violet-500: #466b4e;
+  --color-violet-600: #63896b;
+  --color-violet-700: #3d6045;
+  --color-violet-800: #2f4c36;
+  --color-violet-900: #213726;
+  --color-violet-950: #0d1910;
+  --color-indigo-400: #7da385;
+  --color-indigo-500: #63896b;
+  --color-indigo-600: #466b4e;
+  --color-indigo-700: #3d6045;
+}
+
+/* 19. Rose Blush (Light Theme) */
+html:not(.dark)[data-surface="rose-blush"] {
+  --ruvo-canvas: #fbf0f3;
+  --ruvo-chrome: #fff8fa;
+  --ruvo-card: #ffffff;
+  --ruvo-inner: #f5e5ea;
+  --ruvo-elevated: #ecd6dd;
+  --ruvo-border-subtle: #f1dfe5;
+  --ruvo-border: #e2c6cf;
+  --ruvo-accent: #c16f85;
+  --ruvo-accent-hover: #ae5c72;
+  --ruvo-accent-pressed: #96495e;
+  --ruvo-on-accent: #1b0b11;
+
+  --color-violet-50: #fdf3f6;
+  --color-violet-100: #fae5ec;
+  --color-violet-200: #f3cad7;
+  --color-violet-300: #e5a5ba;
+  --color-violet-400: #d3879c;
+  --color-violet-500: #9b4b61;
+  --color-violet-600: #c16f85;
+  --color-violet-700: #8b3f54;
+  --color-violet-800: #703143;
+  --color-violet-900: #512230;
+  --color-violet-950: #1b0b11;
+  --color-indigo-400: #d3879c;
+  --color-indigo-500: #c16f85;
+  --color-indigo-600: #9b4b61;
+  --color-indigo-700: #8b3f54;
+}
+
+/* 20. Lilac Haze (Light Theme) */
+html:not(.dark)[data-surface="lilac-haze"] {
+  --ruvo-canvas: #f4f0fa;
+  --ruvo-chrome: #faf8fd;
+  --ruvo-card: #ffffff;
+  --ruvo-inner: #ebe4f5;
+  --ruvo-elevated: #dfd5ee;
+  --ruvo-border-subtle: #e5ddf1;
+  --ruvo-border: #cfc2e4;
+  --ruvo-accent: #8069b2;
+  --ruvo-accent-hover: #6e57a1;
+  --ruvo-accent-pressed: #5c478b;
+  --ruvo-on-accent: #ffffff;
+
+  --color-violet-50: #f6f3fb;
+  --color-violet-100: #ebe4f6;
+  --color-violet-200: #d7c9ed;
+  --color-violet-300: #baa3de;
+  --color-violet-400: #9c82cb;
+  --color-violet-500: #6c559f;
+  --color-violet-600: #8069b2;
+  --color-violet-700: #5c478b;
+  --color-violet-800: #493770;
+  --color-violet-900: #362854;
+  --color-violet-950: #1f172e;
+  --color-indigo-400: #9c82cb;
+  --color-indigo-500: #8069b2;
+  --color-indigo-600: #6c559f;
+  --color-indigo-700: #5c478b;
+}
+
+/* 21. Apricot Cream (Light Theme) */
+html:not(.dark)[data-surface="apricot-cream"] {
+  --ruvo-canvas: #fff3e9;
+  --ruvo-chrome: #fff9f3;
+  --ruvo-card: #fffcf8;
+  --ruvo-inner: #f7e7da;
+  --ruvo-elevated: #eed9c7;
+  --ruvo-border-subtle: #f2e0d1;
+  --ruvo-border: #e2c8b3;
+  --ruvo-accent: #c27a4a;
+  --ruvo-accent-hover: #ae683a;
+  --ruvo-accent-pressed: #96572d;
+  --ruvo-on-accent: #1e1007;
+
+  --color-violet-50: #fdf5ee;
+  --color-violet-100: #fae7d6;
+  --color-violet-200: #f3ceaf;
+  --color-violet-300: #e5ad82;
+  --color-violet-400: #d49161;
+  --color-violet-500: #9c592d;
+  --color-violet-600: #c27a4a;
+  --color-violet-700: #8a4d24;
+  --color-violet-800: #6e3c1b;
+  --color-violet-900: #4f2a12;
+  --color-violet-950: #1e1007;
+  --color-indigo-400: #d49161;
+  --color-indigo-500: #c27a4a;
+  --color-indigo-600: #9c592d;
+  --color-indigo-700: #8a4d24;
+}
+
+/* 22. Soft Lemon (Light Theme) */
+html:not(.dark)[data-surface="soft-lemon"] {
+  --ruvo-canvas: #f7f5e8;
+  --ruvo-chrome: #fcfbf2;
+  --ruvo-card: #fffdf4;
+  --ruvo-inner: #efebd7;
+  --ruvo-elevated: #e4dfc4;
+  --ruvo-border-subtle: #eae5ce;
+  --ruvo-border: #d8d0b0;
+  --ruvo-accent: #9a873a;
+  --ruvo-accent-hover: #86742e;
+  --ruvo-accent-pressed: #716124;
+  --ruvo-on-accent: #191606;
+
+  --color-violet-50: #faf8ec;
+  --color-violet-100: #f3eed4;
+  --color-violet-200: #e6dca9;
+  --color-violet-300: #d2c177;
+  --color-violet-400: #b8a350;
+  --color-violet-500: #7a6926;
+  --color-violet-600: #9a873a;
+  --color-violet-700: #695a1e;
+  --color-violet-800: #534616;
+  --color-violet-900: #3b320e;
+  --color-violet-950: #191606;
+  --color-indigo-400: #b8a350;
+  --color-indigo-500: #9a873a;
+  --color-indigo-600: #7a6926;
+  --color-indigo-700: #695a1e;
+}
+
+/* ==========================================================================
+   Consistent Surface Application (Dark Mode across all 14 dark palettes)
+   ========================================================================== */
+
+html.dark :is(
+  .dark\:bg-\[\#070A13\],
+  .dark\:bg-\[\#080B14\],
+  .dark\:bg-\[\#090D16\],
+  .dark\:bg-\[\#080D18\],
+  .dark\:bg-\[\#090D18\]
+) {
+  background-color: var(--ruvo-canvas);
+}
+
+html.dark :is(
+  .dark\:bg-\[\#0B0F1A\],
+  .dark\:bg-\[\#0B0F1B\],
+  .dark\:bg-\[\#0B0F1C\],
+  .dark\:bg-\[\#0E1322\],
+  .dark\:bg-\[\#0E1324\]
+) {
+  background-color: var(--ruvo-chrome);
+}
+
+html.dark .dark\:bg-\[\#0B0F1B\]\/90 {
+  background-color: color-mix(in srgb, var(--ruvo-chrome) 92%, transparent);
+}
+
+html.dark .dark\:bg-\[\#0B0F1A\]\/70 {
+  background-color: color-mix(in srgb, var(--ruvo-chrome) 75%, transparent);
+}
+
+html.dark :is(
+  .dark\:bg-\[\#0D111E\],
+  .dark\:bg-\[\#0D1220\],
+  .dark\:bg-\[\#0F1424\],
+  .dark\:bg-\[\#101526\]
+) {
+  background-color: var(--ruvo-card);
+}
+
+html.dark :is(
+  .dark\:bg-\[\#111629\],
+  .dark\:bg-\[\#12172A\],
+  .dark\:bg-\[\#12172B\],
+  .dark\:bg-\[\#12182C\],
+  .dark\:bg-\[\#13182B\],
+  .dark\:bg-\[\#13192D\],
+  .dark\:bg-\[\#14192C\],
+  .dark\:bg-\[\#141A30\],
+  .dark\:bg-\[\#151B30\],
+  .dark\:bg-\[\#161C32\],
+  .dark\:bg-\[\#161C33\],
+  .bg-\[\#0F1326\],
+  .dark\:hover\:bg-\[\#13182B\]:hover,
+  .dark\:hover\:bg-\[\#13192D\]:hover,
+  .dark\:hover\:bg-\[\#14192B\]:hover
+) {
+  background-color: var(--ruvo-inner);
+}
+
+html.dark :is(
+  .dark\:bg-\[\#0E1322\]\/60,
+  .dark\:bg-\[\#0F1424\]\/75,
+  .dark\:bg-\[\#111629\]\/60,
+  .dark\:bg-\[\#111629\]\/70,
+  .dark\:bg-\[\#111629\]\/80,
+  .dark\:bg-\[\#12172B\]\/85,
+  .dark\:hover\:bg-\[\#12172B\]\/70:hover
+) {
+  background-color: color-mix(in srgb, var(--ruvo-inner) 86%, transparent);
+}
+
+html.dark :is(
+  .dark\:hover\:bg-\[\#151B30\]:hover,
+  .dark\:bg-\[\#171D34\],
+  .dark\:bg-\[\#171E36\],
+  .dark\:bg-\[\#181E34\],
+  .dark\:bg-\[\#191F34\],
+  .dark\:bg-\[\#192038\],
+  .dark\:bg-\[\#1A213A\],
+  .dark\:bg-slate-800,
+  .dark\:bg-slate-900,
+  .dark\:hover\:bg-\[\#171D34\]:hover,
+  .dark\:hover\:bg-\[\#171D35\]:hover,
+  .dark\:hover\:bg-\[\#171E36\]:hover,
+  .dark\:hover\:bg-\[\#181E34\]:hover,
+  .dark\:hover\:bg-\[\#191F34\]:hover,
+  .dark\:hover\:bg-\[\#192038\]:hover,
+  .dark\:hover\:bg-\[\#19203A\]:hover,
+  .dark\:hover\:bg-\[\#1A2036\]:hover,
+  .dark\:hover\:bg-\[\#1A213A\]:hover,
+  .dark\:hover\:bg-\[\#1B223B\]:hover,
+  .dark\:hover\:bg-\[\#1E2642\]:hover,
+  .dark\:hover\:bg-\[\#1E2644\]:hover,
+  .dark\:hover\:bg-\[\#1F2744\]:hover
+) {
+  background-color: var(--ruvo-elevated);
+}
+
+html.dark :is(
+  .dark\:border-\[\#0D111E\],
+  .dark\:border-\[\#161B2E\],
+  .dark\:border-\[\#192038\],
+  .dark\:border-\[\#192038\]\/80,
+  .dark\:border-\[\#1A2036\],
+  .dark\:border-\[\#1B223B\],
+  .dark\:border-\[\#1D243C\],
+  .dark\:sm\:divide-\[\#1A2036\] > :not(:first-child)
+) {
+  border-color: var(--ruvo-border-subtle);
+}
+
+html.dark :is(
+  .dark\:border-\[\#1E243B\],
+  .dark\:border-\[\#1E2540\],
+  .dark\:border-\[\#222944\],
+  .dark\:border-\[\#222945\],
+  .dark\:border-\[\#242B45\],
+  .dark\:border-\[\#242B45\]\/80,
+  .dark\:border-\[\#252D4A\],
+  .dark\:border-\[\#252E4E\],
+  .dark\:border-\[\#293152\],
+  .dark\:border-\[\#2A3352\],
+  .dark\:border-\[\#2A3358\],
+  .border-\[\#1E243B\],
+  .dark\:hover\:border-\[\#283154\]:hover
+) {
+  border-color: var(--ruvo-border);
+}
+
+html.dark .dark\:stroke-\[\#0D111E\] {
+  stroke: var(--ruvo-card);
+}
+
+html.dark .dark\:stroke-\[\#161C32\] {
+  stroke: var(--ruvo-inner);
+}
+
+html.dark .dark\:stroke-\[\#1E2642\] {
+  stroke: var(--ruvo-border-subtle);
+}
+
+html.dark :is(.dark\:stroke-\[\#1B2138\], .dark\:stroke-\[\#1B223B\], .dark\:stroke-\[\#2D385E\]) {
+  stroke: var(--ruvo-elevated);
+}
+
+html.dark .dark\:text-slate-500 {
+  color: rgba(226, 232, 240, 0.62);
+}
+
+/* ==========================================================================
+   Consistent Surface Application (Light Mode across all 8 light palettes)
+   ========================================================================== */
+
+html:not(.dark) :is(.bg-\[\#F6F7FB\], .bg-\[\#F5F7FB\]) {
+  background-color: var(--ruvo-canvas);
+}
+
+html:not(.dark) aside > .bg-white,
+html:not(.dark) .bg-white\/90,
+html:not(.dark) .bg-white\/95 {
+  background-color: var(--ruvo-chrome);
+}
+
+html:not(.dark) :is(.bg-white\/70, .bg-white\/75) {
+  background-color: color-mix(in srgb, var(--ruvo-card) 82%, transparent);
+}
+
+html:not(.dark) .bg-white {
+  background-color: var(--ruvo-card);
+}
+
+html:not(.dark) :is(
+  .bg-slate-50,
+  .bg-slate-50\/80,
+  .bg-slate-50\/75,
+  .bg-slate-50\/70,
+  .bg-slate-50\/60,
+  .bg-slate-50\/50,
+  .bg-slate-50\/45,
+  .bg-slate-50\/40,
+  .bg-\[\#F8FAFC\]
+) {
+  background-color: var(--ruvo-inner);
+}
+
+html:not(.dark) :is(
+  .bg-slate-100,
+  .bg-slate-100\/40,
+  .bg-slate-200,
+  .bg-slate-200\/50,
+  .bg-slate-200\/60,
+  .bg-slate-200\/70,
+  .bg-slate-200\/80
+) {
+  background-color: var(--ruvo-elevated);
+}
+
+html:not(.dark) :is(.border-slate-200, .border-slate-300) {
+  border-color: var(--ruvo-border);
+}
+
+html:not(.dark) :is(
+  .border-slate-100,
+  .border-slate-100\/80,
+  .border-slate-200\/50,
+  .border-slate-200\/60,
+  .border-slate-200\/70,
+  .border-slate-200\/80
+) {
+  border-color: var(--ruvo-border-subtle);
+}
+
+/* Warm Paper neutral text tint harmony */
+html:not(.dark)[data-surface="warm-paper"] .text-slate-900 {
+  color: #2b2118;
+}
+
+html:not(.dark)[data-surface="warm-paper"] .text-slate-800 {
+  color: #3a2e22;
+}
+
+html:not(.dark)[data-surface="warm-paper"] .text-slate-700 {
+  color: #4f4133;
+}
+
+html:not(.dark)[data-surface="warm-paper"] .text-slate-600 {
+  color: #675848;
+}
+
+html:not(.dark)[data-surface="warm-paper"] .text-slate-500 {
+  color: #7d6d5c;
+}
+
+/* Porcelain Blue neutral text tint harmony */
+html:not(.dark)[data-surface="porcelain-blue"] .text-slate-900 {
+  color: #102033;
+}
+
+html:not(.dark)[data-surface="porcelain-blue"] .text-slate-800 {
+  color: #1c314a;
+}
+
+html:not(.dark)[data-surface="porcelain-blue"] .text-slate-700 {
+  color: #2f4763;
+}
+
+html:not(.dark)[data-surface="porcelain-blue"] .text-slate-600 {
+  color: #465f7d;
+}
+
+html:not(.dark)[data-surface="porcelain-blue"] .text-slate-500 {
+  color: #5b7492;
+}
+
+/* Sage Linen neutral text tint harmony */
+html:not(.dark)[data-surface="sage-linen"] .text-slate-900 {
+  color: #162419;
+}
+
+html:not(.dark)[data-surface="sage-linen"] .text-slate-800 {
+  color: #223526;
+}
+
+html:not(.dark)[data-surface="sage-linen"] .text-slate-700 {
+  color: #364c3b;
+}
+
+html:not(.dark)[data-surface="sage-linen"] .text-slate-600 {
+  color: #4b6350;
+}
+
+html:not(.dark)[data-surface="sage-linen"] .text-slate-500 {
+  color: #5e7663;
+}
+
+/* Rose Blush neutral text tint harmony */
+html:not(.dark)[data-surface="rose-blush"] .text-slate-900 {
+  color: #2c161d;
+}
+
+html:not(.dark)[data-surface="rose-blush"] .text-slate-800 {
+  color: #3e222b;
+}
+
+html:not(.dark)[data-surface="rose-blush"] .text-slate-700 {
+  color: #553640;
+}
+
+html:not(.dark)[data-surface="rose-blush"] .text-slate-600 {
+  color: #6b4b55;
+}
+
+html:not(.dark)[data-surface="rose-blush"] .text-slate-500 {
+  color: #7d5b66;
+}
+
+/* Lilac Haze neutral text tint harmony */
+html:not(.dark)[data-surface="lilac-haze"] .text-slate-900 {
+  color: #1f172e;
+}
+
+html:not(.dark)[data-surface="lilac-haze"] .text-slate-800 {
+  color: #2e2442;
+}
+
+html:not(.dark)[data-surface="lilac-haze"] .text-slate-700 {
+  color: #44385b;
+}
+
+html:not(.dark)[data-surface="lilac-haze"] .text-slate-600 {
+  color: #5b4e73;
+}
+
+html:not(.dark)[data-surface="lilac-haze"] .text-slate-500 {
+  color: #6e6087;
+}
+
+/* Apricot Cream neutral text tint harmony */
+html:not(.dark)[data-surface="apricot-cream"] .text-slate-900 {
+  color: #2d1d12;
+}
+
+html:not(.dark)[data-surface="apricot-cream"] .text-slate-800 {
+  color: #402b1d;
+}
+
+html:not(.dark)[data-surface="apricot-cream"] .text-slate-700 {
+  color: #574030;
+}
+
+html:not(.dark)[data-surface="apricot-cream"] .text-slate-600 {
+  color: #6f5544;
+}
+
+html:not(.dark)[data-surface="apricot-cream"] .text-slate-500 {
+  color: #816653;
+}
+
+/* Soft Lemon neutral text tint harmony */
+html:not(.dark)[data-surface="soft-lemon"] .text-slate-900 {
+  color: #252212;
+}
+
+html:not(.dark)[data-surface="soft-lemon"] .text-slate-800 {
+  color: #36311c;
+}
+
+html:not(.dark)[data-surface="soft-lemon"] .text-slate-700 {
+  color: #4c462e;
+}
+
+html:not(.dark)[data-surface="soft-lemon"] .text-slate-600 {
+  color: #645d43;
+}
+
+html:not(.dark)[data-surface="soft-lemon"] .text-slate-500 {
+  color: #776f53;
+}
+
+/* Crisp AA+ accent ink for light themes whose primary button accent is soft/mid-tone */
+html:not(.dark):is(
+  [data-surface="sage-linen"],
+  [data-surface="rose-blush"],
+  [data-surface="apricot-cream"],
+  [data-surface="soft-lemon"]
+) .text-violet-600 {
+  color: var(--color-violet-700);
+}
+
+/* Accessible ink on theme accent primary buttons across both light & lighter dark accents */
+.bg-violet-600.text-white {
+  background-color: var(--ruvo-accent);
+  color: var(--ruvo-on-accent);
+}
+
+.bg-violet-600.text-white:hover:not(:disabled) {
+  background-color: var(--ruvo-accent-hover);
+}
+
+.bg-violet-600.text-white:active:not(:disabled) {
+  background-color: var(--ruvo-accent-pressed);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
