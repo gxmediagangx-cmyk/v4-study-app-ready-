@@ -85,7 +85,7 @@ interface StudyChecklistProps {
   onResumeTaskFocus: (id: string) => void;
   onStopAndSaveTaskTimer?: (id: string) => void;
   onFinishTaskTimer: (id: string) => void;
-  onResetTaskTimer?: (id: string, mode?: 'time' | 'all') => void;
+  onResetTaskTimer?: (id: string, mode?: 'watch' | 'time' | 'all') => void;
   onRecordTaskFocusSplit: (taskId: string, subtaskId?: string) => void;
   onAddSubtask: (
     taskId: string,
@@ -1110,6 +1110,20 @@ export function StudyChecklist({
                                         {onResetTaskTimer && (
                                           <>
                                             <ConfirmDeleteButton
+                                              key={`sc-reset-watch-active-${task.id}`}
+                                              onConfirm={() => onResetTaskTimer(task.id, 'watch')}
+                                              label="Reset Watch"
+                                              confirmLabel="Confirm Watch Reset"
+                                              ariaLabel={`Reset watch clocks to 00:00 while keeping logged minutes for '${task.title}'`}
+                                              confirmAriaLabel={`Confirm reset watch clocks while keeping logged minutes for '${task.title}'`}
+                                              title="Reset Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
+                                              icon="timer"
+                                              iconClassName="w-3 h-3"
+                                              compact
+                                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 rounded-md transition-colors whitespace-nowrap"
+                                              confirmClassName="inline-flex items-center font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-md transition-colors whitespace-nowrap shrink-0 px-1.5 py-0.5 text-[10px]"
+                                            />
+                                            <ConfirmDeleteButton
                                               key={`sc-del-active-${task.id}`}
                                               onConfirm={() => onResetTaskTimer(task.id, 'time')}
                                               label="Delete Time"
@@ -1169,6 +1183,20 @@ export function StudyChecklist({
                                       <div className="flex flex-wrap items-center gap-1.5 ml-auto">
                                         {onResetTaskTimer && (
                                           <>
+                                            <ConfirmDeleteButton
+                                              key={`sc-reset-watch-fin-${task.id}`}
+                                              onConfirm={() => onResetTaskTimer(task.id, 'watch')}
+                                              label="Reset Watch"
+                                              confirmLabel="Confirm Watch Reset"
+                                              ariaLabel={`Reset watch clocks to 00:00 while keeping logged minutes for '${task.title}'`}
+                                              confirmAriaLabel={`Confirm reset watch clocks while keeping logged minutes for '${task.title}'`}
+                                              title="Reset Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
+                                              icon="timer"
+                                              iconClassName="w-2.5 h-2.5"
+                                              compact
+                                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 rounded transition-colors whitespace-nowrap"
+                                              confirmClassName="inline-flex items-center font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-md transition-colors whitespace-nowrap shrink-0 px-1.5 py-0.5 text-[10px]"
+                                            />
                                             <ConfirmDeleteButton
                                               key={`sc-del-fin-${task.id}`}
                                               onConfirm={() => onResetTaskTimer(task.id, 'time')}

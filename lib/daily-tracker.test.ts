@@ -2274,6 +2274,86 @@ test('Repeating focus splits and trailing finish onto the same subtask accumulat
   assert.equal(task.subtasks?.[0].actualMinutes, 4.5);
 });
 
+test('Watch-only reset clears Elapsed & Focused clocks across multi-day carry-over while keeping logged minutes and completed subtasks', () => {
+  const day1Start = Date.parse('2026-12-08T10:00:00Z');
+  let task: StudyTask = startStudyTaskTimer(
+    {
+      id: 'multi_day_watch_1',
+      title: 'Organic Chemistry Full Chapter',
+      completed: false,
+      subject: 'Chemistry',
+      subtasks: [
+        { id: 's1', title: 'Watch Part 1', completed: false, plannedMinutes: 20 },
+        { id: 's2', title: 'Watch Part 2', completed: false, plannedMinutes: 20 },
+        { id: 's3', title: 'Solve Exercises', completed: false, plannedMinutes: 30 },
+        { id: 's4', title: 'Review Notes', completed: false, plannedMinutes: 15 },
+      ],
+    },
+    day1Start
+  );
+
+  // Day 1: complete s1 (10m) and s2 (15m), then Save & Stop (unfinished task)
+  task = completeSubtaskWithFocusSplit(task, 's1', day1Start + 600_000).task;
+  task = completeSubtaskWithFocusSplit(task, 's2', day1Start + 1_500_000).task;
+  task = stopAndSaveStudyTaskTimer(task, day1Start + 1_500_000);
+  assert.equal(task.completed, false);
+  assert.equal(task.subtasks?.[0].completed, true);
+  assert.equal(task.subtasks?.[0].actualMinutes, 10);
+  assert.equal(task.subtasks?.[1].completed, true);
+  assert.equal(task.subtasks?.[1].actualMinutes, 15);
+  assert.equal(resolveTaskDuration(task).actualMinutes, 25);
+
+  // Carry over unfinished task to Day 2
+  const day1State = createInitialDailyState(new Date('2026-12-08T22:00:00Z'));
+  day1State.studyTasks = [task];
+  const { nextDayState } = archiveAndResetDay(day1State, {
+    carryOverUnfinishedStudy: true,
+    now: new Date('2026-12-09T09:00:00Z'),
+  });
+  const day2Carried = nextDayState.studyTasks[0];
+  assert.ok(day2Carried);
+
+  // Reset Watch ONLY (clearLoggedTime: false, resetCompletion: false)
+  const watchReset = resetStudyTaskTimer(day2Carried, {
+    clearLoggedTime: false,
+    resetCompletion: false,
+  });
+
+  // Watch clocks & active splits are reset to 00:00 (idle)
+  const resetSnap = computeStudyTaskTimings(watchReset, Date.parse('2026-12-09T09:05:00Z'));
+  assert.equal(resetSnap.status, 'idle');
+  assert.equal(resetSnap.focusedSec, 0);
+  assert.equal(resetSnap.elapsedSec, 0);
+  assert.equal(watchReset.focusSplits, undefined);
+  assert.equal(watchReset.focusCheckpointSec, undefined);
+
+  // Logged minutes and completed subtasks from Day 1 stay intact!
+  assert.equal(watchReset.completed, false);
+  assert.equal(watchReset.subtasks?.[0].completed, true);
+  assert.equal(watchReset.subtasks?.[0].actualMinutes, 10);
+  assert.equal(watchReset.subtasks?.[1].completed, true);
+  assert.equal(watchReset.subtasks?.[1].actualMinutes, 15);
+  assert.equal(watchReset.subtasks?.[2].completed, false);
+  assert.equal(resolveTaskDuration(watchReset).actualMinutes, 25);
+
+  // Day 2: Start focus fresh from 00:00, finish remaining subtasks s3 (12m) & s4 (8m)
+  const day2Start = Date.parse('2026-12-09T10:00:00Z');
+  let day2Task = startStudyTaskTimer(watchReset, day2Start);
+  assert.equal(computeStudyTaskTimings(day2Task, day2Start).focusedSec, 0);
+  assert.equal(computeStudyTaskTimings(day2Task, day2Start).elapsedSec, 0);
+
+  const s3Id = day2Task.subtasks![2].id;
+  const s4Id = day2Task.subtasks![3].id;
+  day2Task = completeSubtaskWithFocusSplit(day2Task, s3Id, day2Start + 720_000).task;
+  day2Task = completeSubtaskWithFocusSplit(day2Task, s4Id, day2Start + 1_200_000).task;
+
+  assert.equal(day2Task.completed, true);
+  assert.equal(day2Task.subtasks?.[2].actualMinutes, 12);
+  assert.equal(day2Task.subtasks?.[3].actualMinutes, 8);
+  // Combined Day 1 (25m) + Day 2 (20m) = 45m total logged minutes!
+  assert.equal(resolveTaskDuration(day2Task).actualMinutes, 45);
+});
+
 
 
 

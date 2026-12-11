@@ -44,7 +44,7 @@ interface FocusStopwatchViewProps {
   onResumeTaskFocus: (id: string) => void;
   onStopAndSaveTaskTimer?: (id: string, activeSubtaskId?: string) => void;
   onFinishTaskTimer: (id: string, activeSubtaskId?: string) => void;
-  onResetTaskTimer: (id: string, mode?: 'time' | 'all') => void;
+  onResetTaskTimer: (id: string, mode?: 'watch' | 'time' | 'all') => void;
   onFinishSubtaskTimer: (taskId: string, subtaskId: string) => void;
   onClearSubtaskTime?: (taskId: string, subtaskId: string) => void;
   onRecordTaskFocusSplit: (taskId: string, subtaskId?: string) => void;
@@ -744,6 +744,22 @@ export function FocusStopwatchView({
                 <span>Finish Task</span>
               </button>
               <ConfirmDeleteButton
+                key={`reset-watch-run-${currentTask.id}`}
+                testId="stopwatch-reset-watch"
+                confirmTestId="stopwatch-reset-watch-confirm"
+                onConfirm={() => onResetTaskTimer(currentTask.id, 'watch')}
+                label="Reset Watch"
+                confirmLabel="Confirm Watch Reset"
+                ariaLabel="Reset watch clocks to 00:00 while keeping logged minutes"
+                confirmAriaLabel="Confirm reset watch clocks to 00:00 while keeping logged minutes"
+                title="Reset Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
+                icon="timer"
+                iconClassName="w-4 h-4"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
+              />
+              <ConfirmDeleteButton
                 key={`del-time-run-${currentTask.id}`}
                 testId="stopwatch-delete-time"
                 confirmTestId="stopwatch-delete-time-confirm"
@@ -820,6 +836,22 @@ export function FocusStopwatchView({
                 <span>Finish Task</span>
               </button>
               <ConfirmDeleteButton
+                key={`reset-watch-paused-${currentTask.id}`}
+                testId="stopwatch-reset-watch"
+                confirmTestId="stopwatch-reset-watch-confirm"
+                onConfirm={() => onResetTaskTimer(currentTask.id, 'watch')}
+                label="Reset Watch"
+                confirmLabel="Confirm Watch Reset"
+                ariaLabel="Reset watch clocks to 00:00 while keeping logged minutes"
+                confirmAriaLabel="Confirm reset watch clocks to 00:00 while keeping logged minutes"
+                title="Reset Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
+                icon="timer"
+                iconClassName="w-4 h-4"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
+              />
+              <ConfirmDeleteButton
                 key={`del-time-paused-${currentTask.id}`}
                 testId="stopwatch-delete-time"
                 confirmTestId="stopwatch-delete-time-confirm"
@@ -872,6 +904,22 @@ export function FocusStopwatchView({
                 <Check className="w-4 h-4" aria-hidden="true" />
                 <span>{currentTask.completed ? 'Reopen Task' : 'Mark Completed'}</span>
               </button>
+              <ConfirmDeleteButton
+                key={`reset-watch-fin-${currentTask.id}`}
+                testId="stopwatch-reset-watch"
+                confirmTestId="stopwatch-reset-watch-confirm"
+                onConfirm={() => onResetTaskTimer(currentTask.id, 'watch')}
+                label="Reset Watch"
+                confirmLabel="Confirm Watch Reset"
+                ariaLabel="Reset watch clocks to 00:00 while keeping logged minutes"
+                confirmAriaLabel="Confirm reset watch clocks to 00:00 while keeping logged minutes"
+                title="Reset Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
+                icon="timer"
+                iconClassName="w-4 h-4"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
+              />
               <ConfirmDeleteButton
                 key={`del-time-fin-${currentTask.id}`}
                 testId="stopwatch-delete-time"
@@ -941,6 +989,10 @@ export function FocusStopwatchView({
               {resolvedDur.plannedMinutes
                 ? `Target ${resolvedDur.plannedMinutes}m${
                     resolvedDur.actualMinutes ? ` · Logged ${resolvedDur.actualMinutes}m` : ''
+                  }`
+                : resolvedDur.actualMinutes
+                ? `Logged ${resolvedDur.actualMinutes}m${
+                    focusSplits.length > 0 ? ` · ${focusSplits.length} splits` : ''
                   }`
                 : focusSplits.length > 0
                 ? `${focusSplits.length} splits (${formatSavedStudyDuration(totalSplitSec)})`

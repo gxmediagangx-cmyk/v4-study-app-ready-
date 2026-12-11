@@ -427,14 +427,15 @@ function MizanWorkspace() {
     );
   };
 
-  const handleResetTaskTimer = (id: string, mode: 'time' | 'all' = 'time') => {
+  const handleResetTaskTimer = (id: string, mode: 'watch' | 'time' | 'all' = 'time') => {
     const target = dailyState.studyTasks.find((t) => t.id === id);
     if (!target) return;
+    const resetWatchOnly = mode === 'watch';
     const resetAll = mode === 'all';
     const nextTasks = dailyState.studyTasks.map((t) =>
       t.id === id
         ? resetStudyTaskTimer(t, {
-            clearLoggedTime: true,
+            clearLoggedTime: !resetWatchOnly,
             resetCompletion: resetAll,
           })
         : t
@@ -449,6 +450,10 @@ function MizanWorkspace() {
       );
       showToast(
         `Reset everything (timers, splits, logged time & steps) for "${target.title.slice(0, 36)}".`
+      );
+    } else if (resetWatchOnly) {
+      showToast(
+        `Reset watch to 00:00 while keeping logged minutes for "${target.title.slice(0, 36)}".`
       );
     } else {
       showToast(

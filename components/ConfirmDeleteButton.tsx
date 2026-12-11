@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { RotateCcw, Trash2, X } from 'lucide-react';
+import { RotateCcw, TimerReset, Trash2, X } from 'lucide-react';
 
 interface ConfirmDeleteButtonProps {
   onConfirm: () => void;
@@ -10,7 +10,7 @@ interface ConfirmDeleteButtonProps {
   label?: string;
   confirmLabel?: string;
   title?: string;
-  icon?: 'trash' | 'x' | 'rotate';
+  icon?: 'trash' | 'x' | 'rotate' | 'timer';
   iconClassName?: string;
   className?: string;
   confirmClassName?: string;
@@ -123,6 +123,8 @@ export function ConfirmDeleteButton({
         <X className={iconClassName} aria-hidden="true" />
       ) : icon === 'rotate' ? (
         <RotateCcw className={iconClassName} aria-hidden="true" />
+      ) : icon === 'timer' ? (
+        <TimerReset className={iconClassName} aria-hidden="true" />
       ) : (
         <Trash2 className={iconClassName} aria-hidden="true" />
       )}
