@@ -375,6 +375,34 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidStopwatchLogEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'dateKey', 'recordedAtMs', 'action', 'taskId', 'taskTitle',
+          'subject', 'subtaskTitle', 'focusedSec', 'elapsedSec', 'splitSec',
+          'loggedMinutes', 'splits', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'dateKey', 'recordedAtMs', 'action', 'taskId', 'taskTitle',
+          'subject', 'subtaskTitle', 'focusedSec', 'elapsedSec', 'splitSec',
+          'loggedMinutes', 'splits', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.recordedAtMs is int && data.recordedAtMs >= 1 && data.recordedAtMs <= 9999999999999
+        && data.action in ['save-stop', 'finish-task', 'finish-subtask', 'split']
+        && data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 64
+        && data.taskTitle is string && data.taskTitle.size() >= 1 && data.taskTitle.size() <= 200
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 48
+        && data.subtaskTitle is string && data.subtaskTitle.size() <= 200
+        && data.focusedSec is int && data.focusedSec >= 0 && data.focusedSec <= 604800
+        && data.elapsedSec is int && data.elapsedSec >= 0 && data.elapsedSec <= 604800
+        && data.elapsedSec >= data.focusedSec
+        && data.splitSec is int && data.splitSec >= 0 && data.splitSec <= 604800
+        && data.loggedMinutes is number && data.loggedMinutes >= 0 && data.loggedMinutes <= 28800
+        && isValidFocusSplitsList(data.splits)
+        && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId}/private/{docId} {
       allow get: if isOwner(userId) && isValidId(userId) && docId in ['profile', 'preferences'];
@@ -552,6 +580,17 @@ service cloud.firestore {
           ])
         );
       allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+    }
+
+    match /users/{userId}/stopwatchLogs/{logId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(logId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(logId)
+        && isValidStopwatchLogEntry(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(logId);
     }
   }
 }

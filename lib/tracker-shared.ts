@@ -231,6 +231,37 @@ export interface TrendAnalysis {
   trendLabel: string;
 }
 
+export type StopwatchLogAction =
+  | 'save-stop'
+  | 'finish-task'
+  | 'finish-subtask'
+  | 'split';
+
+export interface StopwatchLogEntry {
+  id: string;
+  dateKey: string; // 'YYYY-MM-DD'
+  recordedAtMs: number;
+  action: StopwatchLogAction;
+  taskId: string;
+  taskTitle: string;
+  subject: string;
+  subtaskTitle?: string;
+  focusedSec: number;
+  elapsedSec: number;
+  splitSec?: number;
+  loggedMinutes?: number;
+  splits?: number[];
+}
+
+export interface StopwatchLogDayGroup {
+  dateKey: string;
+  dayLabel: string;
+  weekdayName: string;
+  entries: StopwatchLogEntry[];
+  sessionsCount: number;
+  splitsCount: number;
+}
+
 export type AchievementCategory = 'study' | 'prayers' | 'habits' | 'mastery';
 
 export interface PetAvatarReward {
@@ -269,9 +300,11 @@ export const LIMITS = {
   MAX_DAY_NOTE_LEN: 1500,
   MAX_DAY_LABEL_LEN: 64,
   MAX_MINUTES: 1440,
+  MAX_SUMMED_MINUTES: 28800,
   MAX_TIMER_EPOCH_MS: 9_999_999_999_999,
   MAX_FOCUS_ACCUMULATED_SEC: 604_800,
   MAX_FOCUS_SPLITS: 20,
+  MAX_STOPWATCH_LOGS: 250,
   MAX_FRIEND_COUNT: 50,
   MAX_SCORE_WITH_BONUS: 150,
   MAX_MISTAKES: 250,

@@ -7,12 +7,14 @@ import {
   sanitizeMistakesList,
   sanitizeOtherStuffList,
   sanitizeScheduleEvents,
+  sanitizeStopwatchLogsList,
   sanitizeStudyTemplates,
   type DailyRecord,
   type DailyState,
   type MistakeEntry,
   type NextStudyFocusState,
   type OtherStuffItem,
+  type StopwatchLogEntry,
   type StudyTemplate,
   type WeeklyScheduleEvent,
 } from './daily-tracker';
@@ -28,6 +30,8 @@ const STORAGE_OTHER_STUFF_KEY = 'ruvo_other_stuff_v1';
 const STORAGE_CODEX_PAIRING_KEY = 'ruvo_codex_pairing_v1';
 const STORAGE_AVATAR_KEY = 'ruvo_selected_avatar_v1';
 const STORAGE_NEXT_FOCUS_KEY = 'ruvo_next_study_focus_v1';
+const STORAGE_STOPWATCH_LOGS_KEY = 'ruvo_stopwatch_logs_v1';
+const STORAGE_STOPWATCH_HISTORY_VISIBLE_KEY = 'ruvo_stopwatch_history_visible_v1';
 
 export interface LocalCodexPairing {
   enabled: boolean;
@@ -253,6 +257,61 @@ export function clearLocalOtherStuffCopy(): void {
     window.localStorage.removeItem(STORAGE_OTHER_STUFF_KEY);
   } catch {
     // Ignore storage errors gracefully
+  }
+}
+
+export function loadLocalStopwatchLogs(): StopwatchLogEntry[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_STOPWATCH_LOGS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeStopwatchLogsList(parsed as Partial<StopwatchLogEntry>[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalStopwatchLogs(logs: StopwatchLogEntry[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_STOPWATCH_LOGS_KEY,
+      JSON.stringify(sanitizeStopwatchLogsList(logs))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearLocalStopwatchLogsCopy(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_STOPWATCH_LOGS_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export function loadStopwatchHistoryVisible(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_STOPWATCH_HISTORY_VISIBLE_KEY);
+    return raw !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function saveStopwatchHistoryVisible(visible: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_STOPWATCH_HISTORY_VISIBLE_KEY, visible ? '1' : '0');
+  } catch {
+    // Ignore storage quota errors gracefully
   }
 }
 

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   computeCurrentFocusSplitSec,
+  computeSharedStudySessionStats,
   computeStudyTaskTimings,
   computeSubjectTimeStats,
   findActiveTimerTask,
@@ -28,9 +29,11 @@ import {
   resolveCurrentStopwatchSubtask,
   resolveTaskDuration,
   splitSecondsToLoggedMinutes,
+  type StopwatchLogEntry,
   type StudyTask,
 } from '@/lib/daily-tracker';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+import { StopwatchHistorySection } from './StopwatchHistorySection';
 import { getSubjectIcon } from './subject-icons';
 
 interface FocusStopwatchViewProps {
@@ -52,6 +55,9 @@ interface FocusStopwatchViewProps {
   onToggleSubtask: (taskId: string, subtaskId: string) => void;
   onAddLessonSteps: (taskId: string) => void;
   onOpenStudyPlan: () => void;
+  stopwatchLogs?: StopwatchLogEntry[];
+  onDeleteStopwatchLog?: (logId: string) => void;
+  onClearStopwatchLogs?: () => void;
 }
 
 const DIAL_CENTER = 180;
@@ -94,6 +100,9 @@ export function FocusStopwatchView({
   onToggleSubtask,
   onAddLessonSteps,
   onOpenStudyPlan,
+  stopwatchLogs = [],
+  onDeleteStopwatchLog,
+  onClearStopwatchLogs,
 }: FocusStopwatchViewProps) {
   const [preferredSubtaskByTask, setPreferredSubtaskByTask] = useState<
     Record<string, string | null>
@@ -142,9 +151,24 @@ export function FocusStopwatchView({
     return Array.from(groups.entries());
   }, [tasks]);
 
-  const subjectTimeStats = useMemo(
-    () => computeSubjectTimeStats(tasks, nowMs),
+  const safeNowMs = useMemo(
+    () =>
+      tasks.reduce(
+        (maxTs, t) =>
+          Math.max(maxTs, t.timerStartedAt ?? 0, t.focusResumedAt ?? 0, t.timerFinishedAt ?? 0),
+        nowMs
+      ),
     [tasks, nowMs]
+  );
+
+  const sharedSession = useMemo(
+    () => computeSharedStudySessionStats(tasks, safeNowMs),
+    [tasks, safeNowMs]
+  );
+
+  const subjectTimeStats = useMemo(
+    () => computeSubjectTimeStats(tasks, safeNowMs),
+    [tasks, safeNowMs]
   );
 
   const currentSubtaskInfo = useMemo(
@@ -158,39 +182,44 @@ export function FocusStopwatchView({
 
   if (!currentTask) {
     return (
-      <section
-        aria-label="Focus Stopwatch"
-        className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-2xl p-8 sm:p-12 text-center"
-      >
-        <div className="mx-auto w-14 h-14 rounded-2xl bg-slate-50 dark:bg-[#111629] border border-slate-200 dark:border-[#1E243B] flex items-center justify-center text-violet-600 dark:text-violet-400">
-          <Timer className="w-7 h-7" aria-hidden="true" />
-        </div>
-        <h2 className="mt-4 font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-white">
-          No study tasks planned for today
-        </h2>
-        <p className="mt-2 max-w-md mx-auto text-sm text-slate-600 dark:text-slate-400">
-          Add your subjects and tasks in the Study Plan first, then return here to focus with the
-          live circular stopwatch.
-        </p>
-        <button
-          type="button"
-          onClick={onOpenStudyPlan}
-          className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded-xl transition-colors whitespace-nowrap"
+      <div className="space-y-6">
+        <section
+          aria-label="Focus Stopwatch"
+          className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-2xl p-8 sm:p-12 text-center"
         >
-          <BookOpen className="w-4 h-4 text-current" aria-hidden="true" />
-          <span>Open Study Plan</span>
-        </button>
-      </section>
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-slate-50 dark:bg-[#111629] border border-slate-200 dark:border-[#1E243B] flex items-center justify-center text-violet-600 dark:text-violet-400">
+            <Timer className="w-7 h-7" aria-hidden="true" />
+          </div>
+          <h2 className="mt-4 font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-white">
+            No study tasks planned for today
+          </h2>
+          <p className="mt-2 max-w-md mx-auto text-sm text-slate-600 dark:text-slate-400">
+            Add your subjects and tasks in the Study Plan first, then return here to focus with the
+            live circular stopwatch.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenStudyPlan}
+            className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded-xl transition-colors whitespace-nowrap"
+          >
+            <BookOpen className="w-4 h-4 text-current" aria-hidden="true" />
+            <span>Open Study Plan</span>
+          </button>
+        </section>
+
+        {stopwatchLogs.length > 0 && (
+          <StopwatchHistorySection
+            logs={stopwatchLogs}
+            onDeleteLog={onDeleteStopwatchLog}
+            onClearAllLogs={onClearStopwatchLogs}
+          />
+        )}
+      </div>
     );
   }
 
   const currentSubject = normalizeSubject(currentTask.subject);
   const { Icon: SubjectIcon, color: subjectIconColor } = getSubjectIcon(currentSubject);
-  const safeNowMs = Math.max(
-    nowMs,
-    currentTask.timerStartedAt ?? 0,
-    currentTask.focusResumedAt ?? 0
-  );
   const timing = computeStudyTaskTimings(currentTask, safeNowMs);
   const currentSplitSec = computeCurrentFocusSplitSec(currentTask, safeNowMs);
   const resolvedDur = resolveTaskDuration(currentTask);
@@ -219,9 +248,11 @@ export function FocusStopwatchView({
   if (isRunning && timing.focusedSec > 0 && focusedRatio < 0.015) {
     focusedRatio = 0.015;
   }
-  const elapsedRatio = computeRingProgress(timing.elapsedSec);
+  const elapsedRatio = computeRingProgress(sharedSession.sharedElapsedSec);
   const focusedHoursCompleted = !plannedSec ? Math.floor(timing.focusedSec / 3600) : 0;
-  const elapsedHoursCompleted = !plannedSec ? Math.floor(timing.elapsedSec / 3600) : 0;
+  const elapsedHoursCompleted = !plannedSec
+    ? Math.floor(sharedSession.sharedElapsedSec / 3600)
+    : 0;
 
   const outerDashOffset = OUTER_CIRCUMFERENCE * (1 - focusedRatio);
   const innerDashOffset = INNER_CIRCUMFERENCE * (1 - elapsedRatio);
@@ -258,10 +289,6 @@ export function FocusStopwatchView({
       : 'text-4xl sm:text-[46px]';
 
   const secondSweepAngle = timing.focusedSec * 6;
-  const focusEfficiencyPct =
-    timing.elapsedSec > 0
-      ? Math.min(100, Math.round((timing.focusedSec / timing.elapsedSec) * 100))
-      : null;
 
   const statusLabel = isRunning
     ? 'Running'
@@ -311,7 +338,8 @@ export function FocusStopwatchView({
     !currentTask.completed && Boolean(nextTaskId) && currentTask.id === nextTaskId;
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-[1.15fr_0.85fr] gap-6 items-start">
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 xl:grid-cols-[1.15fr_0.85fr] gap-6 items-start">
       {/* Left: Circular Stopwatch Focal Stage */}
       <section
         aria-label="Circular study stopwatch"
@@ -349,8 +377,10 @@ export function FocusStopwatchView({
                     data-testid="stopwatch-subject-totals"
                     className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums"
                   >
-                    {currentSubject}: {formatSavedStudyDuration(currentSubjectStats.focusedSec)} focused /{' '}
-                    {formatSavedStudyDuration(currentSubjectStats.elapsedSec)} elapsed
+                    {currentSubject}: {formatSavedStudyDuration(currentSubjectStats.focusedSec)} focused
+                    {sharedSession.sharedElapsedSec > 0
+                      ? ` / ${formatSavedStudyDuration(sharedSession.sharedElapsedSec)} shared elapsed`
+                      : ''}
                   </span>
                 </>
               )}
@@ -472,7 +502,9 @@ export function FocusStopwatchView({
             role="img"
             aria-label={`Circular stopwatch showing ${formatLiveTimerClock(
               timing.focusedSec
-            )} focused time and ${formatLiveTimerClock(timing.elapsedSec)} elapsed time`}
+            )} focused time and ${formatLiveTimerClock(
+              sharedSession.sharedElapsedSec
+            )} shared elapsed time`}
           >
             {/* 60-Second Tick Perimeter */}
             <g aria-hidden="true">
@@ -601,7 +633,7 @@ export function FocusStopwatchView({
             <div className="mt-3 flex items-center gap-1.5 text-xs sm:text-sm font-mono tabular-nums text-sky-700 dark:text-sky-400">
               <span>Elapsed</span>
               <span data-testid="stopwatch-elapsed-clock" className="font-semibold">
-                {formatLiveTimerClock(timing.elapsedSec)}
+                {formatLiveTimerClock(sharedSession.sharedElapsedSec)}
               </span>
             </div>
 
@@ -970,13 +1002,21 @@ export function FocusStopwatchView({
 
           <div className="sm:px-4 text-center sm:text-left">
             <p className="text-xs text-slate-500 dark:text-slate-400">Elapsed Time</p>
-            <p className="mt-1 font-mono text-lg font-bold text-sky-700 dark:text-sky-400 tabular-nums">
-              {formatLiveTimerClock(timing.elapsedSec)}
+            <p
+              data-testid="stopwatch-strip-elapsed"
+              className="mt-1 font-mono text-lg font-bold text-sky-700 dark:text-sky-400 tabular-nums"
+            >
+              {formatLiveTimerClock(sharedSession.sharedElapsedSec)}
             </p>
-            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              {focusEfficiencyPct !== null
-                ? `${focusEfficiencyPct}% focus ratio`
-                : 'Total clock since start'}
+            <p
+              data-testid="stopwatch-focus-ratio"
+              className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400"
+            >
+              {sharedSession.focusRatioPct !== null
+                ? `${sharedSession.focusRatioPct}% total focus · ${formatSavedStudyDuration(
+                    sharedSession.totalFocusedSec
+                  )} across all subjects`
+                : 'Shared clock across all subjects & tasks'}
             </p>
           </div>
 
@@ -1330,8 +1370,10 @@ export function FocusStopwatchView({
                     </span>
                     {sStats && (sStats.focusedSec > 0 || sStats.elapsedSec > 0) && (
                       <span className="font-mono text-[11px] font-normal normal-case tracking-normal text-slate-500 dark:text-slate-400 tabular-nums">
-                        {formatSavedStudyDuration(sStats.focusedSec)} /{' '}
-                        {formatSavedStudyDuration(sStats.elapsedSec)}
+                        {formatSavedStudyDuration(sStats.focusedSec)} focused
+                        {sStats.elapsedSec > 0
+                          ? ` / ${formatSavedStudyDuration(sStats.elapsedSec)} elapsed`
+                          : ''}
                       </span>
                     )}
                   </div>
@@ -1403,6 +1445,16 @@ export function FocusStopwatchView({
           </div>
         </div>
       </aside>
+      </div>
+
+      {/* Saved Watch History Below Stopwatch */}
+      <StopwatchHistorySection
+        logs={stopwatchLogs}
+        currentTaskId={currentTask.id}
+        currentTaskTitle={currentTask.title}
+        onDeleteLog={onDeleteStopwatchLog}
+        onClearAllLogs={onClearStopwatchLogs}
+      />
     </div>
   );
 }

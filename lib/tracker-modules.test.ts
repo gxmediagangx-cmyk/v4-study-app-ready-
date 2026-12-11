@@ -8,6 +8,7 @@ import * as mistakesDomain from './mistakes-domain.ts';
 import * as scheduleDomain from './schedule-domain.ts';
 import * as otherStuffDomain from './other-stuff-domain.ts';
 import * as achievementsDomain from './achievements-domain.ts';
+import * as stopwatchLogsDomain from './stopwatch-logs-domain.ts';
 
 test('daily-tracker barrel preserves identity parity with decomposed domain modules', () => {
   assert.equal(dailyTracker.LIMITS, trackerShared.LIMITS);
@@ -22,6 +23,9 @@ test('daily-tracker barrel preserves identity parity with decomposed domain modu
   assert.equal(dailyTracker.buildOtherStuffFromScheduleEvent, otherStuffDomain.buildOtherStuffFromScheduleEvent);
   assert.equal(dailyTracker.computeAchievements, achievementsDomain.computeAchievements);
   assert.equal(dailyTracker.resolveEquippedAvatar, achievementsDomain.resolveEquippedAvatar);
+  assert.equal(dailyTracker.sanitizeStopwatchLogEntry, stopwatchLogsDomain.sanitizeStopwatchLogEntry);
+  assert.equal(dailyTracker.sanitizeStopwatchLogsList, stopwatchLogsDomain.sanitizeStopwatchLogsList);
+  assert.equal(dailyTracker.groupStopwatchLogsByDay, stopwatchLogsDomain.groupStopwatchLogsByDay);
 });
 
 test('sanitizeMistakeEntry and groupMistakesByDay validate, normalize, and group entries', () => {

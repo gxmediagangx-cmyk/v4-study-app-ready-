@@ -30,6 +30,7 @@ import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { getSubjectIcon } from './subject-icons';
 import {
   computeCurrentFocusSplitSec,
+  computeSharedStudySessionStats,
   computeStudyBreakdown,
   computeStudyProgressRatio,
   computeStudyTaskTimings,
@@ -254,9 +255,24 @@ export function StudyChecklist({
     return Array.from(groups.entries());
   }, [tasks]);
 
-  const subjectTimeStats = useMemo(
-    () => computeSubjectTimeStats(tasks, nowMs),
+  const safeNowMs = useMemo(
+    () =>
+      tasks.reduce(
+        (maxTs, t) =>
+          Math.max(maxTs, t.timerStartedAt ?? 0, t.focusResumedAt ?? 0, t.timerFinishedAt ?? 0),
+        nowMs
+      ),
     [tasks, nowMs]
+  );
+
+  const sharedSession = useMemo(
+    () => computeSharedStudySessionStats(tasks, safeNowMs),
+    [tasks, safeNowMs]
+  );
+
+  const subjectTimeStats = useMemo(
+    () => computeSubjectTimeStats(tasks, safeNowMs),
+    [tasks, safeNowMs]
   );
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -497,8 +513,10 @@ export function StudyChecklist({
                         data-testid={`subject-time-totals-${subject}`}
                         className="text-[11px] text-emerald-700 dark:text-emerald-400"
                       >
-                        {formatSavedStudyDuration(subjTime.focusedSec)} focused ·{' '}
-                        {formatSavedStudyDuration(subjTime.elapsedSec)} elapsed
+                        {formatSavedStudyDuration(subjTime.focusedSec)} focused
+                        {subjTime.elapsedSec > 0
+                          ? ` · ${formatSavedStudyDuration(subjTime.elapsedSec)} elapsed`
+                          : ''}
                       </span>
                     )}
                     {subjSubStats.total > 0 && (
@@ -912,11 +930,6 @@ export function StudyChecklist({
 
                           {/* Dual Task Timer (Focused + Elapsed + Checkpoints) */}
                           {!isEditing && (() => {
-                            const safeNowMs = Math.max(
-                              nowMs,
-                              task.timerStartedAt ?? 0,
-                              task.focusResumedAt ?? 0
-                            );
                             const timing = computeStudyTaskTimings(task, safeNowMs);
                             const currentSplitSec = computeCurrentFocusSplitSec(task, safeNowMs);
                             const focusSplits = task.focusSplits ?? [];
@@ -1041,7 +1054,7 @@ export function StudyChecklist({
                                           </span>
                                         </span>
                                         <span className="text-sky-700 dark:text-sky-400 font-medium">
-                                          Elapsed: {formatLiveTimerClock(timing.elapsedSec)}
+                                          Elapsed: {formatLiveTimerClock(sharedSession.sharedElapsedSec)}
                                         </span>
                                         {(focusSplits.length > 0 || hasSubtasks) && (
                                           <span
@@ -1177,7 +1190,7 @@ export function StudyChecklist({
                                           </span>
                                         </span>
                                         <span className="text-slate-600 dark:text-slate-300">
-                                          Elapsed: {formatSavedStudyDuration(timing.elapsedSec)}
+                                          Elapsed: {formatSavedStudyDuration(sharedSession.sharedElapsedSec)}
                                         </span>
                                       </div>
                                       <div className="flex flex-wrap items-center gap-1.5 ml-auto">

@@ -21,6 +21,7 @@ import {
   saveMistakeToCloud,
   saveOtherStuffToCloud,
   saveScheduleEventToCloud,
+  saveStopwatchLogToCloud,
   saveTemplateToCloud,
   saveUserPreferences,
   subscribeToDailyState,
@@ -28,6 +29,7 @@ import {
   subscribeToOtherStuff,
   subscribeToRecords,
   subscribeToScheduleEvents,
+  subscribeToStopwatchLogs,
   subscribeToTemplates,
   subscribeToUserPreferences,
   upsertUserProfile,
@@ -42,6 +44,7 @@ import {
   type MistakeEntry,
   type NextStudyFocusState,
   type OtherStuffItem,
+  type StopwatchLogEntry,
   type StudyTemplate,
   type WeeklyScheduleEvent,
 } from '@/lib/daily-tracker';
@@ -51,6 +54,7 @@ import {
   clearLocalRecordsCopy,
   clearLocalScheduleCopy,
   clearLocalStateOnly,
+  clearLocalStopwatchLogsCopy,
   clearLocalTemplatesCopy,
   loadLocalMistakes,
   loadLocalNextFocus,
@@ -58,6 +62,7 @@ import {
   loadLocalRecords,
   loadLocalSchedule,
   loadLocalState,
+  loadLocalStopwatchLogs,
   loadLocalTemplates,
   loadSelectedAvatarId,
   saveLocalNextFocus,
@@ -96,6 +101,7 @@ export function useRuvoAuthAndSync() {
   const [scheduleEvents, setScheduleEvents] = useState<WeeklyScheduleEvent[]>([]);
   const [mistakes, setMistakes] = useState<MistakeEntry[]>([]);
   const [otherStuff, setOtherStuff] = useState<OtherStuffItem[]>([]);
+  const [stopwatchLogs, setStopwatchLogs] = useState<StopwatchLogEntry[]>([]);
   const [selectedAvatarId, setSelectedAvatarId] = useState<string | null>(null);
   const [nextFocus, setNextFocus] = useState<NextStudyFocusState>(() =>
     createEmptyNextStudyFocus('')
@@ -224,6 +230,7 @@ export function useRuvoAuthAndSync() {
       setScheduleEvents(loadLocalSchedule());
       setMistakes(loadLocalMistakes());
       setOtherStuff(loadLocalOtherStuff());
+      setStopwatchLogs(loadLocalStopwatchLogs());
       setSelectedAvatarId(loadSelectedAvatarId());
       setNextFocus(loadLocalNextFocus(loadedState.dateKey));
       setHydrated(true);
@@ -266,6 +273,7 @@ export function useRuvoAuthAndSync() {
         setScheduleEvents(loadLocalSchedule());
         setMistakes(loadLocalMistakes());
         setOtherStuff(loadLocalOtherStuff());
+        setStopwatchLogs(loadLocalStopwatchLogs());
       } else if (!nextUser.emailVerified) {
         setSyncError(
           'Please verify your Google or email account address before syncing with Firebase. Your local offline tracker remains active.'
@@ -295,6 +303,7 @@ export function useRuvoAuthAndSync() {
     let scheduleMerged = false;
     let mistakesMerged = false;
     let otherStuffMerged = false;
+    let stopwatchLogsMerged = false;
     let prefsMerged = false;
 
     const unsubState = subscribeToDailyState(
@@ -618,6 +627,39 @@ export function useRuvoAuthAndSync() {
       }
     );
 
+    const unsubStopwatchLogs = subscribeToStopwatchLogs(
+      user.uid,
+      (cloudLogs, fromCache) => {
+        if (cancelled) return;
+        setStopwatchLogs(cloudLogs);
+        if (!stopwatchLogsMerged && !fromCache) {
+          stopwatchLogsMerged = true;
+          const missing = findLocalItemsMissingFromCloud(
+            loadLocalStopwatchLogs(),
+            cloudLogs,
+            LIMITS.MAX_STOPWATCH_LOGS
+          );
+          if (missing.length > 0) {
+            Promise.all(missing.map((entry) => saveStopwatchLogToCloud(user.uid, entry)))
+              .then(() => {
+                if (!cancelled) clearLocalStopwatchLogsCopy();
+              })
+              .catch((err) => {
+                if (!cancelled) setSyncError(formatCloudErrorMessage(err));
+              });
+          } else {
+            clearLocalStopwatchLogsCopy();
+          }
+        }
+      },
+      (err) => {
+        if (!cancelled) {
+          setStopwatchLogs((prev) => (prev.length > 0 ? prev : loadLocalStopwatchLogs()));
+          setSyncError(formatCloudErrorMessage(err));
+        }
+      }
+    );
+
     return () => {
       cancelled = true;
       unsubState();
@@ -626,6 +668,7 @@ export function useRuvoAuthAndSync() {
       unsubSchedule();
       unsubMistakes();
       unsubOtherStuff();
+      unsubStopwatchLogs();
       unsubPrefs();
     };
   }, [user, syncNonce]);
@@ -791,6 +834,8 @@ export function useRuvoAuthAndSync() {
     setMistakes,
     otherStuff,
     setOtherStuff,
+    stopwatchLogs,
+    setStopwatchLogs,
     selectedAvatarId,
     setSelectedAvatarId,
     selectedAvatarIdRef,

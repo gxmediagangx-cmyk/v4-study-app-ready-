@@ -67,7 +67,9 @@ import {
   resetStudyTaskTimer,
   clearSubtaskLoggedTime,
   completeSubtaskWithFocusSplit,
+  computeSharedStudySessionStats,
   computeSubjectTimeStats,
+  computeTaskTotalFocusedSec,
   sanitizeMinutes,
   splitSecondsToLoggedMinutes,
   MISTAKE_CATEGORIES,
@@ -76,6 +78,9 @@ import {
   groupMistakesByDay,
   sanitizeOtherStuffItem,
   sanitizeOtherStuffList,
+  sanitizeStopwatchLogEntry,
+  sanitizeStopwatchLogsList,
+  groupStopwatchLogsByDay,
   buildOtherStuffFromScheduleEvent,
   buildRuvoCodexSnapshot,
   sliceRuvoCodexSnapshot,
@@ -2353,6 +2358,234 @@ test('Watch-only reset clears Elapsed & Focused clocks across multi-day carry-ov
   // Combined Day 1 (25m) + Day 2 (20m) = 45m total logged minutes!
   assert.equal(resolveTaskDuration(day2Task).actualMinutes, 45);
 });
+
+test('Stopwatch history log sanitization preserves splits, clamps elapsed >= focused, deduplicates, and groups chronologically by day', () => {
+  // Missing taskTitle -> rejected
+  assert.equal(sanitizeStopwatchLogEntry({ taskTitle: '   ' }), null);
+  assert.equal(sanitizeStopwatchLogEntry(null), null);
+
+  // Enforces elapsedSec >= focusedSec, valid action fallback, and preserves ordered splits
+  const sanitized = sanitizeStopwatchLogEntry(
+    {
+      id: 'swlog bad!id',
+      dateKey: 'invalid-date',
+      recordedAtMs: 1_765_450_000_000,
+      action: 'unknown' as never,
+      taskId: 'task_math_5',
+      taskTitle: 'Watch lesson 5',
+      subject: 'Mathematics',
+      subtaskTitle: 'study elmoaser',
+      focusedSec: 2151,
+      elapsedSec: 1200, // less than focused -> clamped up to focusedSec
+      splitSec: 600,
+      loggedMinutes: 114,
+      splits: [900, 1251, -10],
+    },
+    'fallback_swlog',
+    '2026-12-11'
+  );
+
+  assert.ok(sanitized);
+  assert.equal(sanitized.id, 'swlogbadid');
+  assert.equal(sanitized.dateKey, '2026-12-11');
+  assert.equal(sanitized.action, 'save-stop');
+  assert.equal(sanitized.focusedSec, 2151);
+  assert.equal(sanitized.elapsedSec, 2151);
+  assert.equal(sanitized.splitSec, 600);
+  assert.equal(sanitized.loggedMinutes, 114);
+  assert.deepEqual(sanitized.splits, [900, 1251, 0]);
+
+  // List sanitization deduplicates IDs, enforces newest-day & newest-time ordering, and groups cleanly
+  const list = sanitizeStopwatchLogsList(
+    [
+      {
+        id: 'log_old_day',
+        dateKey: '2026-12-10',
+        recordedAtMs: 1_765_360_000_000,
+        action: 'finish-task',
+        taskId: 't1',
+        taskTitle: 'Organic Lecture 2',
+        subject: 'Chemistry',
+        focusedSec: 1800,
+        elapsedSec: 2400,
+        loggedMinutes: 30,
+        splits: [900, 900],
+      },
+      {
+        id: 'log_dup',
+        dateKey: '2026-12-11',
+        recordedAtMs: 1_765_450_000_000,
+        action: 'split',
+        taskId: 't2',
+        taskTitle: 'Watch lesson 5',
+        subject: 'Mathematics',
+        subtaskTitle: 'watch explanation lesson',
+        focusedSec: 900,
+        elapsedSec: 1200,
+        splitSec: 900,
+        loggedMinutes: 15,
+        splits: [900],
+      },
+      {
+        id: 'log_dup',
+        dateKey: '2026-12-11',
+        recordedAtMs: 1_765_455_000_000,
+        action: 'save-stop',
+        taskId: 't2',
+        taskTitle: 'Duplicate ID should drop',
+        subject: 'Mathematics',
+        focusedSec: 100,
+        elapsedSec: 100,
+      },
+      {
+        id: 'log_newer',
+        dateKey: '2026-12-11',
+        recordedAtMs: 1_765_460_000_000,
+        action: 'save-stop',
+        taskId: 't2',
+        taskTitle: 'Watch lesson 5',
+        subject: 'Mathematics',
+        subtaskTitle: 'study elmoaser',
+        focusedSec: 2151,
+        elapsedSec: 7553,
+        loggedMinutes: 114,
+        splits: [900, 1251],
+      },
+    ],
+    '2026-12-11'
+  );
+
+  assert.equal(list.length, 3);
+  assert.deepEqual(
+    list.map((entry) => entry.id),
+    ['log_newer', 'log_dup', 'log_old_day']
+  );
+
+  const grouped = groupStopwatchLogsByDay(list);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].dateKey, '2026-12-11');
+  assert.equal(grouped[0].sessionsCount, 1);
+  assert.equal(grouped[0].splitsCount, 1);
+  assert.deepEqual(
+    grouped[0].entries.map((e) => e.id),
+    ['log_newer', 'log_dup']
+  );
+  assert.equal(grouped[1].dateKey, '2026-12-10');
+  assert.equal(grouped[1].sessionsCount, 1);
+  assert.equal(grouped[1].splitsCount, 0);
+});
+
+test('Shared elapsed time stays identical across all subjects while per-subject focused time and global focus % sum logged, paused, and active work without double-counting', () => {
+  const t0 = Date.parse('2026-12-11T09:00:00Z');
+
+  // Subject 1 (Mathematics): 20m logged & watch reset (idle, 20m actualMinutes)
+  let mathTask: StudyTask = startStudyTaskTimer(
+    {
+      id: 't_math',
+      title: 'Calculus Lesson 5',
+      completed: false,
+      subject: 'Mathematics',
+    },
+    t0
+  );
+  mathTask = stopAndSaveStudyTaskTimer(mathTask, t0 + 20 * 60_000);
+  mathTask = resetStudyTaskTimer(mathTask, { clearLoggedTime: false });
+  assert.equal(mathTask.actualMinutes, 20);
+
+  // Subject 2 (Chemistry): Started at t0 (watch clock start), focused 20m, then paused without saving
+  let chemTask: StudyTask = startStudyTaskTimer(
+    {
+      id: 't_chem',
+      title: 'Organic Synthesis',
+      completed: false,
+      subject: 'Chemistry',
+    },
+    t0
+  );
+  chemTask = pauseStudyTaskFocus(chemTask, t0 + 20 * 60_000);
+
+  // Subject 3 (Physics): Started at t0 + 50m (after breaks), currently active for 10m -> now = t0 + 60m
+  let physTask: StudyTask = startStudyTaskTimer(
+    {
+      id: 't_phys',
+      title: 'Electromagnetism',
+      completed: false,
+      subject: 'Physics',
+    },
+    t0 + 50 * 60_000
+  );
+
+  // Subject 4 (Arabic): Untouched ready task -> shares same 60m elapsed!
+  const arabicTask: StudyTask = {
+    id: 't_arabic',
+    title: 'Grammar Sheet',
+    completed: false,
+    subject: 'Arabic',
+  };
+
+  const now = t0 + 60 * 60_000;
+  const tasks = [mathTask, chemTask, physTask, arabicTask];
+  const shared = computeSharedStudySessionStats(tasks, now);
+
+  // Shared elapsed = 60m (3600s) from earliest active/started watch t0 to now (t0 + 60m)
+  assert.equal(shared.elapsedStatus, 'running');
+  assert.equal(shared.sharedElapsedSec, 3600);
+  // Total focused = 20m logged (1200s) + 20m paused (1200s) + 10m active (600s) = 50m (3000s)
+  assert.equal(shared.totalFocusedSec, 3000);
+  // Global Focus % = round(3000 / 3600 * 100) = 83%
+  assert.equal(shared.focusRatioPct, 83);
+
+  const bySubject = computeSubjectTimeStats(tasks, now);
+  // Every subject has its own focused time, and ALL subjects share the exact same elapsedSec = 3600
+  assert.equal(bySubject.Mathematics.focusedSec, 1200);
+  assert.equal(bySubject.Mathematics.elapsedSec, 3600);
+  assert.equal(bySubject.Chemistry.focusedSec, 1200);
+  assert.equal(bySubject.Chemistry.elapsedSec, 3600);
+  assert.equal(bySubject.Physics.focusedSec, 600);
+  assert.equal(bySubject.Physics.elapsedSec, 3600);
+  assert.equal(bySubject.Arabic.focusedSec, 0);
+  assert.equal(bySubject.Arabic.elapsedSec, 3600);
+
+  // Verify no double-counting when a running task already flushed a subtask split AND continues running
+  let splitTask: StudyTask = startStudyTaskTimer(
+    {
+      id: 't_bio_split',
+      title: 'Biology Chapter',
+      completed: false,
+      subject: 'Biology',
+      subtasks: [
+        { id: 'b1', title: 'Part 1', completed: false },
+        { id: 'b2', title: 'Part 2', completed: false },
+      ],
+    },
+    t0
+  );
+  // Complete b1 after 5m (300s -> 5m logged on b1), keep running until t0 + 8m (180s unlogged on b2)
+  splitTask = completeSubtaskWithFocusSplit(splitTask, 'b1', t0 + 5 * 60_000).task;
+  assert.equal(computeTaskTotalFocusedSec(splitTask, t0 + 8 * 60_000), 480);
+
+  // Verify Save & Stop (4m logged) + Start Again (2m active) totals 6m (360s) without double-counting
+  let multiSessionTask: StudyTask = startStudyTaskTimer(
+    {
+      id: 't_multi',
+      title: 'English Essay',
+      completed: false,
+      subject: 'English',
+    },
+    t0
+  );
+  multiSessionTask = stopAndSaveStudyTaskTimer(multiSessionTask, t0 + 4 * 60_000);
+  multiSessionTask = startStudyTaskTimer(multiSessionTask, t0 + 10 * 60_000);
+  assert.equal(computeTaskTotalFocusedSec(multiSessionTask, t0 + 12 * 60_000), 360);
+
+  // When all started tasks finish, shared elapsed freezes cleanly at latest finished timestamp
+  physTask = finishStudyTaskTimer(physTask, now);
+  chemTask = finishStudyTaskTimer(chemTask, now);
+  const finishedShared = computeSharedStudySessionStats([mathTask, chemTask, physTask], now + 30 * 60_000);
+  assert.equal(finishedShared.elapsedStatus, 'finished');
+  assert.equal(finishedShared.sharedElapsedSec, 3600);
+});
+
 
 
 

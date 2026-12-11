@@ -1537,6 +1537,126 @@ export function computeStudyTaskTimings(
   };
 }
 
+export function computeTaskTotalFocusedSec(
+  task: StudyTask,
+  nowMs: number = Date.now()
+): number {
+  const resolved = resolveTaskDuration(task);
+  const resolvedLoggedSec =
+    resolved.actualMinutes !== undefined
+      ? Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, Math.round(resolved.actualMinutes * 60))
+      : 0;
+  const snap = computeStudyTaskTimings(task, nowMs);
+
+  if (snap.status === 'idle') {
+    return resolvedLoggedSec;
+  }
+  if (snap.status === 'finished') {
+    return Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, Math.max(resolvedLoggedSec, snap.focusedSec));
+  }
+
+  // Running or paused: combine already-logged minutes with unlogged live watch seconds without double-counting splits.
+  if (resolvedLoggedSec === 0) {
+    return snap.focusedSec;
+  }
+
+  const hasSubtaskActuals = Boolean(task.subtasks?.some((s) => s.actualMinutes !== undefined));
+  if (hasSubtaskActuals) {
+    const checkpointSec = Math.min(
+      snap.focusedSec,
+      sanitizeFocusSeconds(task.focusCheckpointSec) ?? 0
+    );
+    const unloggedLiveSec = Math.max(0, snap.focusedSec - checkpointSec);
+    return Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, resolvedLoggedSec + unloggedLiveSec);
+  }
+
+  return Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, resolvedLoggedSec + snap.focusedSec);
+}
+
+export interface SharedStudySessionStats {
+  elapsedStatus: StudyTaskTimerStatus;
+  elapsedStartedAt?: number;
+  sharedElapsedSec: number;
+  totalFocusedSec: number;
+  focusRatioPct: number | null;
+}
+
+export function computeSharedStudySessionStats(
+  tasks: StudyTask[],
+  nowMs: number = Date.now()
+): SharedStudySessionStats {
+  let earliestStartedAt: number | undefined;
+  let latestFinishedAt: number | undefined;
+  let latestResumedAt = 0;
+  let hasActive = false;
+  let hasRunning = false;
+  let totalFocusedSec = 0;
+
+  for (const task of tasks) {
+    totalFocusedSec += computeTaskTotalFocusedSec(task, nowMs);
+    const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+    if (startedAt === undefined) continue;
+
+    earliestStartedAt =
+      earliestStartedAt === undefined ? startedAt : Math.min(earliestStartedAt, startedAt);
+
+    const finishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
+    if (finishedAt === undefined) {
+      hasActive = true;
+      const resumedAt = sanitizeTimerEpochMs(task.focusResumedAt);
+      if (resumedAt !== undefined) {
+        hasRunning = true;
+        latestResumedAt = Math.max(latestResumedAt, resumedAt);
+      }
+    } else {
+      latestFinishedAt =
+        latestFinishedAt === undefined ? finishedAt : Math.max(latestFinishedAt, finishedAt);
+    }
+  }
+
+  if (earliestStartedAt === undefined) {
+    return {
+      elapsedStatus: 'idle',
+      sharedElapsedSec: 0,
+      totalFocusedSec,
+      focusRatioPct: null,
+    };
+  }
+
+  let sharedElapsedSec = 0;
+  let elapsedStatus: StudyTaskTimerStatus = 'paused';
+
+  if (hasActive) {
+    const rawNow = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+    const epoch = Math.max(rawNow, earliestStartedAt, latestResumedAt);
+    sharedElapsedSec = Math.min(
+      LIMITS.MAX_FOCUS_ACCUMULATED_SEC,
+      Math.max(0, Math.floor((epoch - earliestStartedAt) / 1000))
+    );
+    elapsedStatus = hasRunning ? 'running' : 'paused';
+  } else {
+    const endEpoch = Math.max(earliestStartedAt, latestFinishedAt ?? earliestStartedAt);
+    sharedElapsedSec = Math.min(
+      LIMITS.MAX_FOCUS_ACCUMULATED_SEC,
+      Math.max(0, Math.floor((endEpoch - earliestStartedAt) / 1000))
+    );
+    elapsedStatus = 'finished';
+  }
+
+  const focusRatioPct =
+    sharedElapsedSec > 0
+      ? Math.min(100, Math.round((totalFocusedSec / sharedElapsedSec) * 100))
+      : null;
+
+  return {
+    elapsedStatus,
+    elapsedStartedAt: earliestStartedAt,
+    sharedElapsedSec,
+    totalFocusedSec,
+    focusRatioPct,
+  };
+}
+
 export interface SubjectTimeStats {
   focusedSec: number;
   elapsedSec: number;
@@ -1547,17 +1667,14 @@ export function computeSubjectTimeStats(
   tasks: StudyTask[],
   nowMs: number = Date.now()
 ): Record<string, SubjectTimeStats> {
+  const shared = computeSharedStudySessionStats(tasks, nowMs);
   const out: Record<string, SubjectTimeStats> = {};
   for (const task of tasks) {
     const subj = normalizeSubject(task.subject);
     if (!out[subj]) {
-      out[subj] = { focusedSec: 0, elapsedSec: 0, loggedMinutes: 0 };
+      out[subj] = { focusedSec: 0, elapsedSec: shared.sharedElapsedSec, loggedMinutes: 0 };
     }
-    const snap = computeStudyTaskTimings(task, nowMs);
-    if (snap.status !== 'idle') {
-      out[subj].focusedSec += snap.focusedSec;
-      out[subj].elapsedSec += snap.elapsedSec;
-    }
+    out[subj].focusedSec += computeTaskTotalFocusedSec(task, nowMs);
     const resolved = resolveTaskDuration(task);
     if (resolved.actualMinutes !== undefined) {
       out[subj].loggedMinutes = roundMinutesValue(

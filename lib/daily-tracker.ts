@@ -4,6 +4,7 @@ export * from './mistakes-domain.ts';
 export * from './schedule-domain.ts';
 export * from './other-stuff-domain.ts';
 export * from './achievements-domain.ts';
+export * from './stopwatch-logs-domain.ts';
 
 import { computeAchievements } from './achievements-domain.ts';
 import {

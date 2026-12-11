@@ -31,6 +31,7 @@ import {
   sanitizeNote,
   sanitizeOtherStuffItem,
   sanitizeScheduleEvent,
+  sanitizeStopwatchLogEntry,
   sanitizeStudyTasks,
   sanitizeStudyTemplate,
   sanitizeText,
@@ -39,6 +40,7 @@ import {
   type MistakeEntry,
   type NextStudyFocusState,
   type OtherStuffItem,
+  type StopwatchLogEntry,
   type StudyTemplate,
   type WeeklyScheduleEvent,
 } from './daily-tracker';
@@ -1013,6 +1015,150 @@ export async function deleteOtherStuffFromCloud(uid: string, itemId: string): Pr
   const path = `users/${uid}/otherStuff/${safeId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'otherStuff', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToStopwatchLogs(
+  uid: string,
+  onData: (logs: StopwatchLogEntry[], fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/stopwatchLogs`;
+  const q = query(
+    collection(db, 'users', uid, 'stopwatchLogs'),
+    where('ownerId', '==', uid),
+    limit(LIMITS.MAX_STOPWATCH_LOGS)
+  );
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: StopwatchLogEntry[] = [];
+      for (const d of snapshot.docs) {
+        const raw = d.data();
+        const tsCreated = raw.createdAt as Timestamp | undefined;
+        const fallbackMs = computeStableTimestampFallback(d.id);
+        const recordedAtMs =
+          typeof raw.recordedAtMs === 'number' && Number.isFinite(raw.recordedAtMs)
+            ? raw.recordedAtMs
+            : tsCreated && typeof tsCreated.toMillis === 'function'
+              ? tsCreated.toMillis()
+              : fallbackMs;
+
+        const parsed = sanitizeStopwatchLogEntry(
+          {
+            id: d.id,
+            dateKey: String(raw.dateKey ?? ''),
+            recordedAtMs,
+            action: raw.action,
+            taskId: String(raw.taskId ?? ''),
+            taskTitle: String(raw.taskTitle ?? ''),
+            subject: String(raw.subject ?? ''),
+            subtaskTitle:
+              typeof raw.subtaskTitle === 'string' && raw.subtaskTitle.trim()
+                ? raw.subtaskTitle
+                : undefined,
+            focusedSec: Number(raw.focusedSec ?? 0),
+            elapsedSec: Number(raw.elapsedSec ?? 0),
+            splitSec: Number(raw.splitSec ?? 0),
+            loggedMinutes: Number(raw.loggedMinutes ?? 0),
+            splits: Array.isArray(raw.splits) ? raw.splits.map((n: unknown) => Number(n ?? 0)) : [],
+          },
+          d.id
+        );
+        if (parsed) {
+          list.push(parsed);
+        }
+      }
+      list.sort((a, b) => {
+        if (a.dateKey !== b.dateKey) return b.dateKey.localeCompare(a.dateKey);
+        return b.recordedAtMs - a.recordedAtMs;
+      });
+      onData(list, snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveStopwatchLogToCloud(
+  uid: string,
+  entry: StopwatchLogEntry
+): Promise<void> {
+  const clean = sanitizeStopwatchLogEntry(entry, entry.id);
+  if (!clean) return;
+  const safeId =
+    clean.id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128) || `swlog_${Date.now()}`;
+  const path = `users/${uid}/stopwatchLogs/${safeId}`;
+  const ref = doc(db, 'users', uid, 'stopwatchLogs', safeId);
+
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      return;
+    }
+    await setDoc(ref, {
+      ownerId: uid,
+      dateKey: clean.dateKey,
+      recordedAtMs: clean.recordedAtMs,
+      action: clean.action,
+      taskId: clean.taskId,
+      taskTitle: clean.taskTitle,
+      subject: clean.subject,
+      subtaskTitle: clean.subtaskTitle ?? '',
+      focusedSec: clean.focusedSec,
+      elapsedSec: clean.elapsedSec,
+      splitSec: clean.splitSec ?? 0,
+      loggedMinutes: clean.loggedMinutes ?? 0,
+      splits: clean.splits ?? [],
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteStopwatchLogFromCloud(uid: string, logId: string): Promise<void> {
+  const safeId = logId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/stopwatchLogs/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'stopwatchLogs', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function clearAllStopwatchLogsFromCloud(
+  uid: string,
+  logIds: string[]
+): Promise<void> {
+  const safeIds = Array.from(
+    new Set(
+      logIds
+        .map((id) => id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128))
+        .filter((id) => id.length > 0)
+    )
+  );
+  if (safeIds.length === 0) return;
+
+  const path = `users/${uid}/stopwatchLogs`;
+  try {
+    for (let i = 0; i < safeIds.length; i += 450) {
+      const batch = writeBatch(db);
+      for (const safeId of safeIds.slice(i, i + 450)) {
+        batch.delete(doc(db, 'users', uid, 'stopwatchLogs', safeId));
+      }
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
