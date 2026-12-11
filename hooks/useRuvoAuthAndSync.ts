@@ -9,7 +9,13 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { auth, googleProvider, testConnection } from '@/lib/firebase';
+import {
+  auth,
+  FIREBASE_DATABASE_ID,
+  FIREBASE_PROJECT_ID,
+  googleProvider,
+  testConnection,
+} from '@/lib/firebase';
 import {
   findLocalItemsMissingFromCloud,
   findLocalRecordsMissingFromCloud,
@@ -77,6 +83,34 @@ import {
   type ThemeChangeEventDetail,
 } from '@/components/ThemeToggle';
 
+interface ParsedFirestoreError {
+  error?: string;
+  operationType?: string;
+  path?: string | null;
+}
+
+function parseFirestoreErrorJson(raw: string): ParsedFirestoreError | null {
+  if (!raw.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(raw) as ParsedFirestoreError;
+    if (parsed && typeof parsed === 'object') {
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function extractTargetLabel(path?: string | null): string {
+  if (!path) return 'firestore';
+  const parts = path.split('/').filter(Boolean);
+  if (parts[0] === 'users' && parts.length >= 3) {
+    return parts.slice(2, 4).join('/');
+  }
+  return path;
+}
+
 function isPermissionDeniedSyncError(err: unknown): boolean {
   const raw = err instanceof Error ? err.message : String(err);
   return raw.includes('Missing or insufficient permissions') || raw.includes('PERMISSION_DENIED');
@@ -84,10 +118,27 @@ function isPermissionDeniedSyncError(err: unknown): boolean {
 
 export function formatCloudErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
-  if (isPermissionDeniedSyncError(err)) {
-    return 'Cloud sync was blocked by Firestore security rules. All your checkboxes and edits are saving locally — click Retry Sync once the latest firestore.rules are published.';
+  const parsed = parseFirestoreErrorJson(raw);
+  const innerMessage = parsed?.error || raw;
+  const target = extractTargetLabel(parsed?.path);
+  const opLabel = parsed?.operationType ? `${parsed.operationType} ${target}` : target;
+
+  if (
+    isPermissionDeniedSyncError(err) ||
+    innerMessage.includes('Missing or insufficient permissions') ||
+    innerMessage.includes('PERMISSION_DENIED')
+  ) {
+    return `Cloud sync was blocked by Firestore security rules (${opLabel}) on project "${FIREBASE_PROJECT_ID}" (database "${FIREBASE_DATABASE_ID}"). All edits are saved locally — publish the latest firestore.rules in Firebase Console → Firestore Database → Rules, then click Retry Sync.`;
   }
-  return raw || 'Failed to sync changes.';
+
+  if (
+    innerMessage.includes('Quota exceeded') ||
+    innerMessage.includes('resource-exhausted')
+  ) {
+    return `Firebase Firestore quota was exceeded (${opLabel}). Quota resets daily at midnight Pacific, or check billing at https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${FIREBASE_DATABASE_ID}/data?openUpgradeDialog=true.`;
+  }
+
+  return innerMessage || 'Failed to sync changes.';
 }
 
 export function useRuvoAuthAndSync() {
@@ -119,8 +170,28 @@ export function useRuvoAuthAndSync() {
   const themeSurfaceRef = useRef<SurfaceThemeId | null>(null);
   const localRevisionRef = useRef(0);
   const syncedRevisionRef = useRef(0);
-  const cloudBlockedRef = useRef(false);
+  const stateBlockedRef = useRef(false);
+  const prefsBlockedRef = useRef(false);
+  const blockedTargetsRef = useRef<Set<string>>(new Set());
   const latestDailyStateRef = useRef<DailyState>(dailyState);
+
+  const markTargetSynced = useCallback((target: string) => {
+    if (blockedTargetsRef.current.has(target)) {
+      blockedTargetsRef.current.delete(target);
+      if (blockedTargetsRef.current.size === 0) {
+        setSyncError((prev) =>
+          prev && prev.includes('Firestore security rules') ? null : prev
+        );
+      }
+    }
+  }, []);
+
+  const reportTargetSyncError = useCallback((target: string, err: unknown) => {
+    if (isPermissionDeniedSyncError(err)) {
+      blockedTargetsRef.current.add(target);
+    }
+    setSyncError(formatCloudErrorMessage(err));
+  }, []);
 
   useEffect(() => {
     latestDailyStateRef.current = dailyState;
@@ -144,7 +215,7 @@ export function useRuvoAuthAndSync() {
       themeSurface?: SurfaceThemeId;
       nextFocus?: NextStudyFocusState;
     }) => {
-      if (!user || !user.emailVerified || cloudBlockedRef.current) {
+      if (!user || !user.emailVerified || prefsBlockedRef.current) {
         return;
       }
       saveUserPreferences(
@@ -165,18 +236,17 @@ export function useRuvoAuthAndSync() {
       )
         .then(() => {
           prefsExistsRef.current = true;
-          setSyncError((prev) =>
-            prev && prev.includes('Firestore security rules') ? null : prev
-          );
+          prefsBlockedRef.current = false;
+          markTargetSynced('private/preferences');
         })
         .catch((err) => {
           if (isPermissionDeniedSyncError(err)) {
-            cloudBlockedRef.current = true;
+            prefsBlockedRef.current = true;
           }
-          setSyncError(formatCloudErrorMessage(err));
+          reportTargetSyncError('private/preferences', err);
         });
     },
-    [user]
+    [markTargetSynced, reportTargetSyncError, user]
   );
 
   useEffect(() => {
@@ -287,15 +357,22 @@ export function useRuvoAuthAndSync() {
     if (!user || !user.emailVerified) return;
 
     let cancelled = false;
+    stateBlockedRef.current = false;
+    prefsBlockedRef.current = false;
+    blockedTargetsRef.current.clear();
+
     testConnection(user.uid);
-    upsertUserProfile(user).catch((err) => {
-      if (!cancelled) {
-        if (isPermissionDeniedSyncError(err)) {
-          cloudBlockedRef.current = true;
+    upsertUserProfile(user)
+      .then(() => {
+        if (!cancelled) {
+          markTargetSynced('private/profile');
         }
-        setSyncError(formatCloudErrorMessage(err));
-      }
-    });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          reportTargetSyncError('private/profile', err);
+        }
+      });
 
     let stateMerged = false;
     let recordsMerged = false;
@@ -313,7 +390,12 @@ export function useRuvoAuthAndSync() {
         stateExistsRef.current = exists;
         setStateExistsInCloud(exists);
 
-        if (cloudBlockedRef.current) {
+        if (!fromCache) {
+          stateBlockedRef.current = false;
+          markTargetSynced('state/current');
+        }
+
+        if (stateBlockedRef.current) {
           return;
         }
 
@@ -334,7 +416,8 @@ export function useRuvoAuthAndSync() {
               .then(() => {
                 if (!cancelled) {
                   syncedRevisionRef.current = Math.max(syncedRevisionRef.current, mergedRev);
-                  cloudBlockedRef.current = false;
+                  stateBlockedRef.current = false;
+                  markTargetSynced('state/current');
                   stateExistsRef.current = true;
                   setStateExistsInCloud(true);
                   if (localRevisionRef.current === mergedRev) {
@@ -345,9 +428,9 @@ export function useRuvoAuthAndSync() {
               .catch((err) => {
                 if (!cancelled) {
                   if (isPermissionDeniedSyncError(err)) {
-                    cloudBlockedRef.current = true;
+                    stateBlockedRef.current = true;
                   }
-                  setSyncError(formatCloudErrorMessage(err));
+                  reportTargetSyncError('state/current', err);
                 }
               });
           } else {
@@ -355,14 +438,15 @@ export function useRuvoAuthAndSync() {
             clearLocalStateOnly();
           }
           if (mergeRes.archivedLocalRecord) {
-            saveArchivedRecordToCloud(user.uid, mergeRes.archivedLocalRecord).catch((err) => {
-              if (!cancelled) {
-                if (isPermissionDeniedSyncError(err)) {
-                  cloudBlockedRef.current = true;
+            saveArchivedRecordToCloud(user.uid, mergeRes.archivedLocalRecord)
+              .then(() => {
+                if (!cancelled) markTargetSynced('records');
+              })
+              .catch((err) => {
+                if (!cancelled) {
+                  reportTargetSyncError('records', err);
                 }
-                setSyncError(formatCloudErrorMessage(err));
-              }
-            });
+              });
           }
           return;
         }
@@ -384,7 +468,8 @@ export function useRuvoAuthAndSync() {
             .then(() => {
               if (!cancelled) {
                 syncedRevisionRef.current = Math.max(syncedRevisionRef.current, fallbackRev);
-                cloudBlockedRef.current = false;
+                stateBlockedRef.current = false;
+                markTargetSynced('state/current');
                 stateExistsRef.current = true;
                 setStateExistsInCloud(true);
                 if (localRevisionRef.current === fallbackRev) {
@@ -395,9 +480,9 @@ export function useRuvoAuthAndSync() {
             .catch((err) => {
               if (!cancelled) {
                 if (isPermissionDeniedSyncError(err)) {
-                  cloudBlockedRef.current = true;
+                  stateBlockedRef.current = true;
                 }
-                setSyncError(formatCloudErrorMessage(err));
+                reportTargetSyncError('state/current', err);
               }
             });
         }
@@ -405,9 +490,9 @@ export function useRuvoAuthAndSync() {
       (err) => {
         if (!cancelled) {
           if (isPermissionDeniedSyncError(err)) {
-            cloudBlockedRef.current = true;
+            stateBlockedRef.current = true;
           }
-          setSyncError(formatCloudErrorMessage(err));
+          reportTargetSyncError('state/current', err);
         }
       }
     );
@@ -416,6 +501,7 @@ export function useRuvoAuthAndSync() {
       user.uid,
       (cloudRecords, fromCache) => {
         if (cancelled) return;
+        if (!fromCache) markTargetSynced('records');
         setRecords(cloudRecords);
         if (!recordsMerged && !fromCache) {
           recordsMerged = true;
@@ -432,7 +518,7 @@ export function useRuvoAuthAndSync() {
                 if (!cancelled) clearLocalRecordsCopy();
               })
               .catch((err) => {
-                if (!cancelled) setSyncError(formatCloudErrorMessage(err));
+                if (!cancelled) reportTargetSyncError('records', err);
               });
           } else {
             clearLocalRecordsCopy();
@@ -442,7 +528,7 @@ export function useRuvoAuthAndSync() {
       (err) => {
         if (!cancelled) {
           setRecords((prev) => (prev.length > 0 ? prev : loadLocalRecords()));
-          setSyncError(formatCloudErrorMessage(err));
+          reportTargetSyncError('records', err);
         }
       }
     );
@@ -451,6 +537,7 @@ export function useRuvoAuthAndSync() {
       user.uid,
       (cloudTemplates, fromCache) => {
         if (cancelled) return;
+        if (!fromCache) markTargetSynced('templates');
         setTemplates(cloudTemplates);
         if (!templatesMerged && !fromCache) {
           templatesMerged = true;
@@ -465,7 +552,7 @@ export function useRuvoAuthAndSync() {
                 if (!cancelled) clearLocalTemplatesCopy();
               })
               .catch((err) => {
-                if (!cancelled) setSyncError(formatCloudErrorMessage(err));
+                if (!cancelled) reportTargetSyncError('templates', err);
               });
           } else {
             clearLocalTemplatesCopy();
@@ -475,7 +562,7 @@ export function useRuvoAuthAndSync() {
       (err) => {
         if (!cancelled) {
           setTemplates((prev) => (prev.length > 0 ? prev : loadLocalTemplates()));
-          setSyncError(formatCloudErrorMessage(err));
+          reportTargetSyncError('templates', err);
         }
       }
     );
@@ -484,6 +571,7 @@ export function useRuvoAuthAndSync() {
       user.uid,
       (cloudEvents, fromCache) => {
         if (cancelled) return;
+        if (!fromCache) markTargetSynced('schedule');
         setScheduleEvents(cloudEvents);
         if (!scheduleMerged && !fromCache) {
           scheduleMerged = true;
@@ -498,7 +586,7 @@ export function useRuvoAuthAndSync() {
                 if (!cancelled) clearLocalScheduleCopy();
               })
               .catch((err) => {
-                if (!cancelled) setSyncError(formatCloudErrorMessage(err));
+                if (!cancelled) reportTargetSyncError('schedule', err);
               });
           } else {
             clearLocalScheduleCopy();
@@ -508,7 +596,7 @@ export function useRuvoAuthAndSync() {
       (err) => {
         if (!cancelled) {
           setScheduleEvents((prev) => (prev.length > 0 ? prev : loadLocalSchedule()));
-          setSyncError(formatCloudErrorMessage(err));
+          reportTargetSyncError('schedule', err);
         }
       }
     );
@@ -517,6 +605,7 @@ export function useRuvoAuthAndSync() {
       user.uid,
       (cloudMistakes, fromCache) => {
         if (cancelled) return;
+        if (!fromCache) markTargetSynced('mistakes');
         setMistakes(cloudMistakes);
         if (!mistakesMerged && !fromCache) {
           mistakesMerged = true;
@@ -531,7 +620,7 @@ export function useRuvoAuthAndSync() {
                 if (!cancelled) clearLocalMistakesCopy();
               })
               .catch((err) => {
-                if (!cancelled) setSyncError(formatCloudErrorMessage(err));
+                if (!cancelled) reportTargetSyncError('mistakes', err);
               });
           } else {
             clearLocalMistakesCopy();
@@ -541,7 +630,7 @@ export function useRuvoAuthAndSync() {
       (err) => {
         if (!cancelled) {
           setMistakes((prev) => (prev.length > 0 ? prev : loadLocalMistakes()));
-          setSyncError(formatCloudErrorMessage(err));
+          reportTargetSyncError('mistakes', err);
         }
       }
     );
@@ -550,6 +639,7 @@ export function useRuvoAuthAndSync() {
       user.uid,
       (cloudOther, fromCache) => {
         if (cancelled) return;
+        if (!fromCache) markTargetSynced('otherStuff');
         setOtherStuff(cloudOther);
         if (!otherStuffMerged && !fromCache) {
           otherStuffMerged = true;
@@ -564,7 +654,7 @@ export function useRuvoAuthAndSync() {
                 if (!cancelled) clearLocalOtherStuffCopy();
               })
               .catch((err) => {
-                if (!cancelled) setSyncError(formatCloudErrorMessage(err));
+                if (!cancelled) reportTargetSyncError('otherStuff', err);
               });
           } else {
             clearLocalOtherStuffCopy();
@@ -574,7 +664,7 @@ export function useRuvoAuthAndSync() {
       (err) => {
         if (!cancelled) {
           setOtherStuff((prev) => (prev.length > 0 ? prev : loadLocalOtherStuff()));
-          setSyncError(formatCloudErrorMessage(err));
+          reportTargetSyncError('otherStuff', err);
         }
       }
     );
@@ -584,6 +674,10 @@ export function useRuvoAuthAndSync() {
       (cloudPrefs, exists, fromCache) => {
         if (cancelled) return;
         prefsExistsRef.current = exists;
+        if (!fromCache) {
+          prefsBlockedRef.current = false;
+          markTargetSynced('private/preferences');
+        }
 
         if (!prefsMerged && !fromCache) {
           prefsMerged = true;
@@ -598,10 +692,19 @@ export function useRuvoAuthAndSync() {
               false
             )
               .then(() => {
-                if (!cancelled) prefsExistsRef.current = true;
+                if (!cancelled) {
+                  prefsExistsRef.current = true;
+                  prefsBlockedRef.current = false;
+                  markTargetSynced('private/preferences');
+                }
               })
               .catch((err) => {
-                if (!cancelled) setSyncError(formatCloudErrorMessage(err));
+                if (!cancelled) {
+                  if (isPermissionDeniedSyncError(err)) {
+                    prefsBlockedRef.current = true;
+                  }
+                  reportTargetSyncError('private/preferences', err);
+                }
               });
             return;
           }
@@ -623,7 +726,12 @@ export function useRuvoAuthAndSync() {
         }
       },
       (err) => {
-        if (!cancelled) setSyncError(formatCloudErrorMessage(err));
+        if (!cancelled) {
+          if (isPermissionDeniedSyncError(err)) {
+            prefsBlockedRef.current = true;
+          }
+          reportTargetSyncError('private/preferences', err);
+        }
       }
     );
 
@@ -631,6 +739,7 @@ export function useRuvoAuthAndSync() {
       user.uid,
       (cloudLogs, fromCache) => {
         if (cancelled) return;
+        if (!fromCache) markTargetSynced('stopwatchLogs');
         setStopwatchLogs(cloudLogs);
         if (!stopwatchLogsMerged && !fromCache) {
           stopwatchLogsMerged = true;
@@ -645,7 +754,7 @@ export function useRuvoAuthAndSync() {
                 if (!cancelled) clearLocalStopwatchLogsCopy();
               })
               .catch((err) => {
-                if (!cancelled) setSyncError(formatCloudErrorMessage(err));
+                if (!cancelled) reportTargetSyncError('stopwatchLogs', err);
               });
           } else {
             clearLocalStopwatchLogsCopy();
@@ -655,7 +764,7 @@ export function useRuvoAuthAndSync() {
       (err) => {
         if (!cancelled) {
           setStopwatchLogs((prev) => (prev.length > 0 ? prev : loadLocalStopwatchLogs()));
-          setSyncError(formatCloudErrorMessage(err));
+          reportTargetSyncError('stopwatchLogs', err);
         }
       }
     );
@@ -671,7 +780,7 @@ export function useRuvoAuthAndSync() {
       unsubStopwatchLogs();
       unsubPrefs();
     };
-  }, [user, syncNonce]);
+  }, [markTargetSynced, reportTargetSyncError, user, syncNonce]);
 
   const flushPendingNoteSave = useCallback(() => {
     if (noteDebounceRef.current) {
@@ -679,25 +788,26 @@ export function useRuvoAuthAndSync() {
       noteDebounceRef.current = null;
       const pending = pendingCloudStateRef.current;
       pendingCloudStateRef.current = null;
-      if (pending && user?.emailVerified && !cloudBlockedRef.current) {
+      if (pending && user?.emailVerified && !stateBlockedRef.current) {
         const rev = localRevisionRef.current;
         saveDailyState(user.uid, pending, stateExistsRef.current)
           .then(() => {
             syncedRevisionRef.current = Math.max(syncedRevisionRef.current, rev);
-            cloudBlockedRef.current = false;
+            stateBlockedRef.current = false;
+            markTargetSynced('state/current');
             stateExistsRef.current = true;
             setStateExistsInCloud(true);
           })
           .catch((err) => {
             if (isPermissionDeniedSyncError(err)) {
-              cloudBlockedRef.current = true;
+              stateBlockedRef.current = true;
             }
             saveLocalState(latestDailyStateRef.current);
-            setSyncError(formatCloudErrorMessage(err));
+            reportTargetSyncError('state/current', err);
           });
       }
     }
-  }, [user]);
+  }, [markTargetSynced, reportTargetSyncError, user]);
 
   useEffect(() => {
     return () => {
@@ -724,7 +834,7 @@ export function useRuvoAuthAndSync() {
         noteDebounceRef.current = null;
       }
 
-      if (cloudBlockedRef.current) {
+      if (stateBlockedRef.current) {
         pendingCloudStateRef.current = null;
         return;
       }
@@ -735,22 +845,20 @@ export function useRuvoAuthAndSync() {
         saveDailyState(user.uid, nextState, stateExistsRef.current)
           .then(() => {
             syncedRevisionRef.current = Math.max(syncedRevisionRef.current, rev);
-            cloudBlockedRef.current = false;
+            stateBlockedRef.current = false;
+            markTargetSynced('state/current');
             stateExistsRef.current = true;
             setStateExistsInCloud(true);
             if (localRevisionRef.current === rev) {
               clearLocalStateOnly();
             }
-            setSyncError((prev) =>
-              prev && prev.includes('Firestore security rules') ? null : prev
-            );
           })
           .catch((err) => {
             if (isPermissionDeniedSyncError(err)) {
-              cloudBlockedRef.current = true;
+              stateBlockedRef.current = true;
             }
             saveLocalState(latestDailyStateRef.current);
-            setSyncError(formatCloudErrorMessage(err));
+            reportTargetSyncError('state/current', err);
           });
       };
 
@@ -762,11 +870,13 @@ export function useRuvoAuthAndSync() {
         syncToCloud();
       }
     },
-    [user]
+    [markTargetSynced, reportTargetSyncError, user]
   );
 
   const retryCloudSync = useCallback(() => {
-    cloudBlockedRef.current = false;
+    stateBlockedRef.current = false;
+    prefsBlockedRef.current = false;
+    blockedTargetsRef.current.clear();
     saveLocalState(latestDailyStateRef.current);
     setSyncError(null);
     setSyncNonce((n) => n + 1);
@@ -821,7 +931,7 @@ export function useRuvoAuthAndSync() {
     stateExistsInCloud,
     stateExistsRef,
     prefsExistsRef,
-    cloudBlockedRef,
+    cloudBlockedRef: stateBlockedRef,
     dailyState,
     setDailyState,
     records,
