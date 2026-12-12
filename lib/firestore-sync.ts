@@ -388,10 +388,11 @@ export function subscribeToDailyState(
   );
 }
 
-function diagnoseDailyStateRuleIssues(
+async function diagnoseDailyStateRuleIssues(
   uid: string,
+  ref: ReturnType<typeof doc>,
   payload: ReturnType<typeof serializeDailyStatePayload>
-): string {
+): Promise<string> {
   const issues: string[] = [];
   const isValidId = (s: unknown) =>
     typeof s === 'string' && s.length >= 1 && s.length <= 128 && /^[a-zA-Z0-9_\-]+$/.test(s);
@@ -399,6 +400,25 @@ function diagnoseDailyStateRuleIssues(
     typeof v === 'number' && Number.isFinite(v) && (gt ? v > min : v >= min) && v <= max;
   const isIntInRange = (v: unknown, min: number, max: number) =>
     typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+  const checkMapKeys = (
+    label: string,
+    obj: unknown,
+    required: string[],
+    allowed: string[]
+  ) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      issues.push(`${label} not map`);
+      return false;
+    }
+    const keys = Object.keys(obj as Record<string, unknown>);
+    for (const r of required) {
+      if (!keys.includes(r)) issues.push(`${label} missing "${r}"`);
+    }
+    for (const k of keys) {
+      if (!allowed.includes(k)) issues.push(`${label} extra "${k}"`);
+    }
+    return true;
+  };
 
   if (!isValidId(uid)) issues.push(`invalid uid`);
   if (typeof payload.dayLabel !== 'string' || payload.dayLabel.length < 1 || payload.dayLabel.length > 64) {
@@ -410,6 +430,37 @@ function diagnoseDailyStateRuleIssues(
   if (typeof payload.dayNote !== 'string' || payload.dayNote.length > 1500) {
     issues.push(`dayNote len=${String(payload.dayNote ?? '').length}`);
   }
+
+  // Prayers
+  if (checkMapKeys('prayers', payload.prayers, ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'], ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'])) {
+    for (const k of ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'] as const) {
+      if (typeof payload.prayers[k] !== 'boolean') issues.push(`prayers.${k} not bool`);
+    }
+  }
+  // Habits
+  if (checkMapKeys('physicalActivity', payload.physicalActivity, ['completed', 'note'], ['completed', 'note'])) {
+    if (typeof payload.physicalActivity.completed !== 'boolean') issues.push('physicalActivity.completed');
+    if (typeof payload.physicalActivity.note !== 'string' || payload.physicalActivity.note.length > 200) issues.push('physicalActivity.note');
+  }
+  if (checkMapKeys('reviewVideo', payload.reviewVideo, ['completed', 'note'], ['completed', 'note'])) {
+    if (typeof payload.reviewVideo.completed !== 'boolean') issues.push('reviewVideo.completed');
+    if (typeof payload.reviewVideo.note !== 'string' || payload.reviewVideo.note.length > 200) issues.push('reviewVideo.note');
+  }
+  // Social
+  if (checkMapKeys('socialConnections', payload.socialConnections, ['talkedFiveFriends', 'calledFriend'], ['talkedFiveFriends', 'calledFriend'])) {
+    const t5 = payload.socialConnections.talkedFiveFriends;
+    if (checkMapKeys('talkedFiveFriends', t5, ['completed', 'note'], ['completed', 'note', 'count'])) {
+      if (typeof t5.completed !== 'boolean') issues.push('talkedFiveFriends.completed');
+      if (typeof t5.note !== 'string' || t5.note.length > 200) issues.push('talkedFiveFriends.note');
+      if (t5.count !== undefined && !isIntInRange(t5.count, 0, 50)) issues.push(`talkedFiveFriends.count=${String(t5.count)}`);
+    }
+    const cf = payload.socialConnections.calledFriend;
+    if (checkMapKeys('calledFriend', cf, ['completed', 'note'], ['completed', 'note'])) {
+      if (typeof cf.completed !== 'boolean') issues.push('calledFriend.completed');
+      if (typeof cf.note !== 'string' || cf.note.length > 200) issues.push('calledFriend.note');
+    }
+  }
+
   if (!Array.isArray(payload.studyTasks)) {
     issues.push(`studyTasks not array`);
   } else {
@@ -418,37 +469,24 @@ function diagnoseDailyStateRuleIssues(
     }
     const t0 = payload.studyTasks[0];
     if (t0) {
-      const allowedTaskKeys = new Set([
+      const allowedTaskKeys = [
         'id', 'title', 'completed', 'subject', 'subtasks', 'isBonus', 'plannedMinutes', 'actualMinutes',
         'timerStartedAt', 'focusAccumulatedSec', 'focusResumedAt', 'timerFinishedAt',
         'focusCheckpointSec', 'focusSplits',
-      ]);
-      for (const k of Object.keys(t0)) {
-        if (!allowedTaskKeys.has(k)) issues.push(`tasks[0] extra key "${k}"`);
-      }
-      if (typeof t0.id !== 'string' || t0.id.length < 1 || t0.id.length > 64) issues.push(`tasks[0].id`);
-      if (typeof t0.title !== 'string' || t0.title.length < 1 || t0.title.length > 200) issues.push(`tasks[0].title`);
-      if (t0.plannedMinutes !== undefined && !isNumInRange(t0.plannedMinutes, 0, 1440, true)) {
-        issues.push(`tasks[0].plannedMinutes=${String(t0.plannedMinutes)}`);
-      }
-      if (t0.actualMinutes !== undefined && !isNumInRange(t0.actualMinutes, 0, 1440, true)) {
-        issues.push(`tasks[0].actualMinutes=${String(t0.actualMinutes)}`);
-      }
-      if (t0.timerStartedAt !== undefined && !isIntInRange(t0.timerStartedAt, 1, 9999999999999)) {
-        issues.push(`tasks[0].timerStartedAt=${String(t0.timerStartedAt)}`);
-      }
-      if (t0.focusAccumulatedSec !== undefined && !isIntInRange(t0.focusAccumulatedSec, 0, 604800)) {
-        issues.push(`tasks[0].focusAccumulatedSec=${String(t0.focusAccumulatedSec)}`);
-      }
-      if (t0.focusResumedAt !== undefined && !isIntInRange(t0.focusResumedAt, 1, 9999999999999)) {
-        issues.push(`tasks[0].focusResumedAt=${String(t0.focusResumedAt)}`);
-      }
-      if (t0.timerFinishedAt !== undefined && !isIntInRange(t0.timerFinishedAt, 1, 9999999999999)) {
-        issues.push(`tasks[0].timerFinishedAt=${String(t0.timerFinishedAt)}`);
-      }
-      if (t0.focusCheckpointSec !== undefined && !isIntInRange(t0.focusCheckpointSec, 0, 604800)) {
-        issues.push(`tasks[0].focusCheckpointSec=${String(t0.focusCheckpointSec)}`);
-      }
+      ];
+      checkMapKeys('tasks[0]', t0, ['id', 'title', 'completed'], allowedTaskKeys);
+      if (typeof t0.id !== 'string' || t0.id.length < 1 || t0.id.length > 64) issues.push(`tasks[0].id="${String(t0.id)}"`);
+      if (typeof t0.title !== 'string' || t0.title.length < 1 || t0.title.length > 200) issues.push(`tasks[0].title len=${String(t0.title ?? '').length}`);
+      if (typeof t0.completed !== 'boolean') issues.push(`tasks[0].completed`);
+      if (t0.subject !== undefined && (typeof t0.subject !== 'string' || t0.subject.length > 48)) issues.push(`tasks[0].subject len`);
+      if (t0.isBonus !== undefined && typeof t0.isBonus !== 'boolean') issues.push(`tasks[0].isBonus`);
+      if (t0.plannedMinutes !== undefined && !isNumInRange(t0.plannedMinutes, 0, 1440, true)) issues.push(`tasks[0].plannedMinutes=${String(t0.plannedMinutes)}`);
+      if (t0.actualMinutes !== undefined && !isNumInRange(t0.actualMinutes, 0, 1440, true)) issues.push(`tasks[0].actualMinutes=${String(t0.actualMinutes)}`);
+      if (t0.timerStartedAt !== undefined && !isIntInRange(t0.timerStartedAt, 1, 9999999999999)) issues.push(`tasks[0].timerStartedAt=${String(t0.timerStartedAt)}`);
+      if (t0.focusAccumulatedSec !== undefined && !isIntInRange(t0.focusAccumulatedSec, 0, 604800)) issues.push(`tasks[0].focusAccumulatedSec=${String(t0.focusAccumulatedSec)}`);
+      if (t0.focusResumedAt !== undefined && !isIntInRange(t0.focusResumedAt, 1, 9999999999999)) issues.push(`tasks[0].focusResumedAt=${String(t0.focusResumedAt)}`);
+      if (t0.timerFinishedAt !== undefined && !isIntInRange(t0.timerFinishedAt, 1, 9999999999999)) issues.push(`tasks[0].timerFinishedAt=${String(t0.timerFinishedAt)}`);
+      if (t0.focusCheckpointSec !== undefined && !isIntInRange(t0.focusCheckpointSec, 0, 604800)) issues.push(`tasks[0].focusCheckpointSec=${String(t0.focusCheckpointSec)}`);
       if (t0.focusSplits !== undefined) {
         if (!Array.isArray(t0.focusSplits) || t0.focusSplits.length > 20) {
           issues.push(`tasks[0].focusSplits len`);
@@ -460,31 +498,48 @@ function diagnoseDailyStateRuleIssues(
         if (t0.subtasks.length > 20) issues.push(`tasks[0].subtasks.length=${t0.subtasks.length}>20`);
         const s0 = t0.subtasks[0];
         if (s0) {
-          const allowedSubKeys = new Set([
+          checkMapKeys('subtasks[0]', s0, ['id', 'title', 'completed'], [
             'id', 'title', 'completed', 'cancelled', 'isBonus', 'plannedMinutes', 'actualMinutes',
           ]);
-          for (const k of Object.keys(s0)) {
-            if (!allowedSubKeys.has(k)) issues.push(`subtasks[0] extra key "${k}"`);
-          }
-          if (s0.plannedMinutes !== undefined && !isNumInRange(s0.plannedMinutes, 0, 1440, true)) {
-            issues.push(`subtasks[0].plannedMinutes=${String(s0.plannedMinutes)}`);
-          }
-          if (s0.actualMinutes !== undefined && !isNumInRange(s0.actualMinutes, 0, 1440, true)) {
-            issues.push(`subtasks[0].actualMinutes=${String(s0.actualMinutes)}`);
-          }
+          if (typeof s0.id !== 'string' || s0.id.length < 1 || s0.id.length > 64) issues.push(`subtasks[0].id`);
+          if (typeof s0.title !== 'string' || s0.title.length < 1 || s0.title.length > 200) issues.push(`subtasks[0].title len=${String(s0.title ?? '').length}`);
+          if (typeof s0.completed !== 'boolean') issues.push(`subtasks[0].completed`);
+          if (s0.cancelled !== undefined && typeof s0.cancelled !== 'boolean') issues.push(`subtasks[0].cancelled`);
+          if (s0.isBonus !== undefined && typeof s0.isBonus !== 'boolean') issues.push(`subtasks[0].isBonus`);
+          if (s0.plannedMinutes !== undefined && !isNumInRange(s0.plannedMinutes, 0, 1440, true)) issues.push(`subtasks[0].plannedMinutes=${String(s0.plannedMinutes)}`);
+          if (s0.actualMinutes !== undefined && !isNumInRange(s0.actualMinutes, 0, 1440, true)) issues.push(`subtasks[0].actualMinutes=${String(s0.actualMinutes)}`);
         }
       }
     }
   }
+
+  let existingInfo = 'existing:unchecked';
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      existingInfo = 'existing:MISSING';
+    } else {
+      const raw = snap.data();
+      const rawKeys = Object.keys(raw).sort().join(',');
+      const allowedTop = new Set([
+        'ownerId', 'dayLabel', 'dateKey', 'studyTasks', 'prayers',
+        'physicalActivity', 'reviewVideo', 'socialConnections', 'dayNote', 'createdAt', 'updatedAt',
+      ]);
+      const extraKeys = Object.keys(raw).filter((k) => !allowedTop.has(k));
+      const ownerOk = raw.ownerId === uid;
+      const createdAtOk = Boolean(raw.createdAt);
+      existingInfo = `existing:ownerOk=${ownerOk},createdAt=${createdAtOk}${extraKeys.length ? `,extra=[${extraKeys.join(',')}]` : ''},keys=${rawKeys}`;
+    }
+  } catch (readErr) {
+    existingInfo = `existing:readErr=${readErr instanceof Error ? readErr.message : String(readErr)}`;
+  }
+
   if (issues.length > 0) {
-    return `Local check failed: ${issues.join(', ')}`;
+    return `Local check failed: ${issues.join(', ')} | ${existingInfo}`;
   }
   const t0 = payload.studyTasks[0];
   const s0 = t0?.subtasks?.[0];
-  const taskSummary = t0
-    ? `tasks[0]={planned:${t0.plannedMinutes ?? '-'},actual:${t0.actualMinutes ?? '-'},sub0Planned:${s0?.plannedMinutes ?? '-'},sub0Actual:${s0?.actualMinutes ?? '-'},timerStarted:${Boolean(t0.timerStartedAt)},splits:${t0.focusSplits?.length ?? 0}}`
-    : 'tasks=[]';
-  return `Payload passed local rules check (${taskSummary})`;
+  return `ALL local checks passed; t0Keys=[${t0 ? Object.keys(t0).join(',') : ''}], s0Keys=[${s0 ? Object.keys(s0).join(',') : ''}], ${existingInfo}`;
 }
 
 export async function saveDailyState(
@@ -510,7 +565,7 @@ export async function saveDailyState(
     await writeOwnedDocument(ref, uid, mutableFields, mutableFields, existsInCloud);
   } catch (error) {
     if (isPermissionDeniedError(error)) {
-      const detail = diagnoseDailyStateRuleIssues(uid, payload);
+      const detail = await diagnoseDailyStateRuleIssues(uid, ref, payload);
       const baseMsg = error instanceof Error ? error.message : String(error);
       handleFirestoreError(
         new Error(`${baseMsg} | Detail: ${detail}`),
