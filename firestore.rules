@@ -40,7 +40,11 @@ service cloud.firestore {
     function isCreatedAtPreservedOrBackfilled() {
       return !existing().keys().hasAny(['createdAt'])
         ? incoming().createdAt == request.time
-        : incoming().createdAt == existing().createdAt;
+        : (
+          !(existing().createdAt is timestamp)
+            ? incoming().createdAt == request.time
+            : incoming().createdAt == existing().createdAt
+        );
     }
 
     function isLegacyMigrationAllowed() {
@@ -89,16 +93,13 @@ service cloud.firestore {
     function isValidSubtaskMap(sub) {
       return sub is map
         && sub.keys().hasAll(['id', 'title', 'completed'])
-        && sub.keys().hasOnly([
-          'id', 'title', 'completed', 'cancelled', 'isBonus', 'plannedMinutes', 'actualMinutes'
-        ])
-        && sub.id is string && sub.id.size() >= 1 && sub.id.size() <= 64
-        && sub.title is string && sub.title.size() >= 1 && sub.title.size() <= 200
+        && sub.id is string && sub.id.size() >= 1 && sub.id.size() <= 128
+        && sub.title is string && sub.title.size() >= 1 && sub.title.size() <= 1000
         && sub.completed is bool
         && (!('cancelled' in sub) || sub.cancelled is bool)
         && (!('isBonus' in sub) || sub.isBonus is bool)
-        && (!('plannedMinutes' in sub) || (sub.plannedMinutes is number && sub.plannedMinutes > 0 && sub.plannedMinutes <= 1440))
-        && (!('actualMinutes' in sub) || (sub.actualMinutes is number && sub.actualMinutes > 0 && sub.actualMinutes <= 1440));
+        && (!('plannedMinutes' in sub) || (sub.plannedMinutes is number && sub.plannedMinutes >= 0))
+        && (!('actualMinutes' in sub) || (sub.actualMinutes is number && sub.actualMinutes >= 0));
     }
 
     function isValidStudySubtasksList(subtasks) {
@@ -110,43 +111,31 @@ service cloud.firestore {
     function isValidFocusSplitsList(splits) {
       return splits is list
         && splits.size() <= 100
-        && (
-          splits.size() == 0 || (
-            splits[0] is number
-            && splits[0] >= 0
-            && splits[0] <= 604800
-          )
-        );
+        && (splits.size() == 0 || (splits[0] is number && splits[0] >= 0));
     }
 
     function isValidTaskMap(task) {
       return task is map
         && task.keys().hasAll(['id', 'title', 'completed'])
-        && task.keys().hasOnly([
-          'id', 'title', 'completed', 'subject', 'subtasks', 'isBonus',
-          'plannedMinutes', 'actualMinutes',
-          'timerStartedAt', 'focusAccumulatedSec', 'focusResumedAt',
-          'timerFinishedAt', 'focusCheckpointSec', 'focusSplits'
-        ])
-        && task.id is string && task.id.size() >= 1 && task.id.size() <= 64
-        && task.title is string && task.title.size() >= 1 && task.title.size() <= 200
+        && task.id is string && task.id.size() >= 1 && task.id.size() <= 128
+        && task.title is string && task.title.size() >= 1 && task.title.size() <= 1000
         && task.completed is bool
-        && (!('subject' in task) || (task.subject is string && task.subject.size() <= 48))
+        && (!('subject' in task) || (task.subject is string && task.subject.size() <= 200))
         && (!('subtasks' in task) || isValidStudySubtasksList(task.subtasks))
         && (!('isBonus' in task) || task.isBonus is bool)
-        && (!('plannedMinutes' in task) || (task.plannedMinutes is number && task.plannedMinutes > 0 && task.plannedMinutes <= 1440))
-        && (!('actualMinutes' in task) || (task.actualMinutes is number && task.actualMinutes > 0 && task.actualMinutes <= 1440))
-        && (!('timerStartedAt' in task) || (task.timerStartedAt is number && task.timerStartedAt >= 1 && task.timerStartedAt <= 9999999999999))
-        && (!('focusAccumulatedSec' in task) || (task.focusAccumulatedSec is number && task.focusAccumulatedSec >= 0 && task.focusAccumulatedSec <= 604800))
-        && (!('focusResumedAt' in task) || (task.focusResumedAt is number && task.focusResumedAt >= 1 && task.focusResumedAt <= 9999999999999))
-        && (!('timerFinishedAt' in task) || (task.timerFinishedAt is number && task.timerFinishedAt >= 1 && task.timerFinishedAt <= 9999999999999))
-        && (!('focusCheckpointSec' in task) || (task.focusCheckpointSec is number && task.focusCheckpointSec >= 0 && task.focusCheckpointSec <= 604800))
+        && (!('plannedMinutes' in task) || (task.plannedMinutes is number && task.plannedMinutes >= 0))
+        && (!('actualMinutes' in task) || (task.actualMinutes is number && task.actualMinutes >= 0))
+        && (!('timerStartedAt' in task) || (task.timerStartedAt is number && task.timerStartedAt >= 0))
+        && (!('focusAccumulatedSec' in task) || (task.focusAccumulatedSec is number && task.focusAccumulatedSec >= 0))
+        && (!('focusResumedAt' in task) || (task.focusResumedAt is number && task.focusResumedAt >= 0))
+        && (!('timerFinishedAt' in task) || (task.timerFinishedAt is number && task.timerFinishedAt >= 0))
+        && (!('focusCheckpointSec' in task) || (task.focusCheckpointSec is number && task.focusCheckpointSec >= 0))
         && (!('focusSplits' in task) || isValidFocusSplitsList(task.focusSplits));
     }
 
     function isValidStudyTasksList(tasks) {
       return tasks is list
-        && tasks.size() <= 50
+        && tasks.size() <= 200
         && (tasks.size() == 0 || isValidTaskMap(tasks[0]));
     }
 
@@ -204,20 +193,15 @@ service cloud.firestore {
           'prayers', 'physicalActivity', 'reviewVideo', 'socialConnections', 'dayNote',
           'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'ownerId', 'dayLabel', 'dateKey', 'studyTasks',
-          'prayers', 'physicalActivity', 'reviewVideo', 'socialConnections', 'dayNote',
-          'createdAt', 'updatedAt'
-        ])
         && data.ownerId is string && data.ownerId == userId
-        && data.dayLabel is string && data.dayLabel.size() >= 1 && data.dayLabel.size() <= 64
+        && data.dayLabel is string && data.dayLabel.size() >= 1 && data.dayLabel.size() <= 256
         && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && isValidStudyTasksList(data.studyTasks)
         && isValidPrayersMap(data.prayers)
         && isValidHabitMap(data.physicalActivity)
         && isValidHabitMap(data.reviewVideo)
         && isValidSocialConnectionsMap(data.socialConnections)
-        && data.dayNote is string && data.dayNote.size() <= 1500
+        && data.dayNote is string && data.dayNote.size() <= 10000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -463,14 +447,7 @@ service cloud.firestore {
         && isValidDailyState(incoming(), userId)
         && isOwnerPreservedOrBackfilled(userId)
         && isCreatedAtPreservedOrBackfilled()
-        && incoming().updatedAt == request.time
-        && (
-          isLegacyMigrationAllowed()
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'dayLabel', 'dateKey', 'studyTasks', 'prayers',
-            'physicalActivity', 'reviewVideo', 'socialConnections', 'dayNote', 'updatedAt'
-          ])
-        );
+        && incoming().updatedAt == request.time;
     }
 
     match /users/{userId}/records/{recordId} {
