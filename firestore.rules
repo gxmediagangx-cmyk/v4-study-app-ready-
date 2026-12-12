@@ -99,10 +99,10 @@ service cloud.firestore {
             && subtasks[0].id is string && subtasks[0].id.size() >= 1 && subtasks[0].id.size() <= 64
             && subtasks[0].title is string && subtasks[0].title.size() >= 1 && subtasks[0].title.size() <= 200
             && subtasks[0].completed is bool
-            && (!subtasks[0].keys().hasAny(['cancelled']) || subtasks[0].cancelled is bool)
-            && (!subtasks[0].keys().hasAny(['isBonus']) || subtasks[0].isBonus is bool)
-            && (!subtasks[0].keys().hasAny(['plannedMinutes']) || (subtasks[0].plannedMinutes is number && subtasks[0].plannedMinutes > 0 && subtasks[0].plannedMinutes <= 1440))
-            && (!subtasks[0].keys().hasAny(['actualMinutes']) || (subtasks[0].actualMinutes is number && subtasks[0].actualMinutes > 0 && subtasks[0].actualMinutes <= 1440))
+            && (!subtasks[0].keys().hasAny(['cancelled']) || subtasks[0].cancelled == null || subtasks[0].cancelled is bool)
+            && (!subtasks[0].keys().hasAny(['isBonus']) || subtasks[0].isBonus == null || subtasks[0].isBonus is bool)
+            && (!subtasks[0].keys().hasAny(['plannedMinutes']) || subtasks[0].plannedMinutes == null || (subtasks[0].plannedMinutes is number && subtasks[0].plannedMinutes > 0 && subtasks[0].plannedMinutes <= 1440))
+            && (!subtasks[0].keys().hasAny(['actualMinutes']) || subtasks[0].actualMinutes == null || (subtasks[0].actualMinutes is number && subtasks[0].actualMinutes > 0 && subtasks[0].actualMinutes <= 1440))
           )
         );
     }
@@ -134,17 +134,17 @@ service cloud.firestore {
             && tasks[0].id is string && tasks[0].id.size() >= 1 && tasks[0].id.size() <= 64
             && tasks[0].title is string && tasks[0].title.size() >= 1 && tasks[0].title.size() <= 200
             && tasks[0].completed is bool
-            && (!tasks[0].keys().hasAny(['subject']) || (tasks[0].subject is string && tasks[0].subject.size() <= 48))
-            && (!tasks[0].keys().hasAny(['subtasks']) || isValidStudySubtasksList(tasks[0].subtasks))
-            && (!tasks[0].keys().hasAny(['isBonus']) || tasks[0].isBonus is bool)
-            && (!tasks[0].keys().hasAny(['plannedMinutes']) || (tasks[0].plannedMinutes is number && tasks[0].plannedMinutes > 0 && tasks[0].plannedMinutes <= 1440))
-            && (!tasks[0].keys().hasAny(['actualMinutes']) || (tasks[0].actualMinutes is number && tasks[0].actualMinutes > 0 && tasks[0].actualMinutes <= 1440))
-            && (!tasks[0].keys().hasAny(['timerStartedAt']) || (tasks[0].timerStartedAt is int && tasks[0].timerStartedAt >= 1 && tasks[0].timerStartedAt <= 9999999999999))
-            && (!tasks[0].keys().hasAny(['focusAccumulatedSec']) || (tasks[0].focusAccumulatedSec is int && tasks[0].focusAccumulatedSec >= 0 && tasks[0].focusAccumulatedSec <= 604800))
-            && (!tasks[0].keys().hasAny(['focusResumedAt']) || (tasks[0].focusResumedAt is int && tasks[0].focusResumedAt >= 1 && tasks[0].focusResumedAt <= 9999999999999))
-            && (!tasks[0].keys().hasAny(['timerFinishedAt']) || (tasks[0].timerFinishedAt is int && tasks[0].timerFinishedAt >= 1 && tasks[0].timerFinishedAt <= 9999999999999))
-            && (!tasks[0].keys().hasAny(['focusCheckpointSec']) || (tasks[0].focusCheckpointSec is int && tasks[0].focusCheckpointSec >= 0 && tasks[0].focusCheckpointSec <= 604800))
-            && (!tasks[0].keys().hasAny(['focusSplits']) || isValidFocusSplitsList(tasks[0].focusSplits))
+            && (!tasks[0].keys().hasAny(['subject']) || tasks[0].subject == null || (tasks[0].subject is string && tasks[0].subject.size() <= 48))
+            && (!tasks[0].keys().hasAny(['subtasks']) || tasks[0].subtasks == null || isValidStudySubtasksList(tasks[0].subtasks))
+            && (!tasks[0].keys().hasAny(['isBonus']) || tasks[0].isBonus == null || tasks[0].isBonus is bool)
+            && (!tasks[0].keys().hasAny(['plannedMinutes']) || tasks[0].plannedMinutes == null || (tasks[0].plannedMinutes is number && tasks[0].plannedMinutes > 0 && tasks[0].plannedMinutes <= 1440))
+            && (!tasks[0].keys().hasAny(['actualMinutes']) || tasks[0].actualMinutes == null || (tasks[0].actualMinutes is number && tasks[0].actualMinutes > 0 && tasks[0].actualMinutes <= 1440))
+            && (!tasks[0].keys().hasAny(['timerStartedAt']) || tasks[0].timerStartedAt == null || (tasks[0].timerStartedAt is int && tasks[0].timerStartedAt >= 1 && tasks[0].timerStartedAt <= 9999999999999))
+            && (!tasks[0].keys().hasAny(['focusAccumulatedSec']) || tasks[0].focusAccumulatedSec == null || (tasks[0].focusAccumulatedSec is int && tasks[0].focusAccumulatedSec >= 0 && tasks[0].focusAccumulatedSec <= 604800))
+            && (!tasks[0].keys().hasAny(['focusResumedAt']) || tasks[0].focusResumedAt == null || (tasks[0].focusResumedAt is int && tasks[0].focusResumedAt >= 1 && tasks[0].focusResumedAt <= 9999999999999))
+            && (!tasks[0].keys().hasAny(['timerFinishedAt']) || tasks[0].timerFinishedAt == null || (tasks[0].timerFinishedAt is int && tasks[0].timerFinishedAt >= 1 && tasks[0].timerFinishedAt <= 9999999999999))
+            && (!tasks[0].keys().hasAny(['focusCheckpointSec']) || tasks[0].focusCheckpointSec == null || (tasks[0].focusCheckpointSec is int && tasks[0].focusCheckpointSec >= 0 && tasks[0].focusCheckpointSec <= 604800))
+            && (!tasks[0].keys().hasAny(['focusSplits']) || tasks[0].focusSplits == null || isValidFocusSplitsList(tasks[0].focusSplits))
           )
         );
     }
