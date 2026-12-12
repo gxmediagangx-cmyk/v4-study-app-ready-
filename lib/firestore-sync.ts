@@ -482,15 +482,15 @@ async function diagnoseDailyStateRuleIssues(
       if (t0.isBonus !== undefined && typeof t0.isBonus !== 'boolean') issues.push(`tasks[0].isBonus`);
       if (t0.plannedMinutes !== undefined && !isNumInRange(t0.plannedMinutes, 0, 1440, true)) issues.push(`tasks[0].plannedMinutes=${String(t0.plannedMinutes)}`);
       if (t0.actualMinutes !== undefined && !isNumInRange(t0.actualMinutes, 0, 1440, true)) issues.push(`tasks[0].actualMinutes=${String(t0.actualMinutes)}`);
-      if (t0.timerStartedAt !== undefined && !isIntInRange(t0.timerStartedAt, 1, 9999999999999)) issues.push(`tasks[0].timerStartedAt=${String(t0.timerStartedAt)}`);
-      if (t0.focusAccumulatedSec !== undefined && !isIntInRange(t0.focusAccumulatedSec, 0, 604800)) issues.push(`tasks[0].focusAccumulatedSec=${String(t0.focusAccumulatedSec)}`);
-      if (t0.focusResumedAt !== undefined && !isIntInRange(t0.focusResumedAt, 1, 9999999999999)) issues.push(`tasks[0].focusResumedAt=${String(t0.focusResumedAt)}`);
-      if (t0.timerFinishedAt !== undefined && !isIntInRange(t0.timerFinishedAt, 1, 9999999999999)) issues.push(`tasks[0].timerFinishedAt=${String(t0.timerFinishedAt)}`);
-      if (t0.focusCheckpointSec !== undefined && !isIntInRange(t0.focusCheckpointSec, 0, 604800)) issues.push(`tasks[0].focusCheckpointSec=${String(t0.focusCheckpointSec)}`);
+      if (t0.timerStartedAt !== undefined && !isNumInRange(t0.timerStartedAt, 1, 9999999999999)) issues.push(`tasks[0].timerStartedAt=${String(t0.timerStartedAt)}`);
+      if (t0.focusAccumulatedSec !== undefined && !isNumInRange(t0.focusAccumulatedSec, 0, 604800)) issues.push(`tasks[0].focusAccumulatedSec=${String(t0.focusAccumulatedSec)}`);
+      if (t0.focusResumedAt !== undefined && !isNumInRange(t0.focusResumedAt, 1, 9999999999999)) issues.push(`tasks[0].focusResumedAt=${String(t0.focusResumedAt)}`);
+      if (t0.timerFinishedAt !== undefined && !isNumInRange(t0.timerFinishedAt, 1, 9999999999999)) issues.push(`tasks[0].timerFinishedAt=${String(t0.timerFinishedAt)}`);
+      if (t0.focusCheckpointSec !== undefined && !isNumInRange(t0.focusCheckpointSec, 0, 604800)) issues.push(`tasks[0].focusCheckpointSec=${String(t0.focusCheckpointSec)}`);
       if (t0.focusSplits !== undefined) {
         if (!Array.isArray(t0.focusSplits) || t0.focusSplits.length > 20) {
           issues.push(`tasks[0].focusSplits len`);
-        } else if (t0.focusSplits.length > 0 && !isIntInRange(t0.focusSplits[0], 0, 604800)) {
+        } else if (t0.focusSplits.length > 0 && !isNumInRange(t0.focusSplits[0], 0, 604800)) {
           issues.push(`tasks[0].focusSplits[0]=${String(t0.focusSplits[0])}`);
         }
       }
@@ -539,7 +539,13 @@ async function diagnoseDailyStateRuleIssues(
   }
   const t0 = payload.studyTasks[0];
   const s0 = t0?.subtasks?.[0];
-  return `ALL local checks passed; t0Keys=[${t0 ? Object.keys(t0).join(',') : ''}], s0Keys=[${s0 ? Object.keys(s0).join(',') : ''}], ${existingInfo}`;
+  const t0Vals = t0
+    ? `t0={started:${String(t0.timerStartedAt)},acc:${String(t0.focusAccumulatedSec)},resumed:${String(t0.focusResumedAt)},finished:${String(t0.timerFinishedAt)},ckpt:${String(t0.focusCheckpointSec)},splits:${Array.isArray(t0.focusSplits) ? t0.focusSplits.length : '-'}}`
+    : 't0=none';
+  const s0Vals = s0
+    ? `s0={planned:${String(s0.plannedMinutes)},actual:${String(s0.actualMinutes)}}`
+    : 's0=none';
+  return `ALL local checks passed; ${t0Vals}, ${s0Vals}, t0Keys=[${t0 ? Object.keys(t0).join(',') : ''}], s0Keys=[${s0 ? Object.keys(s0).join(',') : ''}], ${existingInfo}`;
 }
 
 export async function saveDailyState(
@@ -568,7 +574,7 @@ export async function saveDailyState(
       const detail = await diagnoseDailyStateRuleIssues(uid, ref, payload);
       const baseMsg = error instanceof Error ? error.message : String(error);
       handleFirestoreError(
-        new Error(`${baseMsg} | Detail: ${detail}`),
+        new Error(`${baseMsg} | Detail: existsInCloud=${existsInCloud}, ${detail}`),
         OperationType.WRITE,
         path
       );
