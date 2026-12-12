@@ -12,6 +12,7 @@ import type {
 import type { CodexStorageProbe } from '@/hooks/useCodexBridge';
 import type { LocalCodexPairing } from '@/lib/local-storage';
 import { CodexConnectCard } from './CodexConnectCard';
+import { FocusTimeInsightsCard } from './FocusTimeInsightsCard';
 import { ProgressChart } from './ProgressChart';
 import { PWAInstallButton } from './PWAControls';
 import { TemplatesManagerPanel } from './TemplateBoardModal';
@@ -68,6 +69,8 @@ export function WorkspaceProgressView({
           </p>
         </div>
       </section>
+
+      <FocusTimeInsightsCard records={records} dailyState={dailyState} />
 
       <ProgressChart records={records} todayState={dailyState} />
 

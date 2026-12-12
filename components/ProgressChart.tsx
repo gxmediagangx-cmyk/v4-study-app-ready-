@@ -258,7 +258,12 @@ export function ProgressChart({
       const val = getMetricValue(rec, metric);
       const baseStudyVal = computeRecordStudyBasePct(rec);
       const subtaskStats = computeSubtaskStats(rec.studyTasks ?? []);
-      const x = n === 1 ? padLeft + plotW / 2 : padLeft + (idx / (n - 1)) * plotW;
+      const x =
+        chartShape === 'origin'
+          ? padLeft + ((idx + 1) / Math.max(1, n)) * plotW
+          : n === 1
+          ? padLeft + plotW / 2
+          : padLeft + (idx / (n - 1)) * plotW;
       const clamped = Math.max(minBound, Math.min(maxBound, val));
       const y = padTop + plotH - ((clamped - minBound) / span) * plotH;
       const baseClamped = Math.max(minBound, Math.min(maxBound, baseStudyVal));
@@ -269,7 +274,7 @@ export function ProgressChart({
       const delta = prevVal !== null ? val - prevVal : null;
       return { x, y, baseY, baseStudyVal, skippedY, val, delta, subtaskStats, rec };
     });
-  }, [orderedRecords, metric, plotW, plotH, minBound, maxBound]);
+  }, [orderedRecords, metric, chartShape, plotW, plotH, minBound, maxBound]);
 
   const hasStudyBoostDifference = useMemo(
     () => points.some((pt) => pt.val !== pt.baseStudyVal),
@@ -675,49 +680,90 @@ export function ProgressChart({
                 {/* Render selected Graph Shape */}
                 {chartShape === 'origin' ? (
                   <g data-testid="chart-shape-origin">
-                    {/* Crisp L-shaped Axes starting at (0, 0) */}
+                    {/* Refined L-shaped Axes anchored at true (0, 0) */}
                     <line
                       x1={padLeft}
-                      y1={padTop}
+                      y1={padTop - 4}
                       x2={padLeft}
                       y2={baseLineY}
-                      stroke="#10B981"
-                      strokeOpacity="0.85"
-                      strokeWidth="3"
-                      strokeLinecap="round"
+                      className="stroke-slate-400/70 dark:stroke-slate-500/70"
+                      strokeWidth="1.25"
                     />
                     <line
                       x1={padLeft}
                       y1={baseLineY}
-                      x2={width - padRight}
+                      x2={width - padRight + 4}
                       y2={baseLineY}
-                      stroke="#10B981"
-                      strokeOpacity="0.85"
-                      strokeWidth="3"
-                      strokeLinecap="round"
+                      className="stroke-slate-400/70 dark:stroke-slate-500/70"
+                      strokeWidth="1.25"
                     />
-                    {/* Area fill rising from origin */}
+                    {/* Soft green rise from 0 to Day 1 */}
                     {points.length > 0 && (
-                      <path
-                        d={`M ${padLeft.toFixed(1)} ${baseLineY.toFixed(1)} ${points
-                          .map((pt) => `L ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
-                          .join(' ')} L ${points[points.length - 1].x.toFixed(1)} ${baseLineY.toFixed(1)} Z`}
-                        fill="url(#mizanUpFill)"
-                      />
+                      <>
+                        <path
+                          d={`M ${padLeft.toFixed(1)} ${baseLineY.toFixed(1)} L ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)} L ${points[0].x.toFixed(1)} ${baseLineY.toFixed(1)} Z`}
+                          fill="url(#mizanUpFill)"
+                          fillOpacity="0.65"
+                        />
+                        <line
+                          x1={padLeft}
+                          y1={baseLineY}
+                          x2={points[0].x}
+                          y2={points[0].y}
+                          stroke="#10B981"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                        />
+                      </>
                     )}
-                    {/* Single continuous line starting from (0, 0) */}
-                    {points.length > 0 && (
-                      <polyline
-                        fill="none"
-                        stroke="#10B981"
-                        strokeWidth="3.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        points={`${padLeft.toFixed(1)},${baseLineY.toFixed(1)} ${points
-                          .map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
-                          .join(' ')}`}
-                      />
-                    )}
+                    {/* Subtle directional area + crisp color-coded segments */}
+                    {segments.map((seg) => {
+                      const strokeColor =
+                        seg.direction === 'up'
+                          ? '#10B981'
+                          : seg.direction === 'down'
+                          ? '#F43F5E'
+                          : '#64748B';
+                      const fillUrl =
+                        seg.direction === 'up'
+                          ? 'url(#mizanUpFill)'
+                          : seg.direction === 'down'
+                          ? 'url(#mizanDownFill)'
+                          : 'url(#mizanFlatFill)';
+                      const poly = `${seg.x1.toFixed(1)},${seg.y1.toFixed(1)} ${seg.x2.toFixed(1)},${seg.y2.toFixed(1)} ${seg.x2.toFixed(1)},${baseLineY} ${seg.x1.toFixed(1)},${baseLineY}`;
+                      return (
+                        <g key={`origin-seg-${seg.key}`}>
+                          <polygon points={poly} fill={fillUrl} fillOpacity="0.45" />
+                          <line
+                            x1={seg.x1}
+                            y1={seg.y1}
+                            x2={seg.x2}
+                            y2={seg.y2}
+                            stroke={strokeColor}
+                            strokeWidth="2.5"
+                            strokeDasharray={seg.isLiveTail ? '5 4' : undefined}
+                            strokeLinecap="round"
+                          />
+                        </g>
+                      );
+                    })}
+                    {/* True 0 origin anchor dot & label */}
+                    <circle
+                      cx={padLeft}
+                      cy={baseLineY}
+                      r="3.2"
+                      fill="#10B981"
+                      className="stroke-white dark:stroke-[#0D111E]"
+                      strokeWidth="1.2"
+                    />
+                    <text
+                      x={padLeft}
+                      y={baseLineY + 18}
+                      textAnchor="middle"
+                      className="fill-slate-400 dark:fill-slate-500 text-[10px] font-mono"
+                    >
+                      0
+                    </text>
                   </g>
                 ) : chartShape === 'smooth' ? (
                   <g data-testid="chart-shape-smooth">
@@ -731,7 +777,7 @@ export function ProgressChart({
                           d={buildSmoothCurvePath(points)}
                           fill="none"
                           stroke="#8B5CF6"
-                          strokeWidth="3"
+                          strokeWidth="2.75"
                           strokeLinecap="round"
                           strokeLinejoin="round"
                         />
@@ -740,19 +786,29 @@ export function ProgressChart({
                   </g>
                 ) : chartShape === 'bars' ? (
                   <g data-testid="chart-shape-bars">
+                    <line
+                      x1={padLeft}
+                      y1={baseLineY}
+                      x2={width - padRight}
+                      y2={baseLineY}
+                      className="stroke-slate-300 dark:stroke-slate-600/70"
+                      strokeWidth="1.25"
+                    />
                     {points.map((pt, idx) => {
                       const slotW = plotW / Math.max(1, points.length);
-                      const barW = Math.min(44, Math.max(10, slotW * 0.58));
+                      const barW = Math.min(20, Math.max(8, slotW * 0.42));
                       const barH = Math.max(2, baseLineY - pt.y);
                       const isBest = idx === bestIdx;
                       const isDrop = idx === dropIdx;
-                      const barFill = isBest
+                      const isUp = pt.delta !== null && pt.delta > 0;
+                      const isDown = pt.delta !== null && pt.delta < 0;
+                      const barFill = pt.rec.isLiveToday
+                        ? '#E2E8F0'
+                        : isBest || isUp
                         ? '#10B981'
-                        : isDrop
+                        : isDrop || isDown
                         ? '#F43F5E'
-                        : pt.rec.isLiveToday
-                        ? '#F59E0B'
-                        : '#8B5CF6';
+                        : '#64748B';
                       return (
                         <rect
                           key={`bar-${pt.rec.id}`}
@@ -760,9 +816,9 @@ export function ProgressChart({
                           y={pt.y}
                           width={barW}
                           height={barH}
-                          rx={Math.min(6, barW / 3)}
+                          rx="2"
                           fill={barFill}
-                          fillOpacity={pt.rec.isLiveToday ? 0.78 : 0.88}
+                          fillOpacity={pt.rec.isLiveToday ? 0.92 : 0.88}
                         />
                       );
                     })}
