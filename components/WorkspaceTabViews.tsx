@@ -14,7 +14,6 @@ import type { LocalCodexPairing } from '@/lib/local-storage';
 import { CodexConnectCard } from './CodexConnectCard';
 import { FocusTimeInsightsCard } from './FocusTimeInsightsCard';
 import { ProgressChart } from './ProgressChart';
-import { SubtasksInsightsCard } from './SubtasksInsightsCard';
 import { PWAInstallButton } from './PWAControls';
 import { TemplatesManagerPanel } from './TemplateBoardModal';
 import { ThemeStudioPanel, ThemeToggle, TypographyControlsPanel } from './ThemeToggle';
@@ -72,8 +71,6 @@ export function WorkspaceProgressView({
       </section>
 
       <FocusTimeInsightsCard records={records} dailyState={dailyState} />
-
-      <SubtasksInsightsCard records={records} dailyState={dailyState} />
 
       <ProgressChart records={records} todayState={dailyState} />
 
