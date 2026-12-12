@@ -396,6 +396,8 @@ async function diagnoseDailyStateRuleIssues(
   const issues: string[] = [];
   const isValidId = (s: unknown) =>
     typeof s === 'string' && s.length >= 1 && s.length <= 128 && /^[a-zA-Z0-9_\-]+$/.test(s);
+  const utf8Len = (s: unknown) =>
+    typeof s === 'string' ? new TextEncoder().encode(s).length : -1;
   const isNumInRange = (v: unknown, min: number, max: number, gt = false) =>
     typeof v === 'number' && Number.isFinite(v) && (gt ? v > min : v >= min) && v <= max;
   const isIntInRange = (v: unknown, min: number, max: number) =>
@@ -421,14 +423,14 @@ async function diagnoseDailyStateRuleIssues(
   };
 
   if (!isValidId(uid)) issues.push(`invalid uid`);
-  if (typeof payload.dayLabel !== 'string' || payload.dayLabel.length < 1 || payload.dayLabel.length > 64) {
-    issues.push(`dayLabel len=${String(payload.dayLabel ?? '').length}`);
+  if (typeof payload.dayLabel !== 'string' || utf8Len(payload.dayLabel) < 1 || utf8Len(payload.dayLabel) > 64) {
+    issues.push(`dayLabel bytes=${utf8Len(payload.dayLabel)}`);
   }
   if (typeof payload.dateKey !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(payload.dateKey)) {
     issues.push(`dateKey="${String(payload.dateKey)}"`);
   }
-  if (typeof payload.dayNote !== 'string' || payload.dayNote.length > 1500) {
-    issues.push(`dayNote len=${String(payload.dayNote ?? '').length}`);
+  if (typeof payload.dayNote !== 'string' || utf8Len(payload.dayNote) > 1500) {
+    issues.push(`dayNote bytes=${utf8Len(payload.dayNote)}`);
   }
 
   // Prayers
@@ -476,9 +478,9 @@ async function diagnoseDailyStateRuleIssues(
       ];
       checkMapKeys('tasks[0]', t0, ['id', 'title', 'completed'], allowedTaskKeys);
       if (typeof t0.id !== 'string' || t0.id.length < 1 || t0.id.length > 64) issues.push(`tasks[0].id="${String(t0.id)}"`);
-      if (typeof t0.title !== 'string' || t0.title.length < 1 || t0.title.length > 200) issues.push(`tasks[0].title len=${String(t0.title ?? '').length}`);
+      if (typeof t0.title !== 'string' || utf8Len(t0.title) < 1 || utf8Len(t0.title) > 200) issues.push(`tasks[0].title bytes=${utf8Len(t0.title)}`);
       if (typeof t0.completed !== 'boolean') issues.push(`tasks[0].completed`);
-      if (t0.subject !== undefined && (typeof t0.subject !== 'string' || t0.subject.length > 48)) issues.push(`tasks[0].subject len`);
+      if (t0.subject !== undefined && (typeof t0.subject !== 'string' || utf8Len(t0.subject) > 48)) issues.push(`tasks[0].subject bytes=${utf8Len(t0.subject)}`);
       if (t0.isBonus !== undefined && typeof t0.isBonus !== 'boolean') issues.push(`tasks[0].isBonus`);
       if (t0.plannedMinutes !== undefined && !isNumInRange(t0.plannedMinutes, 0, 1440, true)) issues.push(`tasks[0].plannedMinutes=${String(t0.plannedMinutes)}`);
       if (t0.actualMinutes !== undefined && !isNumInRange(t0.actualMinutes, 0, 1440, true)) issues.push(`tasks[0].actualMinutes=${String(t0.actualMinutes)}`);
@@ -502,7 +504,7 @@ async function diagnoseDailyStateRuleIssues(
             'id', 'title', 'completed', 'cancelled', 'isBonus', 'plannedMinutes', 'actualMinutes',
           ]);
           if (typeof s0.id !== 'string' || s0.id.length < 1 || s0.id.length > 64) issues.push(`subtasks[0].id`);
-          if (typeof s0.title !== 'string' || s0.title.length < 1 || s0.title.length > 200) issues.push(`subtasks[0].title len=${String(s0.title ?? '').length}`);
+          if (typeof s0.title !== 'string' || utf8Len(s0.title) < 1 || utf8Len(s0.title) > 200) issues.push(`subtasks[0].title bytes=${utf8Len(s0.title)}`);
           if (typeof s0.completed !== 'boolean') issues.push(`subtasks[0].completed`);
           if (s0.cancelled !== undefined && typeof s0.cancelled !== 'boolean') issues.push(`subtasks[0].cancelled`);
           if (s0.isBonus !== undefined && typeof s0.isBonus !== 'boolean') issues.push(`subtasks[0].isBonus`);
@@ -527,15 +529,27 @@ async function diagnoseDailyStateRuleIssues(
       ]);
       const extraKeys = Object.keys(raw).filter((k) => !allowedTop.has(k));
       const ownerOk = raw.ownerId === uid;
-      const createdAtOk = Boolean(raw.createdAt);
-      existingInfo = `existing:ownerOk=${ownerOk},createdAt=${createdAtOk}${extraKeys.length ? `,extra=[${extraKeys.join(',')}]` : ''},keys=${rawKeys}`;
+      const createdAtTsOk =
+        Boolean(raw.createdAt) &&
+        typeof (raw.createdAt as { toMillis?: unknown })?.toMillis === 'function';
+      const updatedAtTsOk =
+        Boolean(raw.updatedAt) &&
+        typeof (raw.updatedAt as { toMillis?: unknown })?.toMillis === 'function';
+      existingInfo = `existing:ownerOk=${ownerOk},createdAtTs=${createdAtTsOk},updatedAtTs=${updatedAtTsOk}${extraKeys.length ? `,extra=[${extraKeys.join(',')}]` : ''},keys=${rawKeys}`;
     }
   } catch (readErr) {
     existingInfo = `existing:readErr=${readErr instanceof Error ? readErr.message : String(readErr)}`;
   }
 
+  let payloadBytes = -1;
+  try {
+    payloadBytes = new TextEncoder().encode(JSON.stringify(payload)).length;
+  } catch {
+    payloadBytes = -1;
+  }
+
   if (issues.length > 0) {
-    return `Local check failed: ${issues.join(', ')} | ${existingInfo}`;
+    return `Local check failed: ${issues.join(', ')} (bytes=${payloadBytes}) | ${existingInfo}`;
   }
   const t0 = payload.studyTasks[0];
   const s0 = t0?.subtasks?.[0];
@@ -545,7 +559,7 @@ async function diagnoseDailyStateRuleIssues(
   const s0Vals = s0
     ? `s0={planned:${String(s0.plannedMinutes)},actual:${String(s0.actualMinutes)}}`
     : 's0=none';
-  return `ALL local checks passed; ${t0Vals}, ${s0Vals}, t0Keys=[${t0 ? Object.keys(t0).join(',') : ''}], s0Keys=[${s0 ? Object.keys(s0).join(',') : ''}], ${existingInfo}`;
+  return `ALL local checks passed (bytes=${payloadBytes}); ${t0Vals}, ${s0Vals}, t0Keys=[${t0 ? Object.keys(t0).join(',') : ''}], s0Keys=[${s0 ? Object.keys(s0).join(',') : ''}], ${existingInfo}`;
 }
 
 export async function saveDailyState(
