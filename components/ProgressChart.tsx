@@ -17,6 +17,22 @@ import {
 type MetricMode = 'overall' | 'study' | 'subtasks' | 'prayers' | 'habits';
 type RangeMode = '7' | '14' | '30' | 'all';
 type ScaleMode = 'auto' | 'full';
+type ChartShapeMode = 'points' | 'origin' | 'smooth' | 'bars';
+
+const CHART_SHAPE_STORAGE_KEY = 'ruvo_progress_chart_shape';
+
+function buildSmoothCurvePath(pts: Array<{ x: number; y: number }>): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const midX = (p0.x + p1.x) / 2;
+    d += ` C ${midX.toFixed(1)} ${p0.y.toFixed(1)}, ${midX.toFixed(1)} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+  }
+  return d;
+}
 
 interface ChartRecord extends DailyRecord {
   isLiveToday?: boolean;
@@ -109,8 +125,29 @@ export function ProgressChart({
   const [metric, setMetric] = useState<MetricMode>('overall');
   const [range, setRange] = useState<RangeMode>(compact ? '7' : '14');
   const [scaleMode, setScaleMode] = useState<ScaleMode>('auto');
+  const [chartShape, setChartShape] = useState<ChartShapeMode>(() => {
+    if (typeof window === 'undefined') return 'points';
+    try {
+      const saved = window.localStorage.getItem(CHART_SHAPE_STORAGE_KEY);
+      if (saved === 'points' || saved === 'origin' || saved === 'smooth' || saved === 'bars') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+    return 'points';
+  });
   const [includeLiveToday, setIncludeLiveToday] = useState(true);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+
+  const handleSelectChartShape = (next: ChartShapeMode) => {
+    setChartShape(next);
+    try {
+      window.localStorage.setItem(CHART_SHAPE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  };
 
   const liveTodayRecord: ChartRecord | null = useMemo(() => {
     if (!todayState || !includeLiveToday) return null;
@@ -190,7 +227,7 @@ export function ProgressChart({
 
     const maxCeiling = vals.length > 0 && Math.max(...vals) > 100 ? 150 : 100;
 
-    if (scaleMode === 'full' || orderedRecords.length < 2) {
+    if (scaleMode === 'full' || chartShape === 'origin' || chartShape === 'bars' || orderedRecords.length < 2) {
       const top = vals.length > 0 && Math.max(...vals) > 100
         ? Math.min(150, Math.ceil(Math.max(...vals) / 10) * 10)
         : 100;
@@ -212,7 +249,7 @@ export function ProgressChart({
       if (hi - lo < 25) lo = Math.max(0, hi - 25);
     }
     return { minBound: lo, maxBound: hi };
-  }, [scaleMode, orderedRecords, metric]);
+  }, [scaleMode, chartShape, orderedRecords, metric]);
 
   const points = useMemo(() => {
     const n = orderedRecords.length;
@@ -433,6 +470,22 @@ export function ProgressChart({
               </button>
             )}
 
+            <label htmlFor="progress-shape-select" className="sr-only">
+              Graph shape
+            </label>
+            <select
+              id="progress-shape-select"
+              data-testid="progress-shape-select"
+              value={chartShape}
+              onChange={(e) => handleSelectChartShape(e.target.value as ChartShapeMode)}
+              className="px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#13182B] border border-slate-200 dark:border-[#242B45] rounded-md focus:outline-none focus:border-violet-500"
+            >
+              <option value="points">Shape: Points</option>
+              <option value="origin">Shape: From 0</option>
+              <option value="smooth">Shape: Smooth</option>
+              <option value="bars">Shape: Bars</option>
+            </select>
+
             <label htmlFor="progress-range-select" className="sr-only">
               Date range
             </label>
@@ -619,65 +672,164 @@ export function ProgressChart({
                   </g>
                 )}
 
-                {/* Per-segment directional area polygons */}
-                {segments.map((seg) => {
-                  const fillUrl =
-                    seg.direction === 'up'
-                      ? 'url(#mizanUpFill)'
-                      : seg.direction === 'down'
-                      ? 'url(#mizanDownFill)'
-                      : 'url(#mizanFlatFill)';
-                  const poly = `${seg.x1.toFixed(1)},${seg.y1.toFixed(1)} ${seg.x2.toFixed(1)},${seg.y2.toFixed(1)} ${seg.x2.toFixed(1)},${baseLineY} ${seg.x1.toFixed(1)},${baseLineY}`;
-                  return <polygon key={`area-${seg.key}`} points={poly} fill={fillUrl} />;
-                })}
-
-                {/* Vertical height stems under each node */}
-                {points.map((pt, idx) => {
-                  const isBest = idx === bestIdx;
-                  const isDrop = idx === dropIdx;
-                  const stemColor = isBest
-                    ? '#10B981'
-                    : isDrop
-                    ? '#F43F5E'
-                    : '#475569';
-                  return (
+                {/* Render selected Graph Shape */}
+                {chartShape === 'origin' ? (
+                  <g data-testid="chart-shape-origin">
+                    {/* Crisp L-shaped Axes starting at (0, 0) */}
                     <line
-                      key={`stem-${pt.rec.id}`}
-                      x1={pt.x}
-                      y1={pt.y}
-                      x2={pt.x}
+                      x1={padLeft}
+                      y1={padTop}
+                      x2={padLeft}
                       y2={baseLineY}
-                      stroke={stemColor}
-                      strokeOpacity={isBest || isDrop ? 0.45 : 0.18}
-                      strokeDasharray="2 3"
-                      strokeWidth={isBest || isDrop ? '1.5' : '1'}
+                      stroke="#10B981"
+                      strokeOpacity="0.85"
+                      strokeWidth="3"
+                      strokeLinecap="round"
                     />
-                  );
-                })}
-
-                {/* Color-coded directional line segments */}
-                {segments.map((seg) => {
-                  const strokeColor =
-                    seg.direction === 'up'
-                      ? '#10B981'
-                      : seg.direction === 'down'
-                      ? '#F43F5E'
-                      : 'var(--ruvo-accent, #3B82F6)';
-                  return (
-                    <g key={`seg-${seg.key}`}>
-                      <line
-                        x1={seg.x1}
-                        y1={seg.y1}
-                        x2={seg.x2}
-                        y2={seg.y2}
-                        stroke={strokeColor}
-                        strokeWidth={seg.isLiveTail ? '2.5' : '3'}
-                        strokeDasharray={seg.isLiveTail ? '5 4' : undefined}
-                        strokeLinecap="round"
+                    <line
+                      x1={padLeft}
+                      y1={baseLineY}
+                      x2={width - padRight}
+                      y2={baseLineY}
+                      stroke="#10B981"
+                      strokeOpacity="0.85"
+                      strokeWidth="3"
+                      strokeLinecap="round"
+                    />
+                    {/* Area fill rising from origin */}
+                    {points.length > 0 && (
+                      <path
+                        d={`M ${padLeft.toFixed(1)} ${baseLineY.toFixed(1)} ${points
+                          .map((pt) => `L ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
+                          .join(' ')} L ${points[points.length - 1].x.toFixed(1)} ${baseLineY.toFixed(1)} Z`}
+                        fill="url(#mizanUpFill)"
                       />
-                    </g>
-                  );
-                })}
+                    )}
+                    {/* Single continuous line starting from (0, 0) */}
+                    {points.length > 0 && (
+                      <polyline
+                        fill="none"
+                        stroke="#10B981"
+                        strokeWidth="3.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        points={`${padLeft.toFixed(1)},${baseLineY.toFixed(1)} ${points
+                          .map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+                          .join(' ')}`}
+                      />
+                    )}
+                  </g>
+                ) : chartShape === 'smooth' ? (
+                  <g data-testid="chart-shape-smooth">
+                    {points.length > 0 && (
+                      <>
+                        <path
+                          d={`${buildSmoothCurvePath(points)} L ${points[points.length - 1].x.toFixed(1)} ${baseLineY.toFixed(1)} L ${points[0].x.toFixed(1)} ${baseLineY.toFixed(1)} Z`}
+                          fill="url(#mizanFlatFill)"
+                        />
+                        <path
+                          d={buildSmoothCurvePath(points)}
+                          fill="none"
+                          stroke="#8B5CF6"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </>
+                    )}
+                  </g>
+                ) : chartShape === 'bars' ? (
+                  <g data-testid="chart-shape-bars">
+                    {points.map((pt, idx) => {
+                      const slotW = plotW / Math.max(1, points.length);
+                      const barW = Math.min(44, Math.max(10, slotW * 0.58));
+                      const barH = Math.max(2, baseLineY - pt.y);
+                      const isBest = idx === bestIdx;
+                      const isDrop = idx === dropIdx;
+                      const barFill = isBest
+                        ? '#10B981'
+                        : isDrop
+                        ? '#F43F5E'
+                        : pt.rec.isLiveToday
+                        ? '#F59E0B'
+                        : '#8B5CF6';
+                      return (
+                        <rect
+                          key={`bar-${pt.rec.id}`}
+                          x={pt.x - barW / 2}
+                          y={pt.y}
+                          width={barW}
+                          height={barH}
+                          rx={Math.min(6, barW / 3)}
+                          fill={barFill}
+                          fillOpacity={pt.rec.isLiveToday ? 0.78 : 0.88}
+                        />
+                      );
+                    })}
+                  </g>
+                ) : (
+                  <>
+                    {/* Per-segment directional area polygons */}
+                    {segments.map((seg) => {
+                      const fillUrl =
+                        seg.direction === 'up'
+                          ? 'url(#mizanUpFill)'
+                          : seg.direction === 'down'
+                          ? 'url(#mizanDownFill)'
+                          : 'url(#mizanFlatFill)';
+                      const poly = `${seg.x1.toFixed(1)},${seg.y1.toFixed(1)} ${seg.x2.toFixed(1)},${seg.y2.toFixed(1)} ${seg.x2.toFixed(1)},${baseLineY} ${seg.x1.toFixed(1)},${baseLineY}`;
+                      return <polygon key={`area-${seg.key}`} points={poly} fill={fillUrl} />;
+                    })}
+
+                    {/* Vertical height stems under each node */}
+                    {points.map((pt, idx) => {
+                      const isBest = idx === bestIdx;
+                      const isDrop = idx === dropIdx;
+                      const stemColor = isBest
+                        ? '#10B981'
+                        : isDrop
+                        ? '#F43F5E'
+                        : '#475569';
+                      return (
+                        <line
+                          key={`stem-${pt.rec.id}`}
+                          x1={pt.x}
+                          y1={pt.y}
+                          x2={pt.x}
+                          y2={baseLineY}
+                          stroke={stemColor}
+                          strokeOpacity={isBest || isDrop ? 0.45 : 0.18}
+                          strokeDasharray="2 3"
+                          strokeWidth={isBest || isDrop ? '1.5' : '1'}
+                        />
+                      );
+                    })}
+
+                    {/* Color-coded directional line segments */}
+                    {segments.map((seg) => {
+                      const strokeColor =
+                        seg.direction === 'up'
+                          ? '#10B981'
+                          : seg.direction === 'down'
+                          ? '#F43F5E'
+                          : 'var(--ruvo-accent, #3B82F6)';
+                      return (
+                        <g key={`seg-${seg.key}`}>
+                          <line
+                            x1={seg.x1}
+                            y1={seg.y1}
+                            x2={seg.x2}
+                            y2={seg.y2}
+                            stroke={strokeColor}
+                            strokeWidth={seg.isLiveTail ? '2.5' : '3'}
+                            strokeDasharray={seg.isLiveTail ? '5 4' : undefined}
+                            strokeLinecap="round"
+                          />
+                        </g>
+                      );
+                    })}
+                  </>
+                )}
 
                 {/* Base Plan % dashed line beneath boosted Study Plan curve */}
                 {metric === 'study' && hasStudyBoostDifference && points.length >= 2 && (

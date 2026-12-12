@@ -321,6 +321,12 @@ export function FocusStopwatchView({
   const subtaskPlannedSec = subtaskPlannedMinutes
     ? Math.round(subtaskPlannedMinutes * 60)
     : null;
+  const taskGoalPct = plannedSec ? Math.min(100, Math.round((timing.focusedSec / plannedSec) * 100)) : 0;
+  const isStepOverTarget = Boolean(subtaskPlannedSec && currentSplitSec > subtaskPlannedSec);
+  const stepGoalPct = subtaskPlannedSec
+    ? Math.min(100, Math.round((currentSplitSec / subtaskPlannedSec) * 100))
+    : 0;
+  const showStepGoalCard = Boolean(subtaskPlannedSec || currentSub);
   const focusSplits = currentTask.focusSplits ?? [];
   const totalSplitSec = focusSplits.reduce((acc, s) => acc + s, 0);
   const hasWatchToReset = Boolean(
@@ -665,62 +671,166 @@ export function FocusStopwatchView({
                 {formatLiveTimerClock(sharedSession.sharedElapsedSec)}
               </span>
             </div>
+          </div>
+        </div>
 
-            <div className="mt-2 max-w-[215px] sm:max-w-[245px] space-y-0.5 font-mono tabular-nums leading-tight">
-              <p
-                data-testid="stopwatch-task-goal"
-                className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400"
+        {/* Full Task & Current Step Goal Cards */}
+        <div
+          className={`mt-4 w-full ${
+            showStepGoalCard
+              ? 'max-w-[460px] grid grid-cols-1 sm:grid-cols-2 gap-2.5'
+              : 'max-w-[260px]'
+          }`}
+        >
+          {/* Full Task Goal Card */}
+          <div
+            data-testid="stopwatch-task-goal"
+            className={`rounded-xl border px-3.5 py-2.5 transition-colors ${
+              isOverTarget
+                ? 'border-amber-500/40 bg-amber-500/10'
+                : isPaused
+                ? 'border-amber-500/30 bg-amber-500/[0.06]'
+                : 'border-emerald-500/30 bg-emerald-500/[0.06]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide ${
+                  isOverTarget || isPaused
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
               >
-                {plannedSec ? (
-                  timing.focusedSec <= plannedSec ? (
-                    <>
-                      Task {resolvedDur.plannedMinutes}m ·{' '}
-                      {formatSavedStudyDuration(Math.max(0, plannedSec - timing.focusedSec))} left
-                    </>
-                  ) : (
-                    <span className="text-amber-700 dark:text-amber-400 font-medium">
-                      Task {resolvedDur.plannedMinutes}m · +
-                      {formatSavedStudyDuration(timing.focusedSec - plannedSec)} over
-                    </span>
-                  )
-                ) : focusedHoursCompleted > 0 ? (
-                  `Hour ${focusedHoursCompleted + 1} · Unlimited`
-                ) : (
-                  'Unlimited'
-                )}
-              </p>
-
-              {(subtaskPlannedSec ||
-                ((isTimerActive || currentSplitSec > 0) &&
-                  currentSplitSec !== timing.focusedSec)) && (
-                <p
-                  data-testid="stopwatch-step-goal"
-                  className={`text-[10px] sm:text-[11px] ${
-                    subtaskPlannedSec && currentSplitSec > subtaskPlannedSec
-                      ? 'text-amber-700 dark:text-amber-400 font-medium'
-                      : 'text-slate-500 dark:text-slate-400'
+                <Target className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                Full Task
+              </span>
+              {plannedSec ? (
+                <span
+                  className={`font-mono text-[10px] font-semibold tabular-nums px-1.5 py-0.5 rounded-md ${
+                    isOverTarget
+                      ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                      : isPaused
+                      ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
                   }`}
                 >
-                  {subtaskPlannedSec ? (
-                    currentSplitSec <= subtaskPlannedSec ? (
-                      <>
-                        Step {formatLiveTimerClock(currentSplitSec)} / {subtaskPlannedMinutes}m ·{' '}
-                        {formatSavedStudyDuration(Math.max(0, subtaskPlannedSec - currentSplitSec))}{' '}
-                        left
-                      </>
-                    ) : (
-                      <>
-                        Step {formatLiveTimerClock(currentSplitSec)} / {subtaskPlannedMinutes}m · +
-                        {formatSavedStudyDuration(currentSplitSec - subtaskPlannedSec)} over
-                      </>
-                    )
-                  ) : (
-                    <>Step {formatLiveTimerClock(currentSplitSec)}</>
-                  )}
-                </p>
+                  {isOverTarget ? 'OVER' : `${taskGoalPct}%`}
+                </span>
+              ) : (
+                <span className="font-mono text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                  Open
+                </span>
               )}
             </div>
+
+            <p
+              className={`mt-1.5 font-mono text-sm sm:text-base font-bold tabular-nums leading-tight ${
+                isOverTarget
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : 'text-slate-900 dark:text-white'
+              }`}
+            >
+              {plannedSec
+                ? timing.focusedSec <= plannedSec
+                  ? `${formatSavedStudyDuration(Math.max(0, plannedSec - timing.focusedSec))} left`
+                  : `+${formatSavedStudyDuration(timing.focusedSec - plannedSec)} over`
+                : focusedHoursCompleted > 0
+                ? `Hour ${focusedHoursCompleted + 1}`
+                : 'Unlimited'}
+            </p>
+
+            {plannedSec && (
+              <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-[width] duration-300 ${
+                    isOverTarget || isPaused ? 'bg-amber-500' : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${taskGoalPct}%` }}
+                />
+              </div>
+            )}
+
+            <p className="mt-1.5 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
+              {plannedSec
+                ? `${formatLiveTimerClock(timing.focusedSec)} of ${resolvedDur.plannedMinutes}m`
+                : `${formatLiveTimerClock(timing.focusedSec)} focused`}
+            </p>
           </div>
+
+          {/* Current Step Goal Card */}
+          {showStepGoalCard && (
+            <div
+              data-testid="stopwatch-step-goal"
+              className={`rounded-xl border px-3.5 py-2.5 transition-colors ${
+                isStepOverTarget
+                  ? 'border-amber-500/40 bg-amber-500/10'
+                  : 'border-violet-500/30 bg-violet-500/[0.07]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide ${
+                    isStepOverTarget
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-violet-700 dark:text-violet-400'
+                  }`}
+                >
+                  <ListChecks className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  {currentSubtaskInfo.totalActive > 0
+                    ? `Step ${currentSubtaskInfo.stepNumber}/${currentSubtaskInfo.totalActive}`
+                    : 'Current Step'}
+                </span>
+                {subtaskPlannedSec ? (
+                  <span
+                    className={`font-mono text-[10px] font-semibold tabular-nums px-1.5 py-0.5 rounded-md ${
+                      isStepOverTarget
+                        ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                        : 'bg-violet-500/15 text-violet-800 dark:text-violet-300'
+                    }`}
+                  >
+                    {isStepOverTarget ? 'OVER' : `${stepGoalPct}%`}
+                  </span>
+                ) : (
+                  <span className="font-mono text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    Open
+                  </span>
+                )}
+              </div>
+
+              <p
+                className={`mt-1.5 font-mono text-sm sm:text-base font-bold tabular-nums leading-tight ${
+                  isStepOverTarget
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : 'text-slate-900 dark:text-white'
+                }`}
+              >
+                {subtaskPlannedSec
+                  ? currentSplitSec <= subtaskPlannedSec
+                    ? `${formatSavedStudyDuration(
+                        Math.max(0, subtaskPlannedSec - currentSplitSec)
+                      )} left`
+                    : `+${formatSavedStudyDuration(currentSplitSec - subtaskPlannedSec)} over`
+                  : formatLiveTimerClock(currentSplitSec)}
+              </p>
+
+              {subtaskPlannedSec && (
+                <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-300 ${
+                      isStepOverTarget ? 'bg-amber-500' : 'bg-violet-500'
+                    }`}
+                    style={{ width: `${stepGoalPct}%` }}
+                  />
+                </div>
+              )}
+
+              <p className="mt-1.5 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
+                {subtaskPlannedSec
+                  ? `${formatLiveTimerClock(currentSplitSec)} of ${subtaskPlannedMinutes}m`
+                  : 'No step goal set'}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Dial Ring Key */}
