@@ -34,6 +34,7 @@ import {
   computeStudyTaskTimings,
   computeTaskCompletionFromSubtasks,
   computeTrendAnalysis,
+  continueStudyTaskFocus,
   dismissNextStudyTask,
   dropAndJumpToToday,
   finishStudyTaskTimer,
@@ -48,6 +49,7 @@ import {
   recordStudyTaskFocusSplit,
   reorderStudySubtask,
   reorderStudyTask,
+  resetAllWatchTimers,
   resetStudyTaskTimer,
   resolveEquippedAvatar,
   resolveTaskDuration,
@@ -546,7 +548,29 @@ function MizanWorkspace() {
   const handleResumeTaskFocus = (id: string) => {
     const now = Date.now();
     const nextTasks = dailyState.studyTasks.map((t) => {
-      if (t.id === id) return resumeStudyTaskFocus(t, now);
+      if (t.id === id) {
+        return t.timerFinishedAt !== undefined
+          ? continueStudyTaskFocus(t, now)
+          : resumeStudyTaskFocus(t, now);
+      }
+      if (t.timerStartedAt !== undefined && t.timerFinishedAt === undefined && t.focusResumedAt !== undefined) {
+        return pauseStudyTaskFocus(t, now);
+      }
+      return t;
+    });
+    persistState({
+      ...dailyState,
+      studyTasks: nextTasks,
+    });
+    updateNextFocusState((prev) =>
+      noteStudyTaskActivity(prev, id, nextTasks, dailyState.dateKey)
+    );
+  };
+
+  const handleContinueTaskFocus = (id: string) => {
+    const now = Date.now();
+    const nextTasks = dailyState.studyTasks.map((t) => {
+      if (t.id === id) return continueStudyTaskFocus(t, now);
       if (t.timerStartedAt !== undefined && t.timerFinishedAt === undefined && t.focusResumedAt !== undefined) {
         return pauseStudyTaskFocus(t, now);
       }
@@ -562,14 +586,25 @@ function MizanWorkspace() {
   };
 
   const handleResetTaskTimer = (id: string, mode: 'watch' | 'time' | 'all' = 'time') => {
+    if (mode === 'watch') {
+      const nextTasks = resetAllWatchTimers(dailyState.studyTasks);
+      persistState({
+        ...dailyState,
+        studyTasks: nextTasks,
+      });
+      showToast(
+        'Reset Elapsed & Focused watch clocks to 00:00 while keeping all logged minutes and completed steps.'
+      );
+      return;
+    }
+
     const target = dailyState.studyTasks.find((t) => t.id === id);
     if (!target) return;
-    const resetWatchOnly = mode === 'watch';
     const resetAll = mode === 'all';
     const nextTasks = dailyState.studyTasks.map((t) =>
       t.id === id
         ? resetStudyTaskTimer(t, {
-            clearLoggedTime: !resetWatchOnly,
+            clearLoggedTime: true,
             resetCompletion: resetAll,
           })
         : t
@@ -584,10 +619,6 @@ function MizanWorkspace() {
       );
       showToast(
         `Reset everything (timers, splits, logged time & steps) for "${target.title.slice(0, 36)}".`
-      );
-    } else if (resetWatchOnly) {
-      showToast(
-        `Reset watch to 00:00 while keeping logged minutes for "${target.title.slice(0, 36)}".`
       );
     } else {
       showToast(
@@ -825,6 +856,7 @@ function MizanWorkspace() {
     let loggedMin: number | undefined;
     let splitSec = 0;
     let subTitle = '';
+    let taskTitle = '';
     let updatedTask: StudyTask | null = null;
     let savedFocusedSec = 0;
 
@@ -834,6 +866,7 @@ function MizanWorkspace() {
       loggedMin = res.loggedMinutes;
       splitSec = res.splitSec;
       updatedTask = res.task;
+      taskTitle = res.task.title;
       const snap = computeStudyTaskTimings(res.task, now);
       savedFocusedSec = snap.focusedSec;
       if (subtaskId) {
@@ -841,6 +874,8 @@ function MizanWorkspace() {
       }
       return res.task;
     });
+    if (splitSec <= 0) return;
+
     persistState({
       ...dailyState,
       studyTasks: nextTasks,
@@ -849,7 +884,7 @@ function MizanWorkspace() {
       savedFocusedSec,
       computeSharedStudySessionStats(nextTasks, now).sharedElapsedSec
     );
-    if (updatedTask && splitSec > 0) {
+    if (updatedTask) {
       const recorded = updatedTask as StudyTask;
       recordStopwatchLog({
         action: 'split',
@@ -868,6 +903,8 @@ function MizanWorkspace() {
     );
     if (subtaskId && loggedMin !== undefined && subTitle) {
       showToast(`Logged ${loggedMin}m focused time to "${subTitle.slice(0, 40)}".`);
+    } else if (loggedMin !== undefined && taskTitle) {
+      showToast(`Marked ${loggedMin}m split on "${taskTitle.slice(0, 36)}".`);
     }
   };
 
@@ -2248,6 +2285,7 @@ function MizanWorkspace() {
                     onStartTaskTimer={handleStartTaskTimer}
                     onPauseTaskFocus={handlePauseTaskFocus}
                     onResumeTaskFocus={handleResumeTaskFocus}
+                    onContinueTaskFocus={handleContinueTaskFocus}
                     onFinishTaskTimer={handleFinishTaskTimer}
                     onStopAndSaveTaskTimer={handleStopAndSaveTaskTimer}
                     onResetTaskTimer={handleResetTaskTimer}
@@ -2282,6 +2320,7 @@ function MizanWorkspace() {
                   onStartTaskTimer={handleStartTaskTimer}
                   onPauseTaskFocus={handlePauseTaskFocus}
                   onResumeTaskFocus={handleResumeTaskFocus}
+                  onContinueTaskFocus={handleContinueTaskFocus}
                   onStopAndSaveTaskTimer={handleStopAndSaveTaskTimer}
                   onFinishTaskTimer={handleFinishTaskTimer}
                   onResetTaskTimer={handleResetTaskTimer}

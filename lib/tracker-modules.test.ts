@@ -15,6 +15,8 @@ test('daily-tracker barrel preserves identity parity with decomposed domain modu
   assert.equal(dailyTracker.normalizeSubject, trackerShared.normalizeSubject);
   assert.equal(dailyTracker.sanitizeDailyState, trackerCore.sanitizeDailyState);
   assert.equal(dailyTracker.computeDaySummary, trackerCore.computeDaySummary);
+  assert.equal(dailyTracker.continueStudyTaskFocus, trackerCore.continueStudyTaskFocus);
+  assert.equal(dailyTracker.resetAllWatchTimers, trackerCore.resetAllWatchTimers);
   assert.equal(dailyTracker.sanitizeMistakeEntry, mistakesDomain.sanitizeMistakeEntry);
   assert.equal(dailyTracker.groupMistakesByDay, mistakesDomain.groupMistakesByDay);
   assert.equal(dailyTracker.sanitizeScheduleEvent, scheduleDomain.sanitizeScheduleEvent);

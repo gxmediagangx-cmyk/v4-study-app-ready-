@@ -1339,6 +1339,36 @@ export function resumeStudyTaskFocus(task: StudyTask, nowMs: number = Date.now()
   };
 }
 
+export function continueStudyTaskFocus(
+  task: StudyTask,
+  nowMs: number = Date.now()
+): StudyTask {
+  const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+  if (startedAt === undefined) {
+    return startStudyTaskTimer(task, nowMs);
+  }
+  const finishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
+  if (finishedAt === undefined) {
+    return resumeStudyTaskFocus(task, nowMs);
+  }
+  const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  const acc = sanitizeFocusSeconds(task.focusAccumulatedSec) ?? 0;
+  const existingCheckpoint = Math.min(
+    acc,
+    sanitizeFocusSeconds(task.focusCheckpointSec) ?? 0
+  );
+  const next: StudyTask = {
+    ...task,
+    completed: false,
+    timerStartedAt: startedAt,
+    focusAccumulatedSec: acc,
+    focusCheckpointSec: Math.max(acc, existingCheckpoint),
+    focusResumedAt: Math.max(startedAt, epoch),
+  };
+  delete next.timerFinishedAt;
+  return next;
+}
+
 export function resetStudyTaskTimer(
   task: StudyTask,
   options?: { clearLoggedTime?: boolean; resetCompletion?: boolean }
@@ -1373,6 +1403,15 @@ export function resetStudyTaskTimer(
   }
 
   return next;
+}
+
+export function resetAllWatchTimers(tasks: StudyTask[]): StudyTask[] {
+  return tasks.map((task) =>
+    resetStudyTaskTimer(task, {
+      clearLoggedTime: false,
+      resetCompletion: false,
+    })
+  );
 }
 
 export function clearSubtaskLoggedTime(task: StudyTask, subtaskId: string): StudyTask {
@@ -1446,7 +1485,13 @@ export function finishStudyTaskTimer(
 
   const activeSubs = (task.subtasks ?? []).filter((s) => !s.cancelled);
   if (activeSubs.length === 0) {
-    const loggedTaskMinutes = splitSecondsToLoggedMinutes(finalFocusSec);
+    const prevCheckpoint = Math.min(
+      finalFocusSec,
+      sanitizeFocusSeconds(task.focusCheckpointSec) ?? 0
+    );
+    const trailingFocusSec = Math.max(0, finalFocusSec - prevCheckpoint);
+    next.focusCheckpointSec = finalFocusSec;
+    const loggedTaskMinutes = splitSecondsToLoggedMinutes(trailingFocusSec);
     const totalMinutes = addLoggedMinutes(task.actualMinutes, loggedTaskMinutes);
     if (totalMinutes !== undefined) {
       next.actualMinutes = totalMinutes;
@@ -1541,36 +1586,7 @@ export function computeTaskTotalFocusedSec(
   task: StudyTask,
   nowMs: number = Date.now()
 ): number {
-  const resolved = resolveTaskDuration(task);
-  const resolvedLoggedSec =
-    resolved.actualMinutes !== undefined
-      ? Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, Math.round(resolved.actualMinutes * 60))
-      : 0;
-  const snap = computeStudyTaskTimings(task, nowMs);
-
-  if (snap.status === 'idle') {
-    return resolvedLoggedSec;
-  }
-  if (snap.status === 'finished') {
-    return Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, Math.max(resolvedLoggedSec, snap.focusedSec));
-  }
-
-  // Running or paused: combine already-logged minutes with unlogged live watch seconds without double-counting splits.
-  if (resolvedLoggedSec === 0) {
-    return snap.focusedSec;
-  }
-
-  const hasSubtaskActuals = Boolean(task.subtasks?.some((s) => s.actualMinutes !== undefined));
-  if (hasSubtaskActuals) {
-    const checkpointSec = Math.min(
-      snap.focusedSec,
-      sanitizeFocusSeconds(task.focusCheckpointSec) ?? 0
-    );
-    const unloggedLiveSec = Math.max(0, snap.focusedSec - checkpointSec);
-    return Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, resolvedLoggedSec + unloggedLiveSec);
-  }
-
-  return Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, resolvedLoggedSec + snap.focusedSec);
+  return computeStudyTaskTimings(task, nowMs).focusedSec;
 }
 
 export interface SharedStudySessionStats {
@@ -1744,32 +1760,48 @@ export function recordStudyTaskFocusSplit(
     sanitizeFocusSeconds(task.focusCheckpointSec) ?? 0
   );
   const splitSec = Math.max(0, snap.focusedSec - prevCheckpoint);
+  if (splitSec <= 0) {
+    return { task, splitSec: 0 };
+  }
   const existingSplits = sanitizeFocusSplits(task.focusSplits);
   const nextSplits = [...existingSplits, splitSec].slice(-LIMITS.MAX_FOCUS_SPLITS);
-  const loggedMinutes = splitSecondsToLoggedMinutes(splitSec);
+  const rawLoggedMinutes = splitSecondsToLoggedMinutes(splitSec);
 
   let nextSubtasks = task.subtasks;
-  if (options?.subtaskId && nextSubtasks && loggedMinutes !== undefined) {
+  let loggedMinutes = rawLoggedMinutes;
+  const hasActiveSubs = (task.subtasks ?? []).some((s) => !s.cancelled);
+  let nextTaskActual = task.actualMinutes;
+
+  if (options?.subtaskId && nextSubtasks && rawLoggedMinutes !== undefined) {
+    let appliedToSubtask = false;
     nextSubtasks = nextSubtasks.map((sub) => {
       if (sub.id !== options.subtaskId || sub.cancelled) return sub;
       if (options.minAutoMinutes && splitSec < 30) return sub;
       if (options.minAutoMinutes && sub.actualMinutes !== undefined) return sub;
       const nextActual = options.minAutoMinutes
-        ? loggedMinutes
-        : addLoggedMinutes(sub.actualMinutes, loggedMinutes);
-      return nextActual !== undefined
-        ? {
-            ...sub,
-            actualMinutes: nextActual,
-          }
-        : sub;
+        ? rawLoggedMinutes
+        : addLoggedMinutes(sub.actualMinutes, rawLoggedMinutes);
+      if (nextActual !== undefined) {
+        appliedToSubtask = true;
+        return {
+          ...sub,
+          actualMinutes: nextActual,
+        };
+      }
+      return sub;
     });
+    if (options.minAutoMinutes && !appliedToSubtask) {
+      loggedMinutes = undefined;
+    }
+  } else if (!options?.subtaskId && !hasActiveSubs && rawLoggedMinutes !== undefined) {
+    nextTaskActual = addLoggedMinutes(task.actualMinutes, rawLoggedMinutes);
   }
 
   return {
     task: {
       ...task,
       ...(nextSubtasks ? { subtasks: nextSubtasks } : {}),
+      ...(nextTaskActual !== undefined ? { actualMinutes: nextTaskActual } : {}),
       focusCheckpointSec: snap.focusedSec,
       focusSplits: nextSplits,
     },

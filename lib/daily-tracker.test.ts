@@ -54,6 +54,7 @@ import {
   startStudyTaskTimer,
   pauseStudyTaskFocus,
   resumeStudyTaskFocus,
+  continueStudyTaskFocus,
   finishStudyTaskTimer,
   stopAndSaveStudyTaskTimer,
   computeStudyTaskTimings,
@@ -65,6 +66,7 @@ import {
   pickStopwatchTask,
   resolveCurrentStopwatchSubtask,
   resetStudyTaskTimer,
+  resetAllWatchTimers,
   clearSubtaskLoggedTime,
   completeSubtaskWithFocusSplit,
   computeSharedStudySessionStats,
@@ -2475,10 +2477,10 @@ test('Stopwatch history log sanitization preserves splits, clamps elapsed >= foc
   assert.equal(grouped[1].splitsCount, 0);
 });
 
-test('Shared elapsed time stays identical across all subjects while per-subject focused time and global focus % sum logged, paused, and active work without double-counting', () => {
+test('Shared elapsed time stays identical across all subjects while per-subject focused time and global focus % sum saved, paused, and active work without double-counting or prior-day inflation', () => {
   const t0 = Date.parse('2026-12-11T09:00:00Z');
 
-  // Subject 1 (Mathematics): 20m logged & watch reset (idle, 20m actualMinutes)
+  // Subject 1 (Mathematics): 20m Save & Stop in current watch session (20m actualMinutes, watch preserved)
   let mathTask: StudyTask = startStudyTaskTimer(
     {
       id: 't_math',
@@ -2489,10 +2491,11 @@ test('Shared elapsed time stays identical across all subjects while per-subject 
     t0
   );
   mathTask = stopAndSaveStudyTaskTimer(mathTask, t0 + 20 * 60_000);
-  mathTask = resetStudyTaskTimer(mathTask, { clearLoggedTime: false });
   assert.equal(mathTask.actualMinutes, 20);
+  assert.equal(mathTask.completed, false);
+  assert.ok(mathTask.timerFinishedAt !== undefined);
 
-  // Subject 2 (Chemistry): Started at t0 (watch clock start), focused 20m, then paused without saving
+  // Subject 2 (Chemistry): Started at t0 + 20m, focused 20m, then paused without saving
   let chemTask: StudyTask = startStudyTaskTimer(
     {
       id: 't_chem',
@@ -2500,11 +2503,11 @@ test('Shared elapsed time stays identical across all subjects while per-subject 
       completed: false,
       subject: 'Chemistry',
     },
-    t0
+    t0 + 20 * 60_000
   );
-  chemTask = pauseStudyTaskFocus(chemTask, t0 + 20 * 60_000);
+  chemTask = pauseStudyTaskFocus(chemTask, t0 + 40 * 60_000);
 
-  // Subject 3 (Physics): Started at t0 + 50m (after breaks), currently active for 10m -> now = t0 + 60m
+  // Subject 3 (Physics): Started at t0 + 50m (after 10m break), currently active for 10m -> now = t0 + 60m
   let physTask: StudyTask = startStudyTaskTimer(
     {
       id: 't_phys',
@@ -2527,10 +2530,10 @@ test('Shared elapsed time stays identical across all subjects while per-subject 
   const tasks = [mathTask, chemTask, physTask, arabicTask];
   const shared = computeSharedStudySessionStats(tasks, now);
 
-  // Shared elapsed = 60m (3600s) from earliest active/started watch t0 to now (t0 + 60m)
+  // Shared elapsed = 60m (3600s) from earliest watch start t0 to now (t0 + 60m)
   assert.equal(shared.elapsedStatus, 'running');
   assert.equal(shared.sharedElapsedSec, 3600);
-  // Total focused = 20m logged (1200s) + 20m paused (1200s) + 10m active (600s) = 50m (3000s)
+  // Total focused = 20m saved (1200s) + 20m paused (1200s) + 10m active (600s) = 50m (3000s)
   assert.equal(shared.totalFocusedSec, 3000);
   // Global Focus % = round(3000 / 3600 * 100) = 83%
   assert.equal(shared.focusRatioPct, 83);
@@ -2560,11 +2563,10 @@ test('Shared elapsed time stays identical across all subjects while per-subject 
     },
     t0
   );
-  // Complete b1 after 5m (300s -> 5m logged on b1), keep running until t0 + 8m (180s unlogged on b2)
   splitTask = completeSubtaskWithFocusSplit(splitTask, 'b1', t0 + 5 * 60_000).task;
   assert.equal(computeTaskTotalFocusedSec(splitTask, t0 + 8 * 60_000), 480);
 
-  // Verify Save & Stop (4m logged) + Start Again (2m active) totals 6m (360s) without double-counting
+  // Verify Save & Stop (4m) -> Continue Focus (+2m) -> Save & Stop yields 6m continuous focus without double-counting
   let multiSessionTask: StudyTask = startStudyTaskTimer(
     {
       id: 't_multi',
@@ -2575,8 +2577,14 @@ test('Shared elapsed time stays identical across all subjects while per-subject 
     t0
   );
   multiSessionTask = stopAndSaveStudyTaskTimer(multiSessionTask, t0 + 4 * 60_000);
-  multiSessionTask = startStudyTaskTimer(multiSessionTask, t0 + 10 * 60_000);
+  assert.equal(multiSessionTask.actualMinutes, 4);
+  assert.equal(multiSessionTask.timerStartedAt, t0);
+  multiSessionTask = continueStudyTaskFocus(multiSessionTask, t0 + 10 * 60_000);
+  assert.equal(multiSessionTask.timerStartedAt, t0);
+  assert.equal(multiSessionTask.timerFinishedAt, undefined);
   assert.equal(computeTaskTotalFocusedSec(multiSessionTask, t0 + 12 * 60_000), 360);
+  multiSessionTask = stopAndSaveStudyTaskTimer(multiSessionTask, t0 + 12 * 60_000);
+  assert.equal(multiSessionTask.actualMinutes, 6);
 
   // When all started tasks finish, shared elapsed freezes cleanly at latest finished timestamp
   physTask = finishStudyTaskTimer(physTask, now);
@@ -2584,7 +2592,71 @@ test('Shared elapsed time stays identical across all subjects while per-subject 
   const finishedShared = computeSharedStudySessionStats([mathTask, chemTask, physTask], now + 30 * 60_000);
   assert.equal(finishedShared.elapsedStatus, 'finished');
   assert.equal(finishedShared.sharedElapsedSec, 3600);
+
+  // Reset Watch across ALL tasks clears BOTH shared Elapsed and ALL Focused clocks to 00:00 while preserving logged minutes & completion
+  const afterResetWatch = resetAllWatchTimers([mathTask, multiSessionTask, physTask]);
+  const resetShared = computeSharedStudySessionStats(afterResetWatch, now + 45 * 60_000);
+  assert.equal(resetShared.elapsedStatus, 'idle');
+  assert.equal(resetShared.sharedElapsedSec, 0);
+  assert.equal(resetShared.totalFocusedSec, 0);
+  assert.equal(resetShared.focusRatioPct, null);
+  assert.equal(afterResetWatch[0].actualMinutes, 20);
+  assert.equal(afterResetWatch[1].actualMinutes, 6);
+  assert.equal(afterResetWatch[2].completed, true);
+  assert.equal(afterResetWatch[2].actualMinutes, 10);
 });
+
+test('Multi-day prior logged minutes do not inflate session focus ratio above live watch time, and splits ignore 0s and stay balanced without subtasks', () => {
+  const t0 = Date.parse('2026-12-11T10:00:00Z');
+
+  // Day 1 completed 114m on step 1; Day 2 started watch at t0 and focused 35:51 (2151s) across 2:05:53 (7553s) elapsed
+  let lesson5: StudyTask = {
+    id: 't_lesson5',
+    title: 'watch lesson 5',
+    completed: false,
+    subject: 'Mathematics',
+    subtasks: [
+      { id: 's1', title: 'watch explanation lesson', completed: true, actualMinutes: 114 },
+      { id: 's2', title: 'study elmoaser', completed: false, targetMinutes: 35 },
+    ],
+  };
+  lesson5 = startStudyTaskTimer(lesson5, t0);
+  lesson5 = pauseStudyTaskFocus(lesson5, t0 + 2151 * 1000);
+
+  const now = t0 + 7553 * 1000;
+  const shared = computeSharedStudySessionStats([lesson5], now);
+  assert.equal(shared.sharedElapsedSec, 7553);
+  assert.equal(shared.totalFocusedSec, 2151);
+  assert.equal(shared.focusRatioPct, 28);
+
+  const bySubject = computeSubjectTimeStats([lesson5], now);
+  assert.equal(bySubject.Mathematics.focusedSec, 2151);
+  assert.equal(bySubject.Mathematics.loggedMinutes, 114);
+  assert.equal(bySubject.Mathematics.elapsedSec, 7553);
+
+  // Zero-second split should be a no-op and not push 0 into focusSplits
+  let plainTask: StudyTask = startStudyTaskTimer(
+    {
+      id: 't_plain',
+      title: 'Solve Past Paper',
+      completed: false,
+      subject: 'Physics',
+    },
+    t0
+  );
+  const zeroSplit = recordStudyTaskFocusSplit(plainTask, t0);
+  assert.equal(zeroSplit.splitSec, 0);
+  assert.equal(zeroSplit.task.focusSplits, undefined);
+
+  // Subtask-less 3m split + 2m finish = 5m total without double-counting
+  const midSplit = recordStudyTaskFocusSplit(plainTask, t0 + 3 * 60_000);
+  assert.equal(midSplit.splitSec, 180);
+  assert.equal(midSplit.task.actualMinutes, 3);
+  assert.deepEqual(midSplit.task.focusSplits, [180]);
+  plainTask = finishStudyTaskTimer(midSplit.task, t0 + 5 * 60_000);
+  assert.equal(plainTask.actualMinutes, 5);
+});
+
 
 
 

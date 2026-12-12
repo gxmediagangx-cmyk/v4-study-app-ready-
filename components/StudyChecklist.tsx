@@ -84,6 +84,7 @@ interface StudyChecklistProps {
   onStartTaskTimer: (id: string) => void;
   onPauseTaskFocus: (id: string) => void;
   onResumeTaskFocus: (id: string) => void;
+  onContinueTaskFocus?: (id: string) => void;
   onStopAndSaveTaskTimer?: (id: string) => void;
   onFinishTaskTimer: (id: string) => void;
   onResetTaskTimer?: (id: string, mode?: 'watch' | 'time' | 'all') => void;
@@ -135,6 +136,7 @@ export function StudyChecklist({
   onStartTaskTimer,
   onPauseTaskFocus,
   onResumeTaskFocus,
+  onContinueTaskFocus,
   onStopAndSaveTaskTimer,
   onFinishTaskTimer,
   onResetTaskTimer,
@@ -967,12 +969,35 @@ export function StudyChecklist({
                                 <div className="flex flex-wrap items-center justify-between gap-2 w-full">
                                   {timing.status === 'idle' && (
                                     <>
-                                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                                        {hasLoggedTime
-                                          ? `Logged ${resolvedDur.actualMinutes ?? task.actualMinutes ?? 0}m · ready for more focus`
-                                          : 'Ready to study · tracks Focused & Elapsed time'}
-                                      </span>
+                                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                        <span>
+                                          {hasLoggedTime
+                                            ? `Logged ${resolvedDur.actualMinutes ?? task.actualMinutes ?? 0}m · ready for more focus`
+                                            : 'Ready to study · tracks Focused & Elapsed time'}
+                                        </span>
+                                        {sharedSession.sharedElapsedSec > 0 && (
+                                          <span className="font-mono text-sky-700 dark:text-sky-400 font-medium tabular-nums">
+                                            Elapsed: {formatLiveTimerClock(sharedSession.sharedElapsedSec)}
+                                          </span>
+                                        )}
+                                      </div>
                                       <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                                        {onResetTaskTimer && sharedSession.sharedElapsedSec > 0 && (
+                                          <ConfirmDeleteButton
+                                            key={`sc-reset-watch-idle-${task.id}`}
+                                            onConfirm={() => onResetTaskTimer(task.id, 'watch')}
+                                            label="Reset Watch"
+                                            confirmLabel="Confirm Watch Reset"
+                                            ariaLabel={`Reset shared Elapsed and Focused watch clocks to 00:00 while keeping logged minutes for '${task.title}'`}
+                                            confirmAriaLabel={`Confirm reset shared watch clocks while keeping logged minutes for '${task.title}'`}
+                                            title="Reset shared Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
+                                            icon="timer"
+                                            iconClassName="w-3 h-3"
+                                            compact
+                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 rounded-md transition-colors whitespace-nowrap"
+                                            confirmClassName="inline-flex items-center font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-md transition-colors whitespace-nowrap shrink-0 px-1.5 py-0.5 text-[10px]"
+                                          />
+                                        )}
                                         {onResetTaskTimer && hasLoggedTime && (
                                           <ConfirmDeleteButton
                                             key={`sc-del-idle-${task.id}`}
@@ -1183,10 +1208,17 @@ export function StudyChecklist({
                                   {timing.status === 'finished' && (
                                     <div className="flex flex-wrap items-center justify-between gap-2 w-full">
                                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums">
-                                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300">
+                                        <span
+                                          className={`inline-flex items-center gap-1 font-semibold ${
+                                            task.completed
+                                              ? 'text-emerald-700 dark:text-emerald-300'
+                                              : 'text-sky-700 dark:text-sky-300'
+                                          }`}
+                                        >
                                           <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
                                           <span>
                                             Focused: {formatSavedStudyDuration(timing.focusedSec)}
+                                            {!task.completed ? ' (saved)' : ''}
                                           </span>
                                         </span>
                                         <span className="text-slate-600 dark:text-slate-300">
@@ -1194,6 +1226,32 @@ export function StudyChecklist({
                                         </span>
                                       </div>
                                       <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                                        {!task.completed && (
+                                          <>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                (onContinueTaskFocus ?? onResumeTaskFocus)(task.id)
+                                              }
+                                              aria-label={`Continue focus session for '${task.title}'`}
+                                              title="Continue this session keeping shared Elapsed and prior Focused time"
+                                              className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded transition-colors whitespace-nowrap"
+                                            >
+                                              <Play className="w-2.5 h-2.5 text-current" aria-hidden="true" />
+                                              <span>Continue</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => onStartTaskTimer(task.id)}
+                                              aria-label={`Start fresh timer for '${task.title}'`}
+                                              title="Start a brand new focus clock from 00:00 while keeping logged minutes"
+                                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/25 rounded transition-colors whitespace-nowrap"
+                                            >
+                                              <Play className="w-2.5 h-2.5" aria-hidden="true" />
+                                              <span>Start Fresh</span>
+                                            </button>
+                                          </>
+                                        )}
                                         {onResetTaskTimer && (
                                           <>
                                             <ConfirmDeleteButton
@@ -1201,9 +1259,9 @@ export function StudyChecklist({
                                               onConfirm={() => onResetTaskTimer(task.id, 'watch')}
                                               label="Reset Watch"
                                               confirmLabel="Confirm Watch Reset"
-                                              ariaLabel={`Reset watch clocks to 00:00 while keeping logged minutes for '${task.title}'`}
-                                              confirmAriaLabel={`Confirm reset watch clocks while keeping logged minutes for '${task.title}'`}
-                                              title="Reset Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
+                                              ariaLabel={`Reset shared Elapsed and Focused watch clocks to 00:00 while keeping logged minutes for '${task.title}'`}
+                                              confirmAriaLabel={`Confirm reset shared watch clocks while keeping logged minutes for '${task.title}'`}
+                                              title="Reset shared Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
                                               icon="timer"
                                               iconClassName="w-2.5 h-2.5"
                                               compact
@@ -1217,7 +1275,7 @@ export function StudyChecklist({
                                               confirmLabel="Confirm Delete"
                                               ariaLabel={`Delete timer and logged time for '${task.title}'`}
                                               confirmAriaLabel={`Confirm delete timer and logged time for '${task.title}'`}
-                                              title="Delete Focused, Elapsed, splits, and logged minutes"
+                                              title="Delete Focused, splits, and logged minutes"
                                               icon="trash"
                                               iconClassName="w-2.5 h-2.5"
                                               compact
@@ -1238,15 +1296,16 @@ export function StudyChecklist({
                                             />
                                           </>
                                         )}
-                                        {!task.completed && (
+                                        {onOpenStopwatch && (
                                           <button
                                             type="button"
-                                            onClick={() => onStartTaskTimer(task.id)}
-                                            aria-label={`Restart timer for '${task.title}'`}
-                                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/25 rounded transition-colors whitespace-nowrap"
+                                            onClick={() => onOpenStopwatch(task.id)}
+                                            aria-label={`Open circular stopwatch for '${task.title}'`}
+                                            title="Open circular stopwatch tab"
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#13192D] hover:text-violet-600 dark:hover:text-violet-300 border border-slate-200 dark:border-[#242B45] rounded transition-colors whitespace-nowrap"
                                           >
-                                            <Play className="w-2.5 h-2.5" aria-hidden="true" />
-                                            <span>Start Again</span>
+                                            <Timer className="w-2.5 h-2.5" aria-hidden="true" />
+                                            <span>Watch</span>
                                           </button>
                                         )}
                                       </div>

@@ -12,6 +12,7 @@ import {
   Play,
   Plus,
   Save,
+  Split,
   Square,
   Target,
   Timer,
@@ -45,6 +46,7 @@ interface FocusStopwatchViewProps {
   onStartTaskTimer: (id: string) => void;
   onPauseTaskFocus: (id: string) => void;
   onResumeTaskFocus: (id: string) => void;
+  onContinueTaskFocus?: (id: string) => void;
   onStopAndSaveTaskTimer?: (id: string, activeSubtaskId?: string) => void;
   onFinishTaskTimer: (id: string, activeSubtaskId?: string) => void;
   onResetTaskTimer: (id: string, mode?: 'watch' | 'time' | 'all') => void;
@@ -90,6 +92,7 @@ export function FocusStopwatchView({
   onStartTaskTimer,
   onPauseTaskFocus,
   onResumeTaskFocus,
+  onContinueTaskFocus,
   onStopAndSaveTaskTimer,
   onFinishTaskTimer,
   onResetTaskTimer,
@@ -231,11 +234,13 @@ export function FocusStopwatchView({
   const isRunning = timing.status === 'running';
   const isPaused = timing.status === 'paused';
   const isFinished = timing.status === 'finished';
+  const isSavedStopped = isFinished && !currentTask.completed;
+  const isCompletedStopped = isFinished && currentTask.completed;
   const isTimerActive = isRunning || isPaused;
   const isOverTarget = Boolean(plannedSec && timing.focusedSec > plannedSec);
 
   const dialScaleSec = plannedSec ?? 3600;
-  const computeRingProgress = (sec: number): number => {
+  const computeFocusedRingProgress = (sec: number): number => {
     if (sec <= 0) return 0;
     if (plannedSec) {
       return Math.min(1, sec / plannedSec);
@@ -243,21 +248,24 @@ export function FocusStopwatchView({
     const mod = sec % dialScaleSec;
     return mod === 0 ? 1 : mod / dialScaleSec;
   };
+  const computeElapsedRingProgress = (sec: number): number => {
+    if (sec <= 0) return 0;
+    const mod = sec % 3600;
+    return mod === 0 ? 1 : mod / 3600;
+  };
 
-  let focusedRatio = computeRingProgress(timing.focusedSec);
+  let focusedRatio = computeFocusedRingProgress(timing.focusedSec);
   if (isRunning && timing.focusedSec > 0 && focusedRatio < 0.015) {
     focusedRatio = 0.015;
   }
-  const elapsedRatio = computeRingProgress(sharedSession.sharedElapsedSec);
+  const elapsedRatio = computeElapsedRingProgress(sharedSession.sharedElapsedSec);
   const focusedHoursCompleted = !plannedSec ? Math.floor(timing.focusedSec / 3600) : 0;
-  const elapsedHoursCompleted = !plannedSec
-    ? Math.floor(sharedSession.sharedElapsedSec / 3600)
-    : 0;
+  const elapsedHoursCompleted = Math.floor(sharedSession.sharedElapsedSec / 3600);
 
   const outerDashOffset = OUTER_CIRCUMFERENCE * (1 - focusedRatio);
   const innerDashOffset = INNER_CIRCUMFERENCE * (1 - elapsedRatio);
 
-  const outerStrokeClass = isFinished
+  const outerStrokeClass = isCompletedStopped
     ? 'stroke-emerald-500'
     : isPaused || isOverTarget
     ? 'stroke-amber-500'
@@ -267,7 +275,7 @@ export function FocusStopwatchView({
     ? 'stroke-amber-500/20'
     : 'stroke-emerald-500/20';
 
-  const sweepDotFillClass = isFinished
+  const sweepDotFillClass = isCompletedStopped
     ? 'fill-emerald-500'
     : isPaused || isOverTarget
     ? 'fill-amber-500'
@@ -294,7 +302,9 @@ export function FocusStopwatchView({
     ? 'Running'
     : isPaused
     ? 'Paused'
-    : isFinished
+    : isSavedStopped
+    ? 'Saved'
+    : isCompletedStopped
     ? 'Finished'
     : currentTask.completed
     ? 'Completed'
@@ -306,6 +316,13 @@ export function FocusStopwatchView({
   const currentSub = currentSubtaskInfo.subtask;
   const focusSplits = currentTask.focusSplits ?? [];
   const totalSplitSec = focusSplits.reduce((acc, s) => acc + s, 0);
+  const hasWatchToReset = Boolean(
+    sharedSession.sharedElapsedSec > 0 ||
+      isTimerActive ||
+      isFinished ||
+      timing.focusedSec > 0 ||
+      timing.elapsedSec > 0
+  );
   const hasAnyLoggedTime = Boolean(
     resolvedDur.actualMinutes !== undefined ||
       currentTask.actualMinutes !== undefined ||
@@ -360,6 +377,8 @@ export function FocusStopwatchView({
                   ? 'text-emerald-700 dark:text-emerald-400'
                   : isPaused
                   ? 'text-amber-700 dark:text-amber-300'
+                  : isSavedStopped
+                  ? 'text-sky-700 dark:text-sky-300'
                   : isFinished || currentTask.completed
                   ? 'text-emerald-700 dark:text-emerald-300'
                   : 'text-slate-500 dark:text-slate-400'
@@ -404,25 +423,28 @@ export function FocusStopwatchView({
           </button>
         </div>
 
-        {/* Active Timer Banner When Viewing Another Task */}
-        {runningOrPausedElsewhere && (
-          <div className="w-full mt-4 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#111629] border border-slate-200 dark:border-[#1E243B] flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-slate-600 dark:text-slate-300 truncate">
-              Active timer running on{' '}
-              <span className="font-semibold text-slate-900 dark:text-white">
-                {normalizeSubject(runningOrPausedElsewhere.subject)}
-              </span>{' '}
-              · {runningOrPausedElsewhere.title}
-            </span>
-            <button
-              type="button"
-              onClick={() => onSelectTask(runningOrPausedElsewhere.id)}
-              className="font-semibold text-violet-600 dark:text-violet-300 hover:underline whitespace-nowrap shrink-0"
-            >
-              Switch to active watch
-            </button>
-          </div>
-        )}
+        {/* Active/Paused Timer Banner When Viewing Another Task */}
+        {runningOrPausedElsewhere && (() => {
+          const isOtherRunning = Boolean(runningOrPausedElsewhere.focusResumedAt);
+          return (
+            <div className="w-full mt-4 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#111629] border border-slate-200 dark:border-[#1E243B] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-600 dark:text-slate-300 truncate">
+                {isOtherRunning ? 'Active timer running on ' : 'Paused timer on '}
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {normalizeSubject(runningOrPausedElsewhere.subject)}
+                </span>{' '}
+                · {runningOrPausedElsewhere.title}
+              </span>
+              <button
+                type="button"
+                onClick={() => onSelectTask(runningOrPausedElsewhere.id)}
+                className="font-semibold text-violet-600 dark:text-violet-300 hover:underline whitespace-nowrap shrink-0"
+              >
+                {isOtherRunning ? 'Switch to active watch' : 'Switch to paused watch'}
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Current Task + Subtask Chooser */}
         <div className="w-full text-center mt-5 max-w-xl">
@@ -659,6 +681,13 @@ export function FocusStopwatchView({
                     ` · Step ${formatLiveTimerClock(currentSplitSec)}`}
                 </>
               )}
+              {plannedSec &&
+                (isTimerActive || currentSplitSec > 0) &&
+                currentSplitSec !== timing.focusedSec && (
+                  <span className="block mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    Step {formatLiveTimerClock(currentSplitSec)}
+                  </span>
+                )}
             </p>
           </div>
         </div>
@@ -670,7 +699,17 @@ export function FocusStopwatchView({
             <span>
               Outer ring: Focused{' '}
               <span className={focusedTextClass}>
-                ({isPaused ? 'Paused' : isRunning ? 'Active' : isFinished ? 'Done' : 'Ready'})
+                (
+                {isPaused
+                  ? 'Paused'
+                  : isRunning
+                  ? 'Active'
+                  : isSavedStopped
+                  ? 'Saved'
+                  : isFinished
+                  ? 'Done'
+                  : 'Ready'}
+                )
               </span>
             </span>
           </span>
@@ -684,9 +723,9 @@ export function FocusStopwatchView({
         </div>
 
         {/* Stopwatch Action Controls */}
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-          {timing.status === 'idle' && (
-            <>
+        <div className="mt-6 w-full flex flex-col items-center gap-2.5">
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {timing.status === 'idle' && (
               <button
                 type="button"
                 onClick={() => onStartTaskTimer(currentTask.id)}
@@ -695,9 +734,197 @@ export function FocusStopwatchView({
                 <Play className="w-4 h-4 text-current" aria-hidden="true" />
                 <span>Start Focus</span>
               </button>
+            )}
+
+            {isRunning && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onPauseTaskFocus(currentTask.id)}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Pause className="w-4 h-4" aria-hidden="true" />
+                  <span>Pause Focus</span>
+                </button>
+                {currentSub && !currentSub.completed ? (
+                  <button
+                    type="button"
+                    onClick={() => handleFinishSubtask(currentSub.id)}
+                    title={`Mark "${currentSub.title}" completed and save its focused time`}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    <span>Finish Subtask</span>
+                  </button>
+                ) : (
+                  currentSplitSec > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onRecordTaskFocusSplit(currentTask.id)}
+                      title="Record a focused split checkpoint without stopping the watch"
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Split className="w-4 h-4" aria-hidden="true" />
+                      <span>Mark Split</span>
+                    </button>
+                  )
+                )}
+                {onStopAndSaveTaskTimer && (
+                  <button
+                    type="button"
+                    data-testid="stopwatch-save-stop"
+                    onClick={() => onStopAndSaveTaskTimer(currentTask.id, currentSub?.id)}
+                    title="Stop timers and save Focused and Elapsed time without marking the task finished"
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-sky-700 dark:text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Save className="w-4 h-4" aria-hidden="true" />
+                    <span>Save &amp; Stop</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onFinishTaskTimer(currentTask.id, currentSub?.id)}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                  <span>Finish Task</span>
+                </button>
+              </>
+            )}
+
+            {isPaused && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onResumeTaskFocus(currentTask.id)}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Play className="w-4 h-4 text-current" aria-hidden="true" />
+                  <span>Resume Focus</span>
+                </button>
+                {currentSub && !currentSub.completed ? (
+                  <button
+                    type="button"
+                    onClick={() => handleFinishSubtask(currentSub.id)}
+                    title={`Mark "${currentSub.title}" completed and save its focused time`}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    <span>Finish Subtask</span>
+                  </button>
+                ) : (
+                  currentSplitSec > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onRecordTaskFocusSplit(currentTask.id)}
+                      title="Record a focused split checkpoint"
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Split className="w-4 h-4" aria-hidden="true" />
+                      <span>Mark Split</span>
+                    </button>
+                  )
+                )}
+                {onStopAndSaveTaskTimer && (
+                  <button
+                    type="button"
+                    data-testid="stopwatch-save-stop"
+                    onClick={() => onStopAndSaveTaskTimer(currentTask.id, currentSub?.id)}
+                    title="Stop timers and save Focused and Elapsed time without marking the task finished"
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-sky-700 dark:text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Save className="w-4 h-4" aria-hidden="true" />
+                    <span>Save &amp; Stop</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onFinishTaskTimer(currentTask.id, currentSub?.id)}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                  <span>Finish Task</span>
+                </button>
+              </>
+            )}
+
+            {isSavedStopped && (
+              <>
+                <button
+                  type="button"
+                  data-testid="stopwatch-continue-focus"
+                  onClick={() => (onContinueTaskFocus ?? onResumeTaskFocus)(currentTask.id)}
+                  title="Continue this session keeping shared Elapsed and prior Focused time"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Play className="w-4 h-4 text-current" aria-hidden="true" />
+                  <span>Continue Focus</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onFinishTaskTimer(currentTask.id, currentSub?.id)}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                  <span>Finish Task</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStartTaskTimer(currentTask.id)}
+                  title="Start a brand new focus clock from 00:00 on this task while keeping logged minutes"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-violet-700 dark:text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Play className="w-4 h-4" aria-hidden="true" />
+                  <span>Start Fresh</span>
+                </button>
+              </>
+            )}
+
+            {isCompletedStopped && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onStartTaskTimer(currentTask.id)}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Play className="w-4 h-4" aria-hidden="true" />
+                  <span>Start Again</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleTask(currentTask.id)}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#151B30] hover:bg-slate-200/70 dark:hover:bg-[#1B223B] border border-slate-200 dark:border-[#242B45] rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Check className="w-4 h-4" aria-hidden="true" />
+                  <span>Reopen Task</span>
+                </button>
+              </>
+            )}
+          </div>
+
+          {(hasWatchToReset || hasAnyLoggedTime || hasAnyProgressToReset) && (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {hasWatchToReset && (
+                <ConfirmDeleteButton
+                  key={`reset-watch-${timing.status}-${currentTask.id}`}
+                  testId="stopwatch-reset-watch"
+                  confirmTestId="stopwatch-reset-watch-confirm"
+                  onConfirm={() => onResetTaskTimer(currentTask.id, 'watch')}
+                  label="Reset Watch"
+                  confirmLabel="Confirm Watch Reset"
+                  ariaLabel="Reset shared Elapsed and Focused watch clocks to 00:00 while keeping logged minutes"
+                  confirmAriaLabel="Confirm reset shared Elapsed and Focused watch clocks to 00:00 while keeping logged minutes"
+                  title="Reset shared Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
+                  icon="timer"
+                  iconClassName="w-4 h-4"
+                  className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-sm font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  confirmClassName="inline-flex items-center justify-center min-h-[42px] px-4 py-2 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  cancelClassName="inline-flex items-center justify-center min-h-[42px] px-3 py-2 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
+                />
+              )}
               {hasAnyLoggedTime && (
                 <ConfirmDeleteButton
-                  key={`del-time-idle-${currentTask.id}`}
+                  key={`del-time-${timing.status}-${currentTask.id}`}
                   testId="stopwatch-delete-time"
                   confirmTestId="stopwatch-delete-time-confirm"
                   onConfirm={() => onResetTaskTimer(currentTask.id, 'time')}
@@ -705,17 +932,17 @@ export function FocusStopwatchView({
                   confirmLabel="Confirm Delete"
                   ariaLabel="Delete recorded time for this task"
                   confirmAriaLabel="Confirm delete recorded time for this task"
-                  title="Delete recorded Focused, Elapsed, Splits, and logged minutes for this task"
+                  title="Delete Focused time, splits, and logged minutes for this task"
                   icon="trash"
                   iconClassName="w-4 h-4"
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                  confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                  cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
+                  className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-sm font-medium text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  confirmClassName="inline-flex items-center justify-center min-h-[42px] px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  cancelClassName="inline-flex items-center justify-center min-h-[42px] px-3 py-2 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
                 />
               )}
               {hasAnyProgressToReset && (
                 <ConfirmDeleteButton
-                  key={`reset-all-idle-${currentTask.id}`}
+                  key={`reset-all-${timing.status}-${currentTask.id}`}
                   testId="stopwatch-reset-all"
                   confirmTestId="stopwatch-reset-all-confirm"
                   onConfirm={() => onResetTaskTimer(currentTask.id, 'all')}
@@ -723,268 +950,15 @@ export function FocusStopwatchView({
                   confirmLabel="Confirm Reset"
                   ariaLabel="Reset everything for this task"
                   confirmAriaLabel="Confirm reset everything for this task"
-                  title="Reset everything: timers, splits, logged time, and completion checkboxes"
+                  title="Reset everything for this task: timers, splits, logged time, and completion checkboxes"
                   icon="rotate"
                   iconClassName="w-4 h-4"
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#151B30] hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300 border border-slate-200 dark:border-[#242B45] rounded-xl transition-colors whitespace-nowrap shrink-0"
-                  confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                  cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
+                  className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#151B30] hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300 border border-slate-200 dark:border-[#242B45] rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  confirmClassName="inline-flex items-center justify-center min-h-[42px] px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  cancelClassName="inline-flex items-center justify-center min-h-[42px] px-3 py-2 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
                 />
               )}
-            </>
-          )}
-
-          {isRunning && (
-            <>
-              <button
-                type="button"
-                onClick={() => onPauseTaskFocus(currentTask.id)}
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
-              >
-                <Pause className="w-4 h-4" aria-hidden="true" />
-                <span>Pause Focus</span>
-              </button>
-              {currentSub && !currentSub.completed && (
-                <button
-                  type="button"
-                  onClick={() => handleFinishSubtask(currentSub.id)}
-                  title={`Mark "${currentSub.title}" completed and save its focused time`}
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                >
-                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                  <span>Finish Subtask</span>
-                </button>
-              )}
-              {onStopAndSaveTaskTimer && (
-                <button
-                  type="button"
-                  data-testid="stopwatch-save-stop"
-                  onClick={() => onStopAndSaveTaskTimer(currentTask.id, currentSub?.id)}
-                  title="Stop timers and save Focused and Elapsed time without marking the task finished"
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-sky-700 dark:text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Save className="w-4 h-4" aria-hidden="true" />
-                  <span>Save &amp; Stop</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onFinishTaskTimer(currentTask.id, currentSub?.id)}
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
-              >
-                <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                <span>Finish Task</span>
-              </button>
-              <ConfirmDeleteButton
-                key={`reset-watch-run-${currentTask.id}`}
-                testId="stopwatch-reset-watch"
-                confirmTestId="stopwatch-reset-watch-confirm"
-                onConfirm={() => onResetTaskTimer(currentTask.id, 'watch')}
-                label="Reset Watch"
-                confirmLabel="Confirm Watch Reset"
-                ariaLabel="Reset watch clocks to 00:00 while keeping logged minutes"
-                confirmAriaLabel="Confirm reset watch clocks to 00:00 while keeping logged minutes"
-                title="Reset Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
-                icon="timer"
-                iconClassName="w-4 h-4"
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
-              />
-              <ConfirmDeleteButton
-                key={`del-time-run-${currentTask.id}`}
-                testId="stopwatch-delete-time"
-                confirmTestId="stopwatch-delete-time-confirm"
-                onConfirm={() => onResetTaskTimer(currentTask.id, 'time')}
-                label="Delete Time"
-                confirmLabel="Confirm Delete"
-                ariaLabel="Delete recorded time for this task"
-                confirmAriaLabel="Confirm delete recorded time for this task"
-                title="Delete Focused time, Elapsed time, splits, and logged minutes without finishing"
-                icon="trash"
-                iconClassName="w-4 h-4"
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
-              />
-              <ConfirmDeleteButton
-                key={`reset-all-run-${currentTask.id}`}
-                testId="stopwatch-reset-all"
-                confirmTestId="stopwatch-reset-all-confirm"
-                onConfirm={() => onResetTaskTimer(currentTask.id, 'all')}
-                label="Reset Everything"
-                confirmLabel="Confirm Reset"
-                ariaLabel="Reset everything for this task"
-                confirmAriaLabel="Confirm reset everything for this task"
-                title="Reset everything: timers, splits, logged time, and completion checkboxes"
-                icon="rotate"
-                iconClassName="w-4 h-4"
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#151B30] hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300 border border-slate-200 dark:border-[#242B45] rounded-xl transition-colors whitespace-nowrap shrink-0"
-                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
-              />
-            </>
-          )}
-
-          {isPaused && (
-            <>
-              <button
-                type="button"
-                onClick={() => onResumeTaskFocus(currentTask.id)}
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-              >
-                <Play className="w-4 h-4 text-current" aria-hidden="true" />
-                <span>Resume Focus</span>
-              </button>
-              {currentSub && !currentSub.completed && (
-                <button
-                  type="button"
-                  onClick={() => handleFinishSubtask(currentSub.id)}
-                  title={`Mark "${currentSub.title}" completed and save its focused time`}
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                >
-                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                  <span>Finish Subtask</span>
-                </button>
-              )}
-              {onStopAndSaveTaskTimer && (
-                <button
-                  type="button"
-                  data-testid="stopwatch-save-stop"
-                  onClick={() => onStopAndSaveTaskTimer(currentTask.id, currentSub?.id)}
-                  title="Stop timers and save Focused and Elapsed time without marking the task finished"
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-sky-700 dark:text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Save className="w-4 h-4" aria-hidden="true" />
-                  <span>Save &amp; Stop</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onFinishTaskTimer(currentTask.id, currentSub?.id)}
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
-              >
-                <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                <span>Finish Task</span>
-              </button>
-              <ConfirmDeleteButton
-                key={`reset-watch-paused-${currentTask.id}`}
-                testId="stopwatch-reset-watch"
-                confirmTestId="stopwatch-reset-watch-confirm"
-                onConfirm={() => onResetTaskTimer(currentTask.id, 'watch')}
-                label="Reset Watch"
-                confirmLabel="Confirm Watch Reset"
-                ariaLabel="Reset watch clocks to 00:00 while keeping logged minutes"
-                confirmAriaLabel="Confirm reset watch clocks to 00:00 while keeping logged minutes"
-                title="Reset Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
-                icon="timer"
-                iconClassName="w-4 h-4"
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
-              />
-              <ConfirmDeleteButton
-                key={`del-time-paused-${currentTask.id}`}
-                testId="stopwatch-delete-time"
-                confirmTestId="stopwatch-delete-time-confirm"
-                onConfirm={() => onResetTaskTimer(currentTask.id, 'time')}
-                label="Delete Time"
-                confirmLabel="Confirm Delete"
-                ariaLabel="Delete recorded time for this task"
-                confirmAriaLabel="Confirm delete recorded time for this task"
-                title="Delete Focused time, Elapsed time, splits, and logged minutes without finishing"
-                icon="trash"
-                iconClassName="w-4 h-4"
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
-              />
-              <ConfirmDeleteButton
-                key={`reset-all-paused-${currentTask.id}`}
-                testId="stopwatch-reset-all"
-                confirmTestId="stopwatch-reset-all-confirm"
-                onConfirm={() => onResetTaskTimer(currentTask.id, 'all')}
-                label="Reset Everything"
-                confirmLabel="Confirm Reset"
-                ariaLabel="Reset everything for this task"
-                confirmAriaLabel="Confirm reset everything for this task"
-                title="Reset everything: timers, splits, logged time, and completion checkboxes"
-                icon="rotate"
-                iconClassName="w-4 h-4"
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#151B30] hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300 border border-slate-200 dark:border-[#242B45] rounded-xl transition-colors whitespace-nowrap shrink-0"
-                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
-              />
-            </>
-          )}
-
-          {isFinished && (
-            <>
-              <button
-                type="button"
-                onClick={() => onStartTaskTimer(currentTask.id)}
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-              >
-                <Play className="w-4 h-4" aria-hidden="true" />
-                <span>Start Again</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleTask(currentTask.id)}
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#151B30] hover:bg-slate-200/70 dark:hover:bg-[#1B223B] border border-slate-200 dark:border-[#242B45] rounded-xl transition-colors whitespace-nowrap shrink-0"
-              >
-                <Check className="w-4 h-4" aria-hidden="true" />
-                <span>{currentTask.completed ? 'Reopen Task' : 'Mark Completed'}</span>
-              </button>
-              <ConfirmDeleteButton
-                key={`reset-watch-fin-${currentTask.id}`}
-                testId="stopwatch-reset-watch"
-                confirmTestId="stopwatch-reset-watch-confirm"
-                onConfirm={() => onResetTaskTimer(currentTask.id, 'watch')}
-                label="Reset Watch"
-                confirmLabel="Confirm Watch Reset"
-                ariaLabel="Reset watch clocks to 00:00 while keeping logged minutes"
-                confirmAriaLabel="Confirm reset watch clocks to 00:00 while keeping logged minutes"
-                title="Reset Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
-                icon="timer"
-                iconClassName="w-4 h-4"
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
-              />
-              <ConfirmDeleteButton
-                key={`del-time-fin-${currentTask.id}`}
-                testId="stopwatch-delete-time"
-                confirmTestId="stopwatch-delete-time-confirm"
-                onConfirm={() => onResetTaskTimer(currentTask.id, 'time')}
-                label="Delete Time"
-                confirmLabel="Confirm Delete"
-                ariaLabel="Delete recorded time for this task"
-                confirmAriaLabel="Confirm delete recorded time for this task"
-                title="Delete recorded Focused, Elapsed, Splits, and logged minutes"
-                icon="trash"
-                iconClassName="w-4 h-4"
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
-              />
-              <ConfirmDeleteButton
-                key={`reset-all-fin-${currentTask.id}`}
-                testId="stopwatch-reset-all"
-                confirmTestId="stopwatch-reset-all-confirm"
-                onConfirm={() => onResetTaskTimer(currentTask.id, 'all')}
-                label="Reset Everything"
-                confirmLabel="Confirm Reset"
-                ariaLabel="Reset everything for this task"
-                confirmAriaLabel="Confirm reset everything for this task"
-                title="Reset everything: timers, splits, logged time, and completion checkboxes"
-                icon="rotate"
-                iconClassName="w-4 h-4"
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#151B30] hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300 border border-slate-200 dark:border-[#242B45] rounded-xl transition-colors whitespace-nowrap shrink-0"
-                confirmClassName="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                cancelClassName="inline-flex items-center justify-center min-h-[44px] px-3 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
-              />
-            </>
+            </div>
           )}
         </div>
 
@@ -1380,10 +1354,8 @@ export function FocusStopwatchView({
                   <ul className="mt-1.5 space-y-1">
                     {subjectTasks.map((t) => {
                       const isSelected = t.id === currentTask.id;
-                      const tTiming = computeStudyTaskTimings(
-                        t,
-                        Math.max(nowMs, t.timerStartedAt ?? 0, t.focusResumedAt ?? 0)
-                      );
+                      const tTiming = computeStudyTaskTimings(t, safeNowMs);
+                      const tLoggedMin = resolveTaskDuration(t).actualMinutes;
                       const tSubs = (t.subtasks ?? []).filter((s) => !s.cancelled);
                       const tSubsDone = tSubs.filter((s) => s.completed).length;
 
@@ -1428,8 +1400,18 @@ export function FocusStopwatchView({
                                 <span className="text-amber-600 dark:text-amber-400">
                                   {formatLiveTimerClock(tTiming.focusedSec)} paused
                                 </span>
+                              ) : tTiming.status === 'finished' && !t.completed ? (
+                                <span className="text-sky-600 dark:text-sky-400">
+                                  {formatLiveTimerClock(tTiming.focusedSec)} saved
+                                </span>
                               ) : t.completed ? (
-                                <span className="text-emerald-600 dark:text-emerald-400">Done</span>
+                                <span className="text-emerald-600 dark:text-emerald-400">
+                                  Done{tLoggedMin !== undefined ? ` · ${tLoggedMin}m` : ''}
+                                </span>
+                              ) : tLoggedMin !== undefined ? (
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  {tLoggedMin}m logged
+                                </span>
                               ) : (
                                 <span className="text-slate-400 dark:text-slate-500">Ready</span>
                               )}
