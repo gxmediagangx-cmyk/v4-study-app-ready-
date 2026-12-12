@@ -314,6 +314,13 @@ export function FocusStopwatchView({
   const activeSubtasks = subtasks.filter((s) => !s.cancelled);
   const cancelledSubtasksCount = subtasks.length - activeSubtasks.length;
   const currentSub = currentSubtaskInfo.subtask;
+  const subtaskPlannedMinutes =
+    currentSub?.plannedMinutes && currentSub.plannedMinutes > 0
+      ? currentSub.plannedMinutes
+      : null;
+  const subtaskPlannedSec = subtaskPlannedMinutes
+    ? Math.round(subtaskPlannedMinutes * 60)
+    : null;
   const focusSplits = currentTask.focusSplits ?? [];
   const totalSplitSec = focusSplits.reduce((acc, s) => acc + s, 0);
   const hasWatchToReset = Boolean(
@@ -659,36 +666,60 @@ export function FocusStopwatchView({
               </span>
             </div>
 
-            <p className="mt-2 font-mono text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {plannedSec ? (
-                timing.focusedSec <= plannedSec ? (
-                  <>
-                    Goal {resolvedDur.plannedMinutes}m ·{' '}
-                    {formatSavedStudyDuration(Math.max(0, plannedSec - timing.focusedSec))} left
-                  </>
+            <div className="mt-2 max-w-[215px] sm:max-w-[245px] space-y-0.5 font-mono tabular-nums leading-tight">
+              <p
+                data-testid="stopwatch-task-goal"
+                className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400"
+              >
+                {plannedSec ? (
+                  timing.focusedSec <= plannedSec ? (
+                    <>
+                      Task {resolvedDur.plannedMinutes}m ·{' '}
+                      {formatSavedStudyDuration(Math.max(0, plannedSec - timing.focusedSec))} left
+                    </>
+                  ) : (
+                    <span className="text-amber-700 dark:text-amber-400 font-medium">
+                      Task {resolvedDur.plannedMinutes}m · +
+                      {formatSavedStudyDuration(timing.focusedSec - plannedSec)} over
+                    </span>
+                  )
+                ) : focusedHoursCompleted > 0 ? (
+                  `Hour ${focusedHoursCompleted + 1} · Unlimited`
                 ) : (
-                  <span className="text-amber-700 dark:text-amber-400 font-medium">
-                    Goal {resolvedDur.plannedMinutes}m · +
-                    {formatSavedStudyDuration(timing.focusedSec - plannedSec)} over
-                  </span>
-                )
-              ) : (
-                <>
-                  {focusedHoursCompleted > 0
-                    ? `Hour ${focusedHoursCompleted + 1} · Unlimited`
-                    : 'Unlimited'}
-                  {(isTimerActive || currentSplitSec > 0) &&
-                    ` · Step ${formatLiveTimerClock(currentSplitSec)}`}
-                </>
-              )}
-              {plannedSec &&
-                (isTimerActive || currentSplitSec > 0) &&
-                currentSplitSec !== timing.focusedSec && (
-                  <span className="block mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                    Step {formatLiveTimerClock(currentSplitSec)}
-                  </span>
+                  'Unlimited'
                 )}
-            </p>
+              </p>
+
+              {(subtaskPlannedSec ||
+                ((isTimerActive || currentSplitSec > 0) &&
+                  currentSplitSec !== timing.focusedSec)) && (
+                <p
+                  data-testid="stopwatch-step-goal"
+                  className={`text-[10px] sm:text-[11px] ${
+                    subtaskPlannedSec && currentSplitSec > subtaskPlannedSec
+                      ? 'text-amber-700 dark:text-amber-400 font-medium'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {subtaskPlannedSec ? (
+                    currentSplitSec <= subtaskPlannedSec ? (
+                      <>
+                        Step {formatLiveTimerClock(currentSplitSec)} / {subtaskPlannedMinutes}m ·{' '}
+                        {formatSavedStudyDuration(Math.max(0, subtaskPlannedSec - currentSplitSec))}{' '}
+                        left
+                      </>
+                    ) : (
+                      <>
+                        Step {formatLiveTimerClock(currentSplitSec)} / {subtaskPlannedMinutes}m · +
+                        {formatSavedStudyDuration(currentSplitSec - subtaskPlannedSec)} over
+                      </>
+                    )
+                  ) : (
+                    <>Step {formatLiveTimerClock(currentSplitSec)}</>
+                  )}
+                </p>
+              )}
+            </div>
           </div>
         </div>
 

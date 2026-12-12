@@ -102,7 +102,7 @@
         },
         "studyTasks": {
           "type": "array",
-          "description": "Bounded list of up to 50 daily study tasks, each with optional subject (<= 48 chars), optional isBonus bool, optional plannedMinutes/actualMinutes (>0..1440, decimals allowed e.g. 4.5), optional dual-timer integers (timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits), and up to 20 subtasks (with optional cancelled/isBonus bools and optional plannedMinutes/actualMinutes >0..1440)."
+          "description": "Bounded list of up to 50 daily study tasks, each with optional subject (<= 48 chars), optional isBonus bool, optional plannedMinutes/actualMinutes (>0..1440, decimals allowed e.g. 4.5), optional dual-timer integers (timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits up to 100), and up to 100 subtasks (with optional cancelled/isBonus bools and optional plannedMinutes/actualMinutes >0..1440)."
         },
         "prayers": {
           "type": "object",
@@ -303,7 +303,7 @@
         },
         "steps": {
           "type": "array",
-          "description": "Bounded list of 1 to 20 ordered subtask titles."
+          "description": "Bounded list of 1 to 100 ordered subtask titles."
         },
         "stepPlannedMinutes": {
           "type": "array",
@@ -647,11 +647,11 @@
         },
         "loggedMinutes": {
           "type": "number",
-          "description": "Logged minutes saved or summed for this event (0..28800)."
+          "description": "Logged minutes saved or summed for this event (0..144000)."
         },
         "splits": {
           "type": "array",
-          "description": "Bounded list of up to 20 session split durations in seconds."
+          "description": "Bounded list of up to 100 session split durations in seconds."
         },
         "createdAt": {
           "type": "string",

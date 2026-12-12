@@ -103,13 +103,13 @@ service cloud.firestore {
 
     function isValidStudySubtasksList(subtasks) {
       return subtasks is list
-        && subtasks.size() <= 20
+        && subtasks.size() <= 100
         && (subtasks.size() == 0 || isValidSubtaskMap(subtasks[0]));
     }
 
     function isValidFocusSplitsList(splits) {
       return splits is list
-        && splits.size() <= 20
+        && splits.size() <= 100
         && (
           splits.size() == 0 || (
             splits[0] is number
@@ -266,7 +266,7 @@ service cloud.firestore {
     function isValidTemplateStepsList(steps) {
       return steps is list
         && steps.size() >= 1
-        && steps.size() <= 20
+        && steps.size() <= 100
         && steps[0] is string
         && steps[0].size() >= 1
         && steps[0].size() <= 200;
@@ -274,7 +274,7 @@ service cloud.firestore {
 
     function isValidTemplateStepMinutesList(minutes, stepsCount) {
       return minutes is list
-        && minutes.size() <= 20
+        && minutes.size() <= 100
         && (
           minutes.size() == 0 || (
             minutes.size() == stepsCount
@@ -406,7 +406,7 @@ service cloud.firestore {
         && data.elapsedSec is number && data.elapsedSec >= 0 && data.elapsedSec <= 604800
         && data.elapsedSec >= data.focusedSec
         && data.splitSec is number && data.splitSec >= 0 && data.splitSec <= 604800
-        && data.loggedMinutes is number && data.loggedMinutes >= 0 && data.loggedMinutes <= 28800
+        && data.loggedMinutes is number && data.loggedMinutes >= 0 && data.loggedMinutes <= 144000
         && isValidFocusSplitsList(data.splits)
         && data.createdAt is timestamp;
     }

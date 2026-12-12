@@ -258,7 +258,7 @@ test('sanitizeDailyState enforces blueprint volumetric limits and backward-compa
     completed: false,
     subject: 'S'.repeat(80),
     plannedMinutes: 5000,
-    subtasks: Array.from({ length: 30 }, (__, j) => ({
+    subtasks: Array.from({ length: LIMITS.MAX_SUBTASKS + 10 }, (__, j) => ({
       id: `sub-${j}`,
       title: 'B'.repeat(250),
       completed: j === 0,

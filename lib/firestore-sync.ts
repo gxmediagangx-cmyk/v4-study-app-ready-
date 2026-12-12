@@ -488,14 +488,14 @@ async function diagnoseDailyStateRuleIssues(
       if (t0.timerFinishedAt !== undefined && !isNumInRange(t0.timerFinishedAt, 1, 9999999999999)) issues.push(`tasks[0].timerFinishedAt=${String(t0.timerFinishedAt)}`);
       if (t0.focusCheckpointSec !== undefined && !isNumInRange(t0.focusCheckpointSec, 0, 604800)) issues.push(`tasks[0].focusCheckpointSec=${String(t0.focusCheckpointSec)}`);
       if (t0.focusSplits !== undefined) {
-        if (!Array.isArray(t0.focusSplits) || t0.focusSplits.length > 20) {
+        if (!Array.isArray(t0.focusSplits) || t0.focusSplits.length > LIMITS.MAX_FOCUS_SPLITS) {
           issues.push(`tasks[0].focusSplits len`);
         } else if (t0.focusSplits.length > 0 && !isNumInRange(t0.focusSplits[0], 0, 604800)) {
           issues.push(`tasks[0].focusSplits[0]=${String(t0.focusSplits[0])}`);
         }
       }
       if (Array.isArray(t0.subtasks)) {
-        if (t0.subtasks.length > 20) issues.push(`tasks[0].subtasks.length=${t0.subtasks.length}>20`);
+        if (t0.subtasks.length > LIMITS.MAX_SUBTASKS) issues.push(`tasks[0].subtasks.length=${t0.subtasks.length}>${LIMITS.MAX_SUBTASKS}`);
         const s0 = t0.subtasks[0];
         if (s0) {
           checkMapKeys('subtasks[0]', s0, ['id', 'title', 'completed'], [
