@@ -86,25 +86,25 @@ service cloud.firestore {
         && isValidHabitMap(s.calledFriend);
     }
 
+    function isValidSubtaskMap(sub) {
+      return sub is map
+        && sub.keys().hasAll(['id', 'title', 'completed'])
+        && sub.keys().hasOnly([
+          'id', 'title', 'completed', 'cancelled', 'isBonus', 'plannedMinutes', 'actualMinutes'
+        ])
+        && sub.id is string && sub.id.size() >= 1 && sub.id.size() <= 64
+        && sub.title is string && sub.title.size() >= 1 && sub.title.size() <= 200
+        && sub.completed is bool
+        && (!('cancelled' in sub) || sub.cancelled is bool)
+        && (!('isBonus' in sub) || sub.isBonus is bool)
+        && (!('plannedMinutes' in sub) || (sub.plannedMinutes is number && sub.plannedMinutes > 0 && sub.plannedMinutes <= 1440))
+        && (!('actualMinutes' in sub) || (sub.actualMinutes is number && sub.actualMinutes > 0 && sub.actualMinutes <= 1440));
+    }
+
     function isValidStudySubtasksList(subtasks) {
       return subtasks is list
         && subtasks.size() <= 20
-        && (
-          subtasks.size() == 0 || (
-            subtasks[0] is map
-            && subtasks[0].keys().hasAll(['id', 'title', 'completed'])
-            && subtasks[0].keys().hasOnly([
-              'id', 'title', 'completed', 'cancelled', 'isBonus', 'plannedMinutes', 'actualMinutes'
-            ])
-            && subtasks[0].id is string && subtasks[0].id.size() >= 1 && subtasks[0].id.size() <= 64
-            && subtasks[0].title is string && subtasks[0].title.size() >= 1 && subtasks[0].title.size() <= 200
-            && subtasks[0].completed is bool
-            && (!subtasks[0].keys().hasAny(['cancelled']) || subtasks[0].cancelled is bool)
-            && (!subtasks[0].keys().hasAny(['isBonus']) || subtasks[0].isBonus is bool)
-            && (!subtasks[0].keys().hasAny(['plannedMinutes']) || (subtasks[0].plannedMinutes is number && subtasks[0].plannedMinutes > 0 && subtasks[0].plannedMinutes <= 1440))
-            && (!subtasks[0].keys().hasAny(['actualMinutes']) || (subtasks[0].actualMinutes is number && subtasks[0].actualMinutes > 0 && subtasks[0].actualMinutes <= 1440))
-          )
-        );
+        && (subtasks.size() == 0 || isValidSubtaskMap(subtasks[0]));
     }
 
     function isValidFocusSplitsList(splits) {
@@ -119,34 +119,35 @@ service cloud.firestore {
         );
     }
 
+    function isValidTaskMap(task) {
+      return task is map
+        && task.keys().hasAll(['id', 'title', 'completed'])
+        && task.keys().hasOnly([
+          'id', 'title', 'completed', 'subject', 'subtasks', 'isBonus',
+          'plannedMinutes', 'actualMinutes',
+          'timerStartedAt', 'focusAccumulatedSec', 'focusResumedAt',
+          'timerFinishedAt', 'focusCheckpointSec', 'focusSplits'
+        ])
+        && task.id is string && task.id.size() >= 1 && task.id.size() <= 64
+        && task.title is string && task.title.size() >= 1 && task.title.size() <= 200
+        && task.completed is bool
+        && (!('subject' in task) || (task.subject is string && task.subject.size() <= 48))
+        && (!('subtasks' in task) || isValidStudySubtasksList(task.subtasks))
+        && (!('isBonus' in task) || task.isBonus is bool)
+        && (!('plannedMinutes' in task) || (task.plannedMinutes is number && task.plannedMinutes > 0 && task.plannedMinutes <= 1440))
+        && (!('actualMinutes' in task) || (task.actualMinutes is number && task.actualMinutes > 0 && task.actualMinutes <= 1440))
+        && (!('timerStartedAt' in task) || (task.timerStartedAt is number && task.timerStartedAt >= 1 && task.timerStartedAt <= 9999999999999))
+        && (!('focusAccumulatedSec' in task) || (task.focusAccumulatedSec is number && task.focusAccumulatedSec >= 0 && task.focusAccumulatedSec <= 604800))
+        && (!('focusResumedAt' in task) || (task.focusResumedAt is number && task.focusResumedAt >= 1 && task.focusResumedAt <= 9999999999999))
+        && (!('timerFinishedAt' in task) || (task.timerFinishedAt is number && task.timerFinishedAt >= 1 && task.timerFinishedAt <= 9999999999999))
+        && (!('focusCheckpointSec' in task) || (task.focusCheckpointSec is number && task.focusCheckpointSec >= 0 && task.focusCheckpointSec <= 604800))
+        && (!('focusSplits' in task) || isValidFocusSplitsList(task.focusSplits));
+    }
+
     function isValidStudyTasksList(tasks) {
       return tasks is list
         && tasks.size() <= 50
-        && (
-          tasks.size() == 0 || (
-            tasks[0] is map
-            && tasks[0].keys().hasAll(['id', 'title', 'completed'])
-            && tasks[0].keys().hasOnly([
-              'id', 'title', 'completed', 'subject', 'subtasks', 'isBonus', 'plannedMinutes', 'actualMinutes',
-              'timerStartedAt', 'focusAccumulatedSec', 'focusResumedAt', 'timerFinishedAt',
-              'focusCheckpointSec', 'focusSplits'
-            ])
-            && tasks[0].id is string && tasks[0].id.size() >= 1 && tasks[0].id.size() <= 64
-            && tasks[0].title is string && tasks[0].title.size() >= 1 && tasks[0].title.size() <= 200
-            && tasks[0].completed is bool
-            && (!tasks[0].keys().hasAny(['subject']) || (tasks[0].subject is string && tasks[0].subject.size() <= 48))
-            && (!tasks[0].keys().hasAny(['subtasks']) || isValidStudySubtasksList(tasks[0].subtasks))
-            && (!tasks[0].keys().hasAny(['isBonus']) || tasks[0].isBonus is bool)
-            && (!tasks[0].keys().hasAny(['plannedMinutes']) || (tasks[0].plannedMinutes is number && tasks[0].plannedMinutes > 0 && tasks[0].plannedMinutes <= 1440))
-            && (!tasks[0].keys().hasAny(['actualMinutes']) || (tasks[0].actualMinutes is number && tasks[0].actualMinutes > 0 && tasks[0].actualMinutes <= 1440))
-            && (!tasks[0].keys().hasAny(['timerStartedAt']) || (tasks[0].timerStartedAt is number && tasks[0].timerStartedAt >= 1 && tasks[0].timerStartedAt <= 9999999999999))
-            && (!tasks[0].keys().hasAny(['focusAccumulatedSec']) || (tasks[0].focusAccumulatedSec is number && tasks[0].focusAccumulatedSec >= 0 && tasks[0].focusAccumulatedSec <= 604800))
-            && (!tasks[0].keys().hasAny(['focusResumedAt']) || (tasks[0].focusResumedAt is number && tasks[0].focusResumedAt >= 1 && tasks[0].focusResumedAt <= 9999999999999))
-            && (!tasks[0].keys().hasAny(['timerFinishedAt']) || (tasks[0].timerFinishedAt is number && tasks[0].timerFinishedAt >= 1 && tasks[0].timerFinishedAt <= 9999999999999))
-            && (!tasks[0].keys().hasAny(['focusCheckpointSec']) || (tasks[0].focusCheckpointSec is number && tasks[0].focusCheckpointSec >= 0 && tasks[0].focusCheckpointSec <= 604800))
-            && (!tasks[0].keys().hasAny(['focusSplits']) || isValidFocusSplitsList(tasks[0].focusSplits))
-          )
-        );
+        && (tasks.size() == 0 || isValidTaskMap(tasks[0]));
     }
 
     function isValidUserProfile(data, userId) {
@@ -348,8 +349,8 @@ service cloud.firestore {
         && data.avoidRepeat is string && data.avoidRepeat.size() <= 20000
         && (data.mistake.size() >= 1 || data.lesson.size() >= 1 || data.avoidRepeat.size() >= 1)
         && data.resolved is bool
-        && data.createdAtMs is int && data.createdAtMs >= 1 && data.createdAtMs <= 9999999999999
-        && data.updatedAtMs is int && data.updatedAtMs >= data.createdAtMs && data.updatedAtMs <= 9999999999999
+        && data.createdAtMs is number && data.createdAtMs >= 1 && data.createdAtMs <= 9999999999999
+        && data.updatedAtMs is number && data.updatedAtMs >= data.createdAtMs && data.updatedAtMs <= 9999999999999
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -376,8 +377,8 @@ service cloud.firestore {
         && data.endTime is string && (data.endTime == '' || data.endTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
         && data.fromCalendar is bool
         && data.sourceCalendarEventId is string && data.sourceCalendarEventId.size() <= 64
-        && data.createdAtMs is int && data.createdAtMs >= 1 && data.createdAtMs <= 9999999999999
-        && data.updatedAtMs is int && data.updatedAtMs >= data.createdAtMs && data.updatedAtMs <= 9999999999999
+        && data.createdAtMs is number && data.createdAtMs >= 1 && data.createdAtMs <= 9999999999999
+        && data.updatedAtMs is number && data.updatedAtMs >= data.createdAtMs && data.updatedAtMs <= 9999999999999
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

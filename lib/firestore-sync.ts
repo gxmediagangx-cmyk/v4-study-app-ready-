@@ -540,7 +540,7 @@ async function diagnoseDailyStateRuleIssues(
   const t0 = payload.studyTasks[0];
   const s0 = t0?.subtasks?.[0];
   const t0Vals = t0
-    ? `t0={started:${String(t0.timerStartedAt)},acc:${String(t0.focusAccumulatedSec)},resumed:${String(t0.focusResumedAt)},finished:${String(t0.timerFinishedAt)},ckpt:${String(t0.focusCheckpointSec)},splits:${Array.isArray(t0.focusSplits) ? t0.focusSplits.length : '-'}}`
+    ? `t0={started:${String(t0.timerStartedAt)},acc:${String(t0.focusAccumulatedSec)},resumed:${String(t0.focusResumedAt)},finished:${String(t0.timerFinishedAt)},ckpt:${String(t0.focusCheckpointSec)},splits:${Array.isArray(t0.focusSplits) ? `${t0.focusSplits.length}(s0=${String(t0.focusSplits[0])})` : '-'}}`
     : 't0=none';
   const s0Vals = s0
     ? `s0={planned:${String(s0.plannedMinutes)},actual:${String(s0.actualMinutes)}}`
