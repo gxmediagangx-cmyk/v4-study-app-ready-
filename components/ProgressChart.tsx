@@ -562,12 +562,6 @@ export function ProgressChart({
                 Base Plan %
               </span>
             )}
-            {metric === 'subtasks' && (
-              <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium">
-                <span className="w-3 border-t-2 border-dashed border-amber-500" aria-hidden="true" />
-                Skipped %
-              </span>
-            )}
           </div>
         )}
 
@@ -925,36 +919,6 @@ export function ProgressChart({
                           strokeWidth="1.2"
                         />
                       </g>
-                    ) : null
-                  )}
-
-                {/* Secondary Amber Skipped % Curve when viewing Subtasks */}
-                {metric === 'subtasks' && points.length >= 2 && (
-                  <polyline
-                    fill="none"
-                    stroke="#F59E0B"
-                    strokeWidth="2"
-                    strokeDasharray="4 4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points={points
-                      .map((pt) => `${pt.x.toFixed(1)},${pt.skippedY.toFixed(1)}`)
-                      .join(' ')}
-                  />
-                )}
-                {metric === 'subtasks' &&
-                  points.map((pt) =>
-                    pt.subtaskStats.total > 0 ? (
-                      <circle
-                        key={`skip-${pt.rec.id}`}
-                        cx={pt.x}
-                        cy={pt.skippedY}
-                        r={3.2}
-                        fill="#F59E0B"
-                        stroke="#FFFFFF"
-                        strokeWidth="1.2"
-                        className="pointer-events-none"
-                      />
                     ) : null
                   )}
 

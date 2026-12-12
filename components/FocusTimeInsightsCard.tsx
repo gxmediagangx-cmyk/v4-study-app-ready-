@@ -10,6 +10,22 @@ import {
 } from '@/lib/daily-tracker';
 
 type RangeMode = '7' | '14' | '30' | 'all';
+type ChartShapeMode = 'bars' | 'points' | 'origin' | 'smooth';
+
+const FOCUS_SHAPE_KEY = 'ruvo_focus_insights_chart_shape';
+
+function buildSmoothCurvePath(pts: Array<{ x: number; y: number }>): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const midX = (p0.x + p1.x) / 2;
+    d += ` C ${midX.toFixed(1)} ${p0.y.toFixed(1)}, ${midX.toFixed(1)} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+  }
+  return d;
+}
 
 interface DailyFocusPoint {
   id: string;
@@ -79,9 +95,9 @@ function formatCompactDuration(sec: number): string {
   const safe = Math.max(0, Math.round(sec));
   if (safe === 0) return '0m';
   return formatSavedStudyDuration(safe)
-    .replace(/\bhr\b/g, 'h')
-    .replace(/\bmin\b/g, 'm')
-    .replace(/\bsec\b/g, 's');
+    .replace(/\s*\bhr\b/g, 'h')
+    .replace(/\s*\bmin\b/g, 'm')
+    .replace(/\s*\bsec\b/g, 's');
 }
 
 export function FocusTimeInsightsCard({
@@ -90,7 +106,28 @@ export function FocusTimeInsightsCard({
 }: FocusTimeInsightsCardProps) {
   const [range, setRange] = useState<RangeMode>('7');
   const [includeToday, setIncludeToday] = useState(true);
+  const [chartShape, setChartShape] = useState<ChartShapeMode>(() => {
+    if (typeof window === 'undefined') return 'bars';
+    try {
+      const saved = window.localStorage.getItem(FOCUS_SHAPE_KEY);
+      if (saved === 'bars' || saved === 'points' || saved === 'origin' || saved === 'smooth') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 'bars';
+  });
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const handleSelectShape = (next: ChartShapeMode) => {
+    setChartShape(next);
+    try {
+      window.localStorage.setItem(FOCUS_SHAPE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const allPoints = useMemo<DailyFocusPoint[]>(() => {
     const sorted = [...records].sort((a, b) => {
@@ -98,19 +135,23 @@ export function FocusTimeInsightsCard({
       return a.archivedAtMs - b.archivedAtMs;
     });
 
+    const MAX_DAY_SEC = 86_400; // 24 hours max in a single day
+
     const mapped: DailyFocusPoint[] = sorted.map((rec) => {
-      const stats = computeSharedStudySessionStats(rec.studyTasks ?? []);
-      const elapsedSec = Math.max(stats.sharedElapsedSec, stats.totalFocusedSec);
-      const gapSec = Math.max(0, elapsedSec - stats.totalFocusedSec);
+      const refNowMs = rec.archivedAtMs > 0 ? rec.archivedAtMs : undefined;
+      const stats = computeSharedStudySessionStats(rec.studyTasks ?? [], refNowMs);
+      const focusedSec = Math.min(MAX_DAY_SEC, Math.max(0, stats.totalFocusedSec));
+      const elapsedSec = Math.min(MAX_DAY_SEC, Math.max(stats.sharedElapsedSec, focusedSec));
+      const gapSec = Math.max(0, elapsedSec - focusedSec);
       const focusPct =
         elapsedSec > 0
-          ? Math.min(100, Math.round((stats.totalFocusedSec / elapsedSec) * 100))
+          ? Math.min(100, Math.round((focusedSec / elapsedSec) * 100))
           : null;
       return {
         id: rec.id,
         dateKey: rec.dateKey,
         dayLabel: rec.dayLabel,
-        focusedSec: stats.totalFocusedSec,
+        focusedSec,
         elapsedSec,
         gapSec,
         focusPct,
@@ -121,17 +162,18 @@ export function FocusTimeInsightsCard({
     if (includeToday) {
       const todayStats = computeSharedStudySessionStats(dailyState.studyTasks ?? []);
       if (todayStats.totalFocusedSec > 0 || todayStats.sharedElapsedSec > 0 || mapped.length > 0) {
-        const elapsedSec = Math.max(todayStats.sharedElapsedSec, todayStats.totalFocusedSec);
-        const gapSec = Math.max(0, elapsedSec - todayStats.totalFocusedSec);
+        const focusedSec = Math.min(MAX_DAY_SEC, Math.max(0, todayStats.totalFocusedSec));
+        const elapsedSec = Math.min(MAX_DAY_SEC, Math.max(todayStats.sharedElapsedSec, focusedSec));
+        const gapSec = Math.max(0, elapsedSec - focusedSec);
         const focusPct =
           elapsedSec > 0
-            ? Math.min(100, Math.round((todayStats.totalFocusedSec / elapsedSec) * 100))
+            ? Math.min(100, Math.round((focusedSec / elapsedSec) * 100))
             : null;
         mapped.push({
           id: '__live_today_focus__',
           dateKey: dailyState.dateKey,
           dayLabel: `${dailyState.dayLabel} (Today)`,
-          focusedSec: todayStats.totalFocusedSec,
+          focusedSec,
           elapsedSec,
           gapSec,
           focusPct,
@@ -300,6 +342,22 @@ export function FocusTimeInsightsCard({
             {includeToday ? 'Today: On' : 'Today: Off'}
           </button>
 
+          <label htmlFor="focus-insights-shape" className="sr-only">
+            Focus insights graph shape
+          </label>
+          <select
+            id="focus-insights-shape"
+            data-testid="focus-insights-shape"
+            value={chartShape}
+            onChange={(e) => handleSelectShape(e.target.value as ChartShapeMode)}
+            className="px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#13182B] border border-slate-200 dark:border-[#242B45] rounded-md focus:outline-none focus:border-violet-500"
+          >
+            <option value="bars">Shape: Bars</option>
+            <option value="points">Shape: Points</option>
+            <option value="origin">Shape: From 0</option>
+            <option value="smooth">Shape: Smooth</option>
+          </select>
+
           <label htmlFor="focus-insights-range" className="sr-only">
             Focus insights range
           </label>
@@ -453,105 +511,265 @@ export function FocusTimeInsightsCard({
                 </g>
               ))}
 
+              {/* Render selected shape */}
+              {chartShape !== 'bars' &&
+                (() => {
+                  const n = visiblePoints.length;
+                  const pts = visiblePoints.map((pt, idx) => {
+                    const cx =
+                      chartShape === 'origin'
+                        ? padLeft + ((idx + 1) / Math.max(1, n)) * plotW
+                        : n === 1
+                        ? padLeft + plotW / 2
+                        : padLeft + (idx / (n - 1)) * plotW;
+                    const fy = baseLineY - (pt.focusedSec / maxSec) * plotH;
+                    const ey = baseLineY - (pt.elapsedSec / maxSec) * plotH;
+                    return { ...pt, cx, fy, ey };
+                  });
+
+                  return (
+                    <g data-testid={`focus-shape-${chartShape}`}>
+                      {chartShape === 'origin' && (
+                        <>
+                          <line
+                            x1={padLeft}
+                            y1={padTop - 4}
+                            x2={padLeft}
+                            y2={baseLineY}
+                            className="stroke-slate-400/70 dark:stroke-slate-500/70"
+                            strokeWidth="1.25"
+                          />
+                          <line
+                            x1={padLeft}
+                            y1={baseLineY}
+                            x2={chartWidth - padRight + 4}
+                            y2={baseLineY}
+                            className="stroke-slate-400/70 dark:stroke-slate-500/70"
+                            strokeWidth="1.25"
+                          />
+                        </>
+                      )}
+
+                      {chartShape === 'smooth' ? (
+                        <>
+                          <path
+                            d={buildSmoothCurvePath(pts.map((p) => ({ x: p.cx, y: p.ey })))}
+                            fill="none"
+                            stroke="#38BDF8"
+                            strokeWidth="2.2"
+                            strokeDasharray="4 4"
+                            strokeLinecap="round"
+                          />
+                          <path
+                            d={buildSmoothCurvePath(pts.map((p) => ({ x: p.cx, y: p.fy })))}
+                            fill="none"
+                            stroke="#10B981"
+                            strokeWidth="2.75"
+                            strokeLinecap="round"
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <polyline
+                            fill="none"
+                            stroke="#38BDF8"
+                            strokeWidth="2.2"
+                            strokeDasharray="4 4"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            points={`${chartShape === 'origin' ? `${padLeft.toFixed(1)},${baseLineY.toFixed(1)} ` : ''}${pts
+                              .map((p) => `${p.cx.toFixed(1)},${p.ey.toFixed(1)}`)
+                              .join(' ')}`}
+                          />
+                          <polyline
+                            fill="none"
+                            stroke="#10B981"
+                            strokeWidth="2.75"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            points={`${chartShape === 'origin' ? `${padLeft.toFixed(1)},${baseLineY.toFixed(1)} ` : ''}${pts
+                              .map((p) => `${p.cx.toFixed(1)},${p.fy.toFixed(1)}`)
+                              .join(' ')}`}
+                          />
+                        </>
+                      )}
+
+                      {chartShape === 'origin' && (
+                        <>
+                          <circle
+                            cx={padLeft}
+                            cy={baseLineY}
+                            r="3"
+                            fill="#10B981"
+                            className="stroke-white dark:stroke-[#0D111E]"
+                            strokeWidth="1.2"
+                          />
+                          <text
+                            x={padLeft}
+                            y={baseLineY + 18}
+                            textAnchor="middle"
+                            className="fill-slate-400 dark:fill-slate-500 text-[10px] font-mono"
+                          >
+                            0
+                          </text>
+                        </>
+                      )}
+
+                      {pts.map((pt) => {
+                        const slotW = plotW / Math.max(1, n);
+                        const isSelected = inspectedPoint?.id === pt.id;
+                        const xLabel = pt.isLiveToday ? 'Today' : pt.dateKey.slice(5);
+                        return (
+                          <g
+                            key={pt.id}
+                            onClick={() => setSelectedId(pt.id)}
+                            onMouseEnter={() => setSelectedId(pt.id)}
+                            className="cursor-pointer"
+                          >
+                            <rect
+                              x={pt.cx - slotW / 2}
+                              y={padTop - 8}
+                              width={slotW}
+                              height={plotH + 34}
+                              fill={isSelected ? 'rgba(139,92,246,0.08)' : 'transparent'}
+                              rx="6"
+                            />
+                            <circle
+                              cx={pt.cx}
+                              cy={pt.ey}
+                              r={isSelected ? 4 : 3}
+                              fill="#38BDF8"
+                              className="stroke-white dark:stroke-[#0D111E]"
+                              strokeWidth="1.2"
+                            />
+                            <circle
+                              cx={pt.cx}
+                              cy={pt.fy}
+                              r={isSelected ? 4.5 : 3.5}
+                              fill="#10B981"
+                              className="stroke-white dark:stroke-[#0D111E]"
+                              strokeWidth="1.2"
+                            />
+                            {pt.focusPct !== null && (
+                              <text
+                                x={pt.cx}
+                                y={Math.max(14, Math.min(pt.fy, pt.ey) - 8)}
+                                textAnchor="middle"
+                                className="fill-emerald-600 dark:fill-emerald-400 text-[10px] font-mono font-semibold"
+                              >
+                                {pt.focusPct}%
+                              </text>
+                            )}
+                            <text
+                              x={pt.cx}
+                              y={baseLineY + 18}
+                              textAnchor="middle"
+                              className={`text-[10px] font-mono ${
+                                isSelected
+                                  ? 'fill-slate-900 dark:fill-white font-semibold'
+                                  : 'fill-slate-400 dark:fill-slate-500'
+                              }`}
+                            >
+                              {xLabel}
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </g>
+                  );
+                })()}
+
               {/* Bars */}
-              {visiblePoints.map((pt, idx) => {
-                const slotW = plotW / Math.max(1, visiblePoints.length);
-                const barW = Math.min(52, Math.max(14, slotW * 0.62));
-                const cx = padLeft + slotW * idx + slotW / 2;
-                const x = cx - barW / 2;
-                const elapsedH = pt.elapsedSec > 0 ? Math.max(4, (pt.elapsedSec / maxSec) * plotH) : 0;
-                const focusedH = pt.focusedSec > 0 ? Math.max(4, (pt.focusedSec / maxSec) * plotH) : 0;
-                const elapsedY = baseLineY - elapsedH;
-                const focusedY = baseLineY - focusedH;
-                const isSelected = inspectedPoint?.id === pt.id;
-                const pct = pt.focusPct;
-                const innerFill =
-                  pct === null
-                    ? '#64748B'
-                    : pct >= 75
-                    ? '#10B981'
-                    : pct >= 50
-                    ? '#8B5CF6'
-                    : '#F59E0B';
-                const xLabel = pt.isLiveToday ? 'Today' : pt.dateKey.slice(5);
+              {chartShape === 'bars' &&
+                visiblePoints.map((pt, idx) => {
+                  const slotW = plotW / Math.max(1, visiblePoints.length);
+                  const barW = Math.min(52, Math.max(14, slotW * 0.62));
+                  const cx = padLeft + slotW * idx + slotW / 2;
+                  const x = cx - barW / 2;
+                  const elapsedH = pt.elapsedSec > 0 ? Math.max(4, (pt.elapsedSec / maxSec) * plotH) : 0;
+                  const focusedH = pt.focusedSec > 0 ? Math.max(4, (pt.focusedSec / maxSec) * plotH) : 0;
+                  const elapsedY = baseLineY - elapsedH;
+                  const focusedY = baseLineY - focusedH;
+                  const isSelected = inspectedPoint?.id === pt.id;
+                  const pct = pt.focusPct;
+                  const innerFill =
+                    pct === null
+                      ? '#64748B'
+                      : pct >= 75
+                      ? '#10B981'
+                      : pct >= 50
+                      ? '#8B5CF6'
+                      : '#F59E0B';
+                  const xLabel = pt.isLiveToday ? 'Today' : pt.dateKey.slice(5);
 
-                return (
-                  <g
-                    key={pt.id}
-                    onClick={() => setSelectedId(pt.id)}
-                    onMouseEnter={() => setSelectedId(pt.id)}
-                    className="cursor-pointer"
-                  >
-                    {/* Hit column */}
-                    <rect
-                      x={padLeft + slotW * idx}
-                      y={padTop}
-                      width={slotW}
-                      height={plotH + 24}
-                      fill={isSelected ? 'rgba(139,92,246,0.08)' : 'transparent'}
-                      rx="6"
-                    />
-
-                    {/* Outer Elapsed Bar */}
-                    {elapsedH > 0 && (
+                  return (
+                    <g
+                      key={pt.id}
+                      onClick={() => setSelectedId(pt.id)}
+                      onMouseEnter={() => setSelectedId(pt.id)}
+                      className="cursor-pointer"
+                    >
                       <rect
-                        x={x}
-                        y={elapsedY}
-                        width={barW}
-                        height={elapsedH}
+                        x={padLeft + slotW * idx}
+                        y={padTop}
+                        width={slotW}
+                        height={plotH + 24}
+                        fill={isSelected ? 'rgba(139,92,246,0.08)' : 'transparent'}
                         rx="6"
-                        className="fill-sky-500/25 stroke-sky-400/60"
-                        strokeWidth={isSelected ? '1.8' : '1'}
                       />
-                    )}
-
-                    {/* Inner Focused Bar */}
-                    {focusedH > 0 && (
-                      <rect
-                        x={x + Math.min(3, barW * 0.1)}
-                        y={focusedY}
-                        width={Math.max(4, barW - Math.min(6, barW * 0.2))}
-                        height={focusedH}
-                        rx="4"
-                        fill={innerFill}
-                        fillOpacity={pt.isLiveToday ? 0.9 : 0.95}
-                      />
-                    )}
-
-                    {/* Focus % label above bar */}
-                    {pct !== null && (
+                      {elapsedH > 0 && (
+                        <rect
+                          x={x}
+                          y={elapsedY}
+                          width={barW}
+                          height={elapsedH}
+                          rx="6"
+                          className="fill-sky-500/25 stroke-sky-400/60"
+                          strokeWidth={isSelected ? '1.8' : '1'}
+                        />
+                      )}
+                      {focusedH > 0 && (
+                        <rect
+                          x={x + Math.min(3, barW * 0.1)}
+                          y={focusedY}
+                          width={Math.max(4, barW - Math.min(6, barW * 0.2))}
+                          height={focusedH}
+                          rx="4"
+                          fill={innerFill}
+                          fillOpacity={pt.isLiveToday ? 0.9 : 0.95}
+                        />
+                      )}
+                      {pct !== null && (
+                        <text
+                          x={cx}
+                          y={Math.max(14, (elapsedH > 0 ? elapsedY : focusedY) - 6)}
+                          textAnchor="middle"
+                          className={`text-[10px] font-mono font-semibold ${
+                            pct >= 75
+                              ? 'fill-emerald-600 dark:fill-emerald-400'
+                              : pct >= 50
+                              ? 'fill-violet-600 dark:fill-violet-400'
+                              : 'fill-amber-600 dark:fill-amber-400'
+                          }`}
+                        >
+                          {pct}%
+                        </text>
+                      )}
                       <text
                         x={cx}
-                        y={Math.max(14, (elapsedH > 0 ? elapsedY : focusedY) - 6)}
+                        y={baseLineY + 18}
                         textAnchor="middle"
-                        className={`text-[10px] font-mono font-semibold ${
-                          pct >= 75
-                            ? 'fill-emerald-600 dark:fill-emerald-400'
-                            : pct >= 50
-                            ? 'fill-violet-600 dark:fill-violet-400'
-                            : 'fill-amber-600 dark:fill-amber-400'
+                        className={`text-[10px] font-mono ${
+                          isSelected
+                            ? 'fill-slate-900 dark:fill-white font-semibold'
+                            : 'fill-slate-400 dark:fill-slate-500'
                         }`}
                       >
-                        {pct}%
+                        {xLabel}
                       </text>
-                    )}
-
-                    {/* X-axis date */}
-                    <text
-                      x={cx}
-                      y={baseLineY + 18}
-                      textAnchor="middle"
-                      className={`text-[10px] font-mono ${
-                        isSelected
-                          ? 'fill-slate-900 dark:fill-white font-semibold'
-                          : 'fill-slate-400 dark:fill-slate-500'
-                      }`}
-                    >
-                      {xLabel}
-                    </text>
-                  </g>
-                );
-              })}
+                    </g>
+                  );
+                })}
             </svg>
           </div>
 
