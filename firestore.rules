@@ -182,6 +182,13 @@ service cloud.firestore {
           'burgundy-noir', 'dark-teal', 'espresso-bronze', 'arctic-blue',
           'ember-noir', 'jade-shadow', 'orchid-night', 'rosewood-night',
           'deep-petrol', 'golden-dusk',
+          'championship-gold', 'knockout-crimson', 'venom-emerald', 'cyber-cobalt',
+          'phantom-violet', 'volcanic-blaze', 'arctic-mint', 'tokyo-neon-rose',
+          'titanium-monochrome', 'volt-acid-lime', 'royal-sapphire', 'solar-amber',
+          'synthwave-fuchsia', 'hyper-cyan', 'shadow-indigo', 'molten-magma',
+          'neon-coral', 'electric-mint', 'laser-canary',
+          'sahara-sand', 'tactical-olive', 'nordic-slate',
+          'velvet-ruby', 'antique-bronze', 'imperial-jade', 'astral-lilac',
           'cloud-white', 'warm-paper', 'porcelain-blue', 'sage-linen',
           'rose-blush', 'lilac-haze', 'apricot-cream', 'soft-lemon'
         ]

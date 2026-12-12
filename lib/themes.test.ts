@@ -8,8 +8,11 @@ import {
   getSurfaceTheme,
   isLightSurfaceId,
   LIGHT_SURFACE_IDS,
+  normalizeFontScale,
+  normalizeFontWeight,
   normalizeSurfaceId,
   resolveThemePreferences,
+  resolveTypographyPreferences,
   SURFACE_THEMES,
   toggleModeSurface,
 } from './themes.ts';
@@ -30,9 +33,9 @@ function contrastRatio(hexA: string, hexB: string): number {
   return (bright + 0.05) / (dark + 0.05);
 }
 
-test('SURFACE_THEMES provides the exact 22 curated color themes (14 dark, 8 light) with Obsidian Blue default', () => {
-  assert.equal(SURFACE_THEMES.length, 22);
-  assert.equal(DARK_SURFACE_IDS.length, 14);
+test('SURFACE_THEMES provides all 48 curated color themes (40 dark, 8 light) with Obsidian Blue default', () => {
+  assert.equal(SURFACE_THEMES.length, 48);
+  assert.equal(DARK_SURFACE_IDS.length, 40);
   assert.equal(LIGHT_SURFACE_IDS.length, 8);
   assert.equal(DEFAULT_SURFACE, 'obsidian-blue');
   assert.equal(DEFAULT_DARK_SURFACE, 'obsidian-blue');
@@ -53,6 +56,32 @@ test('SURFACE_THEMES provides the exact 22 curated color themes (14 dark, 8 ligh
     'rosewood-night': { canvas: '#180F14', card: '#291A22', accent: '#DB8299' },
     'deep-petrol': { canvas: '#0B1519', card: '#17262C', accent: '#68B9B5' },
     'golden-dusk': { canvas: '#17140C', card: '#292314', accent: '#D4B15F' },
+    'championship-gold': { canvas: '#0B0B0E', card: '#121217', accent: '#D4B26F' },
+    'knockout-crimson': { canvas: '#0D090B', card: '#161013', accent: '#F43F5E' },
+    'venom-emerald': { canvas: '#080D0B', card: '#0F1714', accent: '#10B981' },
+    'cyber-cobalt': { canvas: '#080C11', card: '#0F151E', accent: '#38BDF8' },
+    'phantom-violet': { canvas: '#0B0811', card: '#14101D', accent: '#A855F7' },
+    'volcanic-blaze': { canvas: '#0E0A08', card: '#17120F', accent: '#F97316' },
+    'arctic-mint': { canvas: '#080D0E', card: '#0F1719', accent: '#14B8A6' },
+    'tokyo-neon-rose': { canvas: '#0D080C', card: '#171015', accent: '#EC4899' },
+    'titanium-monochrome': { canvas: '#09090B', card: '#121215', accent: '#E4E4E7' },
+    'volt-acid-lime': { canvas: '#0A0D07', card: '#12170E', accent: '#A3E635' },
+    'royal-sapphire': { canvas: '#070B14', card: '#0F1728', accent: '#2563EB' },
+    'solar-amber': { canvas: '#0E0B06', card: '#18130A', accent: '#F59E0B' },
+    'synthwave-fuchsia': { canvas: '#0E0712', card: '#180D1F', accent: '#D946EF' },
+    'hyper-cyan': { canvas: '#060D10', card: '#0C181D', accent: '#06B6D4' },
+    'shadow-indigo': { canvas: '#080812', card: '#101020', accent: '#6366F1' },
+    'molten-magma': { canvas: '#0F0808', card: '#190E0E', accent: '#EF4444' },
+    'neon-coral': { canvas: '#0F070A', card: '#1A0D13', accent: '#FF5376' },
+    'electric-mint': { canvas: '#060E0A', card: '#0C1912', accent: '#0DF2A9' },
+    'laser-canary': { canvas: '#0E0D06', card: '#19170B', accent: '#FFEA00' },
+    'sahara-sand': { canvas: '#0D0B09', card: '#171410', accent: '#E0A96D' },
+    'tactical-olive': { canvas: '#0A0D07', card: '#12180E', accent: '#84CC16' },
+    'nordic-slate': { canvas: '#080A0D', card: '#10141A', accent: '#94A3B8' },
+    'velvet-ruby': { canvas: '#0D0608', card: '#180B10', accent: '#BE123C' },
+    'antique-bronze': { canvas: '#0D0906', card: '#17110C', accent: '#C78D52' },
+    'imperial-jade': { canvas: '#060D0A', card: '#0C1914', accent: '#059669' },
+    'astral-lilac': { canvas: '#0A0810', card: '#13101C', accent: '#B794F4' },
     'cloud-white': { canvas: '#F5F7FB', card: '#FFFFFF', accent: '#2563EB' },
     'warm-paper': { canvas: '#F5F0E6', card: '#FFF9EF', accent: '#9A6A3A' },
     'porcelain-blue': { canvas: '#F0F5FC', card: '#FFFFFF', accent: '#477DBB' },
@@ -105,8 +134,8 @@ test('Legacy surface IDs map cleanly and fallback resolves to Obsidian Blue', ()
   assert.equal(isLightSurfaceId('apricot-cream'), true);
   assert.equal(isLightSurfaceId('soft-lemon'), true);
   assert.equal(isLightSurfaceId('obsidian-blue'), false);
-  assert.equal(isLightSurfaceId('ember-noir'), false);
-  assert.equal(isLightSurfaceId('golden-dusk'), false);
+  assert.equal(isLightSurfaceId('championship-gold'), false);
+  assert.equal(isLightSurfaceId('astral-lilac'), false);
 
   assert.deepEqual(resolveThemePreferences({}), {
     surface: 'obsidian-blue',
@@ -116,8 +145,8 @@ test('Legacy surface IDs map cleanly and fallback resolves to Obsidian Blue', ()
     surface: 'warm-paper',
     mode: 'light',
   });
-  assert.deepEqual(resolveThemePreferences({ rawSurface: 'orchid-night' }), {
-    surface: 'orchid-night',
+  assert.deepEqual(resolveThemePreferences({ rawSurface: 'championship-gold' }), {
+    surface: 'championship-gold',
     mode: 'dark',
   });
   assert.deepEqual(resolveThemePreferences({ rawSurface: 'apricot-cream' }), {
@@ -130,10 +159,10 @@ test('Legacy surface IDs map cleanly and fallback resolves to Obsidian Blue', ()
   });
 });
 
-test('toggleModeSurface preserves last chosen dark and light themes across all 22 curated options', () => {
+test('toggleModeSurface preserves last chosen dark and light themes across all 48 curated options', () => {
   const toLight = toggleModeSurface({
     currentMode: 'dark',
-    lastDarkSurface: 'deep-forest',
+    lastDarkSurface: 'championship-gold',
     lastLightSurface: 'sage-linen',
   });
   assert.equal(toLight.id, 'sage-linen');
@@ -141,10 +170,10 @@ test('toggleModeSurface preserves last chosen dark and light themes across all 2
 
   const backToDark = toggleModeSurface({
     currentMode: 'light',
-    lastDarkSurface: 'deep-petrol',
+    lastDarkSurface: 'electric-mint',
     lastLightSurface: 'rose-blush',
   });
-  assert.equal(backToDark.id, 'deep-petrol');
+  assert.equal(backToDark.id, 'electric-mint');
   assert.equal(backToDark.mode, 'dark');
 
   const safeFallback = toggleModeSurface({
@@ -152,4 +181,25 @@ test('toggleModeSurface preserves last chosen dark and light themes across all 2
     lastLightSurface: 'arctic-blue',
   });
   assert.equal(safeFallback.id, 'cloud-white');
+});
+
+test('Typography preference normalizers validate scale and weight cleanly', () => {
+  assert.equal(normalizeFontScale('comfortable'), 'comfortable');
+  assert.equal(normalizeFontScale('large'), 'large');
+  assert.equal(normalizeFontScale('huge'), 'default');
+  assert.equal(normalizeFontScale(null), 'default');
+
+  assert.equal(normalizeFontWeight('medium'), 'medium');
+  assert.equal(normalizeFontWeight('bold'), 'bold');
+  assert.equal(normalizeFontWeight('ultra'), 'default');
+  assert.equal(normalizeFontWeight(undefined), 'default');
+
+  assert.deepEqual(
+    resolveTypographyPreferences({ rawScale: 'large', rawWeight: 'bold' }),
+    { scale: 'large', weight: 'bold' }
+  );
+  assert.deepEqual(resolveTypographyPreferences({}), {
+    scale: 'default',
+    weight: 'default',
+  });
 });

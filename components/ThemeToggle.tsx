@@ -1,19 +1,31 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Moon, Palette, RotateCcw, Sun } from 'lucide-react';
+import { Check, Moon, Palette, RotateCcw, Sun, Type } from 'lucide-react';
 import {
+  DARK_THEME_CATEGORY_ORDER,
+  DEFAULT_FONT_SCALE,
+  DEFAULT_FONT_WEIGHT,
   DEFAULT_SURFACE,
+  FONT_SCALE_OPTIONS,
+  FONT_WEIGHT_OPTIONS,
   getSurfaceTheme,
   LEGACY_THEME_MODE_KEY,
   normalizeSurfaceId,
   resolveThemePreferences,
+  resolveTypographyPreferences,
   SURFACE_THEMES,
+  THEME_CATEGORY_LABELS,
   THEME_STORAGE_KEYS,
   toggleModeSurface,
+  TYPOGRAPHY_STORAGE_KEYS,
+  type FontScaleId,
+  type FontWeightId,
   type SurfaceThemeId,
   type SurfaceThemeOption,
+  type ThemeCategory,
   type ThemePreferences,
+  type TypographyPreferences,
 } from '@/lib/themes';
 
 export const THEME_CHANGE_EVENT = 'ruvo-theme-change';
@@ -235,10 +247,200 @@ export function ThemeToggle({ compact = false }: ThemeToggleProps) {
   );
 }
 
+export const TYPOGRAPHY_CHANGE_EVENT = 'ruvo-typography-change';
+
+function readStoredTypographyPreferences(): TypographyPreferences {
+  if (typeof window === 'undefined') {
+    return { scale: DEFAULT_FONT_SCALE, weight: DEFAULT_FONT_WEIGHT };
+  }
+  try {
+    return resolveTypographyPreferences({
+      rawScale: window.localStorage.getItem(TYPOGRAPHY_STORAGE_KEYS.SCALE),
+      rawWeight: window.localStorage.getItem(TYPOGRAPHY_STORAGE_KEYS.WEIGHT),
+    });
+  } catch {
+    return { scale: DEFAULT_FONT_SCALE, weight: DEFAULT_FONT_WEIGHT };
+  }
+}
+
+function applyTypographyToDocument(prefs: TypographyPreferences) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  if (prefs.scale === 'default') {
+    root.removeAttribute('data-font-scale');
+  } else {
+    root.setAttribute('data-font-scale', prefs.scale);
+  }
+  if (prefs.weight === 'default') {
+    root.removeAttribute('data-font-weight');
+  } else {
+    root.setAttribute('data-font-weight', prefs.weight);
+  }
+}
+
+function persistAndBroadcastTypography(prefs: TypographyPreferences) {
+  applyTypographyToDocument(prefs);
+  try {
+    window.localStorage.setItem(TYPOGRAPHY_STORAGE_KEYS.SCALE, prefs.scale);
+    window.localStorage.setItem(TYPOGRAPHY_STORAGE_KEYS.WEIGHT, prefs.weight);
+  } catch {
+    // Ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent(TYPOGRAPHY_CHANGE_EVENT, { detail: prefs }));
+}
+
+export function TypographyControlsPanel() {
+  const [prefs, setPrefs] = useState<TypographyPreferences>({
+    scale: DEFAULT_FONT_SCALE,
+    weight: DEFAULT_FONT_WEIGHT,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      const initial = readStoredTypographyPreferences();
+      applyTypographyToDocument(initial);
+      setPrefs(initial);
+    });
+    const onChange = (e: Event) => {
+      const custom = e as CustomEvent<TypographyPreferences>;
+      if (custom.detail) {
+        setPrefs(custom.detail);
+      } else {
+        setPrefs(readStoredTypographyPreferences());
+      }
+    };
+    window.addEventListener(TYPOGRAPHY_CHANGE_EVENT, onChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(TYPOGRAPHY_CHANGE_EVENT, onChange);
+    };
+  }, []);
+
+  const setScale = (scale: FontScaleId) => {
+    const next: TypographyPreferences = { ...prefs, scale };
+    setPrefs(next);
+    persistAndBroadcastTypography(next);
+  };
+
+  const setWeight = (weight: FontWeightId) => {
+    const next: TypographyPreferences = { ...prefs, weight };
+    setPrefs(next);
+    persistAndBroadcastTypography(next);
+  };
+
+  const resetTypography = () => {
+    const next: TypographyPreferences = {
+      scale: DEFAULT_FONT_SCALE,
+      weight: DEFAULT_FONT_WEIGHT,
+    };
+    setPrefs(next);
+    persistAndBroadcastTypography(next);
+  };
+
+  const isModified =
+    prefs.scale !== DEFAULT_FONT_SCALE || prefs.weight !== DEFAULT_FONT_WEIGHT;
+
+  return (
+    <div className="p-3.5 rounded-xl bg-slate-50/70 dark:bg-[#12172B] border border-slate-200 dark:border-[#242B45] space-y-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Type className="w-4 h-4 text-violet-500 shrink-0" aria-hidden="true" />
+          <div>
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-white leading-tight">
+              Text Size &amp; Boldness
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Scales cleanly across cards, checklists, and the stopwatch.
+            </p>
+          </div>
+        </div>
+        {isModified && (
+          <button
+            type="button"
+            onClick={resetTypography}
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-[#161C33] hover:bg-slate-100 dark:hover:bg-[#1E2642] border border-slate-200 dark:border-[#2A3352] rounded-md transition-colors shrink-0"
+          >
+            <RotateCcw className="w-3 h-3" aria-hidden="true" />
+            <span>Reset</span>
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Font Size
+          </p>
+          <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-[#0F1424] border border-slate-200/80 dark:border-[#242B45]">
+            {FONT_SCALE_OPTIONS.map((opt) => {
+              const active = prefs.scale === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setScale(opt.id)}
+                  aria-pressed={active}
+                  title={opt.description}
+                  className={`px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors ${
+                    active
+                      ? 'bg-violet-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Font Boldness
+          </p>
+          <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-[#0F1424] border border-slate-200/80 dark:border-[#242B45]">
+            {FONT_WEIGHT_OPTIONS.map((opt) => {
+              const active = prefs.weight === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setWeight(opt.id)}
+                  aria-pressed={active}
+                  title={opt.description}
+                  className={`px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors ${
+                    active
+                      ? 'bg-violet-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <p className="text-xs text-slate-600 dark:text-slate-300 px-3 py-2 rounded-lg bg-white/80 dark:bg-[#0F1424] border border-slate-200/70 dark:border-[#1E243B]">
+        Preview: Focus 25 min on Chemistry — keep your daily streak sharp and steady.
+      </p>
+    </div>
+  );
+}
+
 type ThemeFilterMode = 'all' | 'dark' | 'light';
 
 const DARK_THEMES = SURFACE_THEMES.filter((t) => t.mode === 'dark');
 const LIGHT_THEMES = SURFACE_THEMES.filter((t) => t.mode === 'light');
+const DARK_THEME_GROUPS: { category: ThemeCategory; label: string; items: SurfaceThemeOption[] }[] =
+  DARK_THEME_CATEGORY_ORDER.map((category) => ({
+    category,
+    label: THEME_CATEGORY_LABELS[category],
+    items: DARK_THEMES.filter((t) => t.category === category),
+  })).filter((g) => g.items.length > 0);
 
 export function ThemePickerPopover() {
   const { prefs, selectSurface, resetDefault } = useThemePreferences();
@@ -267,7 +469,7 @@ export function ThemePickerPopover() {
   const activeTheme = getSurfaceTheme(prefs.surface);
 
   const renderGroup = (label: string, items: readonly SurfaceThemeOption[]) => (
-    <div className="space-y-2">
+    <div key={label} className="space-y-2">
       <div className="flex items-center justify-between">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
           {label} ({items.length})
@@ -390,8 +592,11 @@ export function ThemePickerPopover() {
             </div>
           </div>
 
-          {(filterMode === 'all' || filterMode === 'dark') &&
-            renderGroup('Dark Themes', DARK_THEMES)}
+          {(filterMode === 'all' || filterMode === 'dark') && (
+            <div className="space-y-3.5">
+              {DARK_THEME_GROUPS.map((group) => renderGroup(group.label, group.items))}
+            </div>
+          )}
           {(filterMode === 'all' || filterMode === 'light') &&
             renderGroup('Light Themes', LIGHT_THEMES)}
         </div>
@@ -406,7 +611,7 @@ export function ThemeStudioPanel() {
   const activeTheme = getSurfaceTheme(prefs.surface);
 
   const renderSection = (label: string, items: readonly SurfaceThemeOption[]) => (
-    <div className="space-y-2.5">
+    <div key={label} className="space-y-2.5">
       <div className="flex items-center justify-between">
         <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
           {label} ({items.length})
@@ -515,8 +720,11 @@ export function ThemeStudioPanel() {
         </div>
       </div>
 
-      {(filterMode === 'all' || filterMode === 'dark') &&
-        renderSection('Dark Themes', DARK_THEMES)}
+      {(filterMode === 'all' || filterMode === 'dark') && (
+        <div className="space-y-4">
+          {DARK_THEME_GROUPS.map((group) => renderSection(group.label, group.items))}
+        </div>
+      )}
       {(filterMode === 'all' || filterMode === 'light') &&
         renderSection('Light Themes', LIGHT_THEMES)}
     </div>

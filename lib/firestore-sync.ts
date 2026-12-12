@@ -388,6 +388,105 @@ export function subscribeToDailyState(
   );
 }
 
+function diagnoseDailyStateRuleIssues(
+  uid: string,
+  payload: ReturnType<typeof serializeDailyStatePayload>
+): string {
+  const issues: string[] = [];
+  const isValidId = (s: unknown) =>
+    typeof s === 'string' && s.length >= 1 && s.length <= 128 && /^[a-zA-Z0-9_\-]+$/.test(s);
+  const isNumInRange = (v: unknown, min: number, max: number, gt = false) =>
+    typeof v === 'number' && Number.isFinite(v) && (gt ? v > min : v >= min) && v <= max;
+  const isIntInRange = (v: unknown, min: number, max: number) =>
+    typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+
+  if (!isValidId(uid)) issues.push(`invalid uid`);
+  if (typeof payload.dayLabel !== 'string' || payload.dayLabel.length < 1 || payload.dayLabel.length > 64) {
+    issues.push(`dayLabel len=${String(payload.dayLabel ?? '').length}`);
+  }
+  if (typeof payload.dateKey !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(payload.dateKey)) {
+    issues.push(`dateKey="${String(payload.dateKey)}"`);
+  }
+  if (typeof payload.dayNote !== 'string' || payload.dayNote.length > 1500) {
+    issues.push(`dayNote len=${String(payload.dayNote ?? '').length}`);
+  }
+  if (!Array.isArray(payload.studyTasks)) {
+    issues.push(`studyTasks not array`);
+  } else {
+    if (payload.studyTasks.length > 50) {
+      issues.push(`studyTasks.length=${payload.studyTasks.length}>50`);
+    }
+    const t0 = payload.studyTasks[0];
+    if (t0) {
+      const allowedTaskKeys = new Set([
+        'id', 'title', 'completed', 'subject', 'subtasks', 'isBonus', 'plannedMinutes', 'actualMinutes',
+        'timerStartedAt', 'focusAccumulatedSec', 'focusResumedAt', 'timerFinishedAt',
+        'focusCheckpointSec', 'focusSplits',
+      ]);
+      for (const k of Object.keys(t0)) {
+        if (!allowedTaskKeys.has(k)) issues.push(`tasks[0] extra key "${k}"`);
+      }
+      if (typeof t0.id !== 'string' || t0.id.length < 1 || t0.id.length > 64) issues.push(`tasks[0].id`);
+      if (typeof t0.title !== 'string' || t0.title.length < 1 || t0.title.length > 200) issues.push(`tasks[0].title`);
+      if (t0.plannedMinutes !== undefined && !isNumInRange(t0.plannedMinutes, 0, 1440, true)) {
+        issues.push(`tasks[0].plannedMinutes=${String(t0.plannedMinutes)}`);
+      }
+      if (t0.actualMinutes !== undefined && !isNumInRange(t0.actualMinutes, 0, 1440, true)) {
+        issues.push(`tasks[0].actualMinutes=${String(t0.actualMinutes)}`);
+      }
+      if (t0.timerStartedAt !== undefined && !isIntInRange(t0.timerStartedAt, 1, 9999999999999)) {
+        issues.push(`tasks[0].timerStartedAt=${String(t0.timerStartedAt)}`);
+      }
+      if (t0.focusAccumulatedSec !== undefined && !isIntInRange(t0.focusAccumulatedSec, 0, 604800)) {
+        issues.push(`tasks[0].focusAccumulatedSec=${String(t0.focusAccumulatedSec)}`);
+      }
+      if (t0.focusResumedAt !== undefined && !isIntInRange(t0.focusResumedAt, 1, 9999999999999)) {
+        issues.push(`tasks[0].focusResumedAt=${String(t0.focusResumedAt)}`);
+      }
+      if (t0.timerFinishedAt !== undefined && !isIntInRange(t0.timerFinishedAt, 1, 9999999999999)) {
+        issues.push(`tasks[0].timerFinishedAt=${String(t0.timerFinishedAt)}`);
+      }
+      if (t0.focusCheckpointSec !== undefined && !isIntInRange(t0.focusCheckpointSec, 0, 604800)) {
+        issues.push(`tasks[0].focusCheckpointSec=${String(t0.focusCheckpointSec)}`);
+      }
+      if (t0.focusSplits !== undefined) {
+        if (!Array.isArray(t0.focusSplits) || t0.focusSplits.length > 20) {
+          issues.push(`tasks[0].focusSplits len`);
+        } else if (t0.focusSplits.length > 0 && !isIntInRange(t0.focusSplits[0], 0, 604800)) {
+          issues.push(`tasks[0].focusSplits[0]=${String(t0.focusSplits[0])}`);
+        }
+      }
+      if (Array.isArray(t0.subtasks)) {
+        if (t0.subtasks.length > 20) issues.push(`tasks[0].subtasks.length=${t0.subtasks.length}>20`);
+        const s0 = t0.subtasks[0];
+        if (s0) {
+          const allowedSubKeys = new Set([
+            'id', 'title', 'completed', 'cancelled', 'isBonus', 'plannedMinutes', 'actualMinutes',
+          ]);
+          for (const k of Object.keys(s0)) {
+            if (!allowedSubKeys.has(k)) issues.push(`subtasks[0] extra key "${k}"`);
+          }
+          if (s0.plannedMinutes !== undefined && !isNumInRange(s0.plannedMinutes, 0, 1440, true)) {
+            issues.push(`subtasks[0].plannedMinutes=${String(s0.plannedMinutes)}`);
+          }
+          if (s0.actualMinutes !== undefined && !isNumInRange(s0.actualMinutes, 0, 1440, true)) {
+            issues.push(`subtasks[0].actualMinutes=${String(s0.actualMinutes)}`);
+          }
+        }
+      }
+    }
+  }
+  if (issues.length > 0) {
+    return `Local check failed: ${issues.join(', ')}`;
+  }
+  const t0 = payload.studyTasks[0];
+  const s0 = t0?.subtasks?.[0];
+  const taskSummary = t0
+    ? `tasks[0]={planned:${t0.plannedMinutes ?? '-'},actual:${t0.actualMinutes ?? '-'},sub0Planned:${s0?.plannedMinutes ?? '-'},sub0Actual:${s0?.actualMinutes ?? '-'},timerStarted:${Boolean(t0.timerStartedAt)},splits:${t0.focusSplits?.length ?? 0}}`
+    : 'tasks=[]';
+  return `Payload passed local rules check (${taskSummary})`;
+}
+
 export async function saveDailyState(
   uid: string,
   state: DailyState,
@@ -410,6 +509,15 @@ export async function saveDailyState(
   try {
     await writeOwnedDocument(ref, uid, mutableFields, mutableFields, existsInCloud);
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      const detail = diagnoseDailyStateRuleIssues(uid, payload);
+      const baseMsg = error instanceof Error ? error.message : String(error);
+      handleFirestoreError(
+        new Error(`${baseMsg} | Detail: ${detail}`),
+        OperationType.WRITE,
+        path
+      );
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

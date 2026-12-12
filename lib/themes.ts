@@ -1,6 +1,24 @@
 export type ThemeMode = 'dark' | 'light';
 
+export type ThemeCategory =
+  | 'signature'
+  | 'cyber-neon'
+  | 'tactical-earth'
+  | 'royale-cosmic'
+  | 'classic-dark'
+  | 'light';
+
+export const THEME_CATEGORY_LABELS: Record<ThemeCategory, string> = {
+  'classic-dark': 'Classic Dark',
+  signature: 'Signature Dark',
+  'cyber-neon': 'Cyber & Neon',
+  'tactical-earth': 'Tactical & Earth',
+  'royale-cosmic': 'Royale, Luxury & Cosmic',
+  light: 'Light Themes',
+};
+
 export type SurfaceThemeId =
+  // Classic Dark (14 existing)
   | 'obsidian-blue'
   | 'graphite-silver'
   | 'deep-forest'
@@ -15,6 +33,37 @@ export type SurfaceThemeId =
   | 'rosewood-night'
   | 'deep-petrol'
   | 'golden-dusk'
+  // Signature Dark (16 new)
+  | 'championship-gold'
+  | 'knockout-crimson'
+  | 'venom-emerald'
+  | 'cyber-cobalt'
+  | 'phantom-violet'
+  | 'volcanic-blaze'
+  | 'arctic-mint'
+  | 'tokyo-neon-rose'
+  | 'titanium-monochrome'
+  | 'volt-acid-lime'
+  | 'royal-sapphire'
+  | 'solar-amber'
+  | 'synthwave-fuchsia'
+  | 'hyper-cyan'
+  | 'shadow-indigo'
+  | 'molten-magma'
+  // Cyber & Neon (3 new)
+  | 'neon-coral'
+  | 'electric-mint'
+  | 'laser-canary'
+  // Tactical & Earth (3 new)
+  | 'sahara-sand'
+  | 'tactical-olive'
+  | 'nordic-slate'
+  // Royale, Luxury & Cosmic (4 new)
+  | 'velvet-ruby'
+  | 'antique-bronze'
+  | 'imperial-jade'
+  | 'astral-lilac'
+  // Light (8 existing)
   | 'cloud-white'
   | 'warm-paper'
   | 'porcelain-blue'
@@ -28,6 +77,7 @@ export interface SurfaceThemeOption {
   id: SurfaceThemeId;
   name: string;
   mode: ThemeMode;
+  category: ThemeCategory;
   description: string;
   preview: {
     canvas: string;
@@ -56,12 +106,67 @@ export const DEFAULT_SURFACE: SurfaceThemeId = 'obsidian-blue';
 export const DEFAULT_DARK_SURFACE: SurfaceThemeId = 'obsidian-blue';
 export const DEFAULT_LIGHT_SURFACE: SurfaceThemeId = 'cloud-white';
 
+export type FontScaleId = 'default' | 'comfortable' | 'large';
+export type FontWeightId = 'default' | 'medium' | 'bold';
+
+export const TYPOGRAPHY_STORAGE_KEYS = {
+  SCALE: 'ruvo_font_scale_v1',
+  WEIGHT: 'ruvo_font_weight_v1',
+} as const;
+
+export const DEFAULT_FONT_SCALE: FontScaleId = 'default';
+export const DEFAULT_FONT_WEIGHT: FontWeightId = 'default';
+
+export interface TypographyOption<T extends string> {
+  id: T;
+  label: string;
+  description: string;
+}
+
+export const FONT_SCALE_OPTIONS: readonly TypographyOption<FontScaleId>[] = [
+  { id: 'default', label: 'Standard', description: 'Compact 100% layout scale' },
+  { id: 'comfortable', label: 'Larger', description: 'Comfortable 106% text size' },
+  { id: 'large', label: 'XL', description: 'Extra-readable 112.5% text size' },
+] as const;
+
+export const FONT_WEIGHT_OPTIONS: readonly TypographyOption<FontWeightId>[] = [
+  { id: 'default', label: 'Regular', description: 'Balanced default font weights' },
+  { id: 'medium', label: 'Crisp', description: 'Slightly stronger medium emphasis' },
+  { id: 'bold', label: 'Bold', description: 'Bolder high-contrast readability' },
+] as const;
+
+export interface TypographyPreferences {
+  scale: FontScaleId;
+  weight: FontWeightId;
+}
+
+export function normalizeFontScale(raw: string | null | undefined): FontScaleId {
+  if (raw === 'comfortable' || raw === 'large') return raw;
+  return 'default';
+}
+
+export function normalizeFontWeight(raw: string | null | undefined): FontWeightId {
+  if (raw === 'medium' || raw === 'bold') return raw;
+  return 'default';
+}
+
+export function resolveTypographyPreferences(params: {
+  rawScale?: string | null;
+  rawWeight?: string | null;
+}): TypographyPreferences {
+  return {
+    scale: normalizeFontScale(params.rawScale),
+    weight: normalizeFontWeight(params.rawWeight),
+  };
+}
+
 export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
-  // --- Dark Themes (14 curated dark palettes) ---
+  // --- Classic Dark Themes (14 existing) ---
   {
     id: 'obsidian-blue',
     name: 'Obsidian Blue',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Deep obsidian night with crisp cobalt blue accents',
     preview: {
       canvas: '#080D18',
@@ -80,6 +185,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'graphite-silver',
     name: 'Graphite Silver',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Matte neutral charcoal paired with cool silver accents',
     preview: {
       canvas: '#101216',
@@ -98,6 +204,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'deep-forest',
     name: 'Deep Forest',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Dark botanical pine with balanced emerald accents',
     preview: {
       canvas: '#07130F',
@@ -116,6 +223,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'midnight-violet',
     name: 'Midnight Violet',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Calm nocturnal plum canvas with soft iris-violet controls',
     preview: {
       canvas: '#100D1C',
@@ -134,6 +242,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'burgundy-noir',
     name: 'Burgundy Noir',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Velvet dark merlot paired with muted rosewood accents',
     preview: {
       canvas: '#160B12',
@@ -152,6 +261,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'dark-teal',
     name: 'Dark Teal',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Abyssal ocean slate with refined sea-teal highlights',
     preview: {
       canvas: '#071619',
@@ -170,6 +280,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'espresso-bronze',
     name: 'Espresso Bronze',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Dark-roast study mahogany with warm burnished bronze',
     preview: {
       canvas: '#17100C',
@@ -188,6 +299,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'arctic-blue',
     name: 'Arctic Blue',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Nordic steel night with serene glacier-blue accents',
     preview: {
       canvas: '#0B1420',
@@ -206,6 +318,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'ember-noir',
     name: 'Ember Noir',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Smoldering dark obsidian clay paired with warm copper ember accents',
     preview: {
       canvas: '#15100D',
@@ -224,6 +337,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'jade-shadow',
     name: 'Jade Shadow',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Quiet mineral-green shadow with balanced celadon jade highlights',
     preview: {
       canvas: '#0C1512',
@@ -242,6 +356,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'orchid-night',
     name: 'Orchid Night',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Velvet nocturnal plum accented with luminous soft orchid',
     preview: {
       canvas: '#150F18',
@@ -260,6 +375,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'rosewood-night',
     name: 'Rosewood Night',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Deep smoked mauve wood lifted by warm dusty rose controls',
     preview: {
       canvas: '#180F14',
@@ -278,6 +394,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'deep-petrol',
     name: 'Deep Petrol',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Midnight blue-green petrol canvas with calm sea-aqua accents',
     preview: {
       canvas: '#0B1519',
@@ -296,6 +413,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'golden-dusk',
     name: 'Golden Dusk',
     mode: 'dark',
+    category: 'classic-dark',
     description: 'Dark amber-umber twilight framed by burnished antique gold',
     preview: {
       canvas: '#17140C',
@@ -311,11 +429,514 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     },
   },
 
+  // --- Signature Dark Themes (16 new) ---
+  {
+    id: 'championship-gold',
+    name: 'Championship Gold',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Jet obsidian charcoal paired with refined champagne gold',
+    preview: {
+      canvas: '#0B0B0E',
+      chrome: '#0F0F13',
+      card: '#121217',
+      inner: '#14141A',
+      elevated: '#181820',
+      borderSubtle: '#1E1E27',
+      border: '#2B2B38',
+      text: '#F7F5EE',
+      accent: '#D4B26F',
+      onAccent: '#0B0B0E',
+    },
+  },
+  {
+    id: 'knockout-crimson',
+    name: 'Knockout Crimson',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Smoked dark rose-black canvas ignited by electric crimson',
+    preview: {
+      canvas: '#0D090B',
+      chrome: '#120C0F',
+      card: '#161013',
+      inner: '#1A1216',
+      elevated: '#22171C',
+      borderSubtle: '#281B21',
+      border: '#39252E',
+      text: '#FFF1F3',
+      accent: '#F43F5E',
+      onAccent: '#0D090B',
+    },
+  },
+  {
+    id: 'venom-emerald',
+    name: 'Venom Emerald',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Stealth dark jade base charged with sharp emerald highlights',
+    preview: {
+      canvas: '#080D0B',
+      chrome: '#0C1310',
+      card: '#0F1714',
+      inner: '#121C18',
+      elevated: '#17241F',
+      borderSubtle: '#1C2C26',
+      border: '#273D34',
+      text: '#ECFDF5',
+      accent: '#10B981',
+      onAccent: '#080D0B',
+    },
+  },
+  {
+    id: 'cyber-cobalt',
+    name: 'Cyber Cobalt',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Midnight blue-black cockpit lit with crisp sky-cobalt cyan',
+    preview: {
+      canvas: '#080C11',
+      chrome: '#0B1118',
+      card: '#0F151E',
+      inner: '#121924',
+      elevated: '#17202E',
+      borderSubtle: '#1C2738',
+      border: '#28384F',
+      text: '#F0F9FF',
+      accent: '#38BDF8',
+      onAccent: '#080C11',
+    },
+  },
+  {
+    id: 'phantom-violet',
+    name: 'Phantom Violet',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Deep shadow plum with luminous electric phantom violet',
+    preview: {
+      canvas: '#0B0811',
+      chrome: '#100C18',
+      card: '#14101D',
+      inner: '#181324',
+      elevated: '#1F192E',
+      borderSubtle: '#261E38',
+      border: '#362A4F',
+      text: '#F5F3FF',
+      accent: '#A855F7',
+      onAccent: '#0B0811',
+    },
+  },
+  {
+    id: 'volcanic-blaze',
+    name: 'Volcanic Blaze',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Dark volcanic soot warmed by crisp blaze orange controls',
+    preview: {
+      canvas: '#0E0A08',
+      chrome: '#130E0B',
+      card: '#17120F',
+      inner: '#1C1512',
+      elevated: '#241B17',
+      borderSubtle: '#2B211C',
+      border: '#3D2E27',
+      text: '#FFF7ED',
+      accent: '#F97316',
+      onAccent: '#0E0A08',
+    },
+  },
+  {
+    id: 'arctic-mint',
+    name: 'Arctic Mint',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Crisp glacier obsidian balanced with cool arctic mint-teal',
+    preview: {
+      canvas: '#080D0E',
+      chrome: '#0C1214',
+      card: '#0F1719',
+      inner: '#121C1E',
+      elevated: '#172326',
+      borderSubtle: '#1D2B2F',
+      border: '#283C41',
+      text: '#F0FDFA',
+      accent: '#14B8A6',
+      onAccent: '#080D0E',
+    },
+  },
+  {
+    id: 'tokyo-neon-rose',
+    name: 'Tokyo Neon Rose',
+    mode: 'dark',
+    category: 'signature',
+    description: 'After-hours dark plum-charcoal with vibrant Tokyo neon rose',
+    preview: {
+      canvas: '#0D080C',
+      chrome: '#120C11',
+      card: '#171015',
+      inner: '#1C131A',
+      elevated: '#241821',
+      borderSubtle: '#2B1D28',
+      border: '#3D2838',
+      text: '#FDF2F8',
+      accent: '#EC4899',
+      onAccent: '#0D080C',
+    },
+  },
+  {
+    id: 'titanium-monochrome',
+    name: 'Titanium Monochrome',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Pure studio carbon with razor-sharp titanium silver accents',
+    preview: {
+      canvas: '#09090B',
+      chrome: '#0E0E11',
+      card: '#121215',
+      inner: '#16161A',
+      elevated: '#1C1C21',
+      borderSubtle: '#232329',
+      border: '#31313A',
+      text: '#FAFAFA',
+      accent: '#E4E4E7',
+      onAccent: '#09090B',
+    },
+  },
+  {
+    id: 'volt-acid-lime',
+    name: 'Volt Acid Lime',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Dark olive-carbon canvas sparked by high-energy acid lime',
+    preview: {
+      canvas: '#0A0D07',
+      chrome: '#0E120A',
+      card: '#12170E',
+      inner: '#161C11',
+      elevated: '#1C2416',
+      borderSubtle: '#232C1B',
+      border: '#313E26',
+      text: '#F7FEE7',
+      accent: '#A3E635',
+      onAccent: '#0A0D07',
+    },
+  },
+  {
+    id: 'royal-sapphire',
+    name: 'Royal Sapphire',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Deep sapphire velvet night anchored by bold royal blue',
+    preview: {
+      canvas: '#070B14',
+      chrome: '#0B111E',
+      card: '#0F1728',
+      inner: '#131D33',
+      elevated: '#1A2742',
+      borderSubtle: '#203052',
+      border: '#2B406D',
+      text: '#EFF6FF',
+      accent: '#2563EB',
+      onAccent: '#FFFFFF',
+    },
+  },
+  {
+    id: 'solar-amber',
+    name: 'Solar Amber',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Warm dark espresso-charcoal illuminated by crisp solar amber',
+    preview: {
+      canvas: '#0E0B06',
+      chrome: '#130F08',
+      card: '#18130A',
+      inner: '#1E180D',
+      elevated: '#261F11',
+      borderSubtle: '#2E2615',
+      border: '#41351D',
+      text: '#FFFBEB',
+      accent: '#F59E0B',
+      onAccent: '#0E0B06',
+    },
+  },
+  {
+    id: 'synthwave-fuchsia',
+    name: 'Synthwave Fuchsia',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Retro-modern dark violet void with glowing synthwave fuchsia',
+    preview: {
+      canvas: '#0E0712',
+      chrome: '#130A19',
+      card: '#180D1F',
+      inner: '#1F1128',
+      elevated: '#271633',
+      borderSubtle: '#301B3F',
+      border: '#432558',
+      text: '#FDF4FF',
+      accent: '#D946EF',
+      onAccent: '#0E0712',
+    },
+  },
+  {
+    id: 'hyper-cyan',
+    name: 'Hyper Cyan',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Abyssal deep-sea slate cut through with electric hyper cyan',
+    preview: {
+      canvas: '#060D10',
+      chrome: '#091216',
+      card: '#0C181D',
+      inner: '#101F26',
+      elevated: '#142730',
+      borderSubtle: '#19313C',
+      border: '#234453',
+      text: '#ECFEFF',
+      accent: '#06B6D4',
+      onAccent: '#060D10',
+    },
+  },
+  {
+    id: 'shadow-indigo',
+    name: 'Shadow Indigo',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Deep nocturnal indigo with refined electric indigo highlights',
+    preview: {
+      canvas: '#080812',
+      chrome: '#0C0C19',
+      card: '#101020',
+      inner: '#141428',
+      elevated: '#1A1A33',
+      borderSubtle: '#20203F',
+      border: '#2D2D57',
+      text: '#EEF2FF',
+      accent: '#6366F1',
+      onAccent: '#080812',
+    },
+  },
+  {
+    id: 'molten-magma',
+    name: 'Molten Magma',
+    mode: 'dark',
+    category: 'signature',
+    description: 'Dark volcanic iron backdrop powered by sharp molten red',
+    preview: {
+      canvas: '#0F0808',
+      chrome: '#140B0B',
+      card: '#190E0E',
+      inner: '#201212',
+      elevated: '#291818',
+      borderSubtle: '#321D1D',
+      border: '#462828',
+      text: '#FEF2F2',
+      accent: '#EF4444',
+      onAccent: '#0F0808',
+    },
+  },
+
+  // --- Cyber & Neon (3 new) ---
+  {
+    id: 'neon-coral',
+    name: 'Neon Coral',
+    mode: 'dark',
+    category: 'cyber-neon',
+    description: 'Dark berry-noir canvas lifted by vibrant neon coral',
+    preview: {
+      canvas: '#0F070A',
+      chrome: '#150A0E',
+      card: '#1A0D13',
+      inner: '#201118',
+      elevated: '#29161F',
+      borderSubtle: '#321B26',
+      border: '#462535',
+      text: '#FFF1F4',
+      accent: '#FF5376',
+      onAccent: '#0F070A',
+    },
+  },
+  {
+    id: 'electric-mint',
+    name: 'Electric Mint',
+    mode: 'dark',
+    category: 'cyber-neon',
+    description: 'Ultra-dark emerald slate accented with crisp electric mint',
+    preview: {
+      canvas: '#060E0A',
+      chrome: '#09140E',
+      card: '#0C1912',
+      inner: '#102018',
+      elevated: '#15291F',
+      borderSubtle: '#1A3226',
+      border: '#254635',
+      text: '#ECFDF6',
+      accent: '#0DF2A9',
+      onAccent: '#060E0A',
+    },
+  },
+  {
+    id: 'laser-canary',
+    name: 'Laser Canary',
+    mode: 'dark',
+    category: 'cyber-neon',
+    description: 'Dark matte obsidian lit by high-contrast laser canary yellow',
+    preview: {
+      canvas: '#0E0D06',
+      chrome: '#141209',
+      card: '#19170B',
+      inner: '#201E0E',
+      elevated: '#282512',
+      borderSubtle: '#312E16',
+      border: '#45401F',
+      text: '#FEFCE8',
+      accent: '#FFEA00',
+      onAccent: '#0E0D06',
+    },
+  },
+
+  // --- Tactical & Earth (3 new) ---
+  {
+    id: 'sahara-sand',
+    name: 'Sahara Sand',
+    mode: 'dark',
+    category: 'tactical-earth',
+    description: 'Grounded dark umber base warmed by sunlit Sahara sand',
+    preview: {
+      canvas: '#0D0B09',
+      chrome: '#120F0D',
+      card: '#171410',
+      inner: '#1E1A15',
+      elevated: '#26211B',
+      borderSubtle: '#2F2921',
+      border: '#42392E',
+      text: '#FAF6F0',
+      accent: '#E0A96D',
+      onAccent: '#0D0B09',
+    },
+  },
+  {
+    id: 'tactical-olive',
+    name: 'Tactical Olive',
+    mode: 'dark',
+    category: 'tactical-earth',
+    description: 'Field-ready dark forest charcoal with crisp tactical olive',
+    preview: {
+      canvas: '#0A0D07',
+      chrome: '#0E130A',
+      card: '#12180E',
+      inner: '#172012',
+      elevated: '#1E2918',
+      borderSubtle: '#25321D',
+      border: '#344629',
+      text: '#F7FEE7',
+      accent: '#84CC16',
+      onAccent: '#0A0D07',
+    },
+  },
+  {
+    id: 'nordic-slate',
+    name: 'Nordic Slate',
+    mode: 'dark',
+    category: 'tactical-earth',
+    description: 'Minimalist dark fjord slate with cool frosted silver-blue',
+    preview: {
+      canvas: '#080A0D',
+      chrome: '#0C0F14',
+      card: '#10141A',
+      inner: '#141A22',
+      elevated: '#1A222C',
+      borderSubtle: '#202A37',
+      border: '#2D3B4D',
+      text: '#F1F5F9',
+      accent: '#94A3B8',
+      onAccent: '#080A0D',
+    },
+  },
+
+  // --- Royale, Luxury & Cosmic (4 new) ---
+  {
+    id: 'velvet-ruby',
+    name: 'Velvet Ruby',
+    mode: 'dark',
+    category: 'royale-cosmic',
+    description: 'Opulent dark garnet velvet finished with royal ruby rose',
+    preview: {
+      canvas: '#0D0608',
+      chrome: '#13090C',
+      card: '#180B10',
+      inner: '#200E15',
+      elevated: '#29121B',
+      borderSubtle: '#321621',
+      border: '#461F2E',
+      text: '#FFF1F4',
+      accent: '#BE123C',
+      onAccent: '#FFFFFF',
+    },
+  },
+  {
+    id: 'antique-bronze',
+    name: 'Antique Bronze',
+    mode: 'dark',
+    category: 'royale-cosmic',
+    description: 'Rich espresso walnut dark base paired with antique bronze',
+    preview: {
+      canvas: '#0D0906',
+      chrome: '#120D09',
+      card: '#17110C',
+      inner: '#1E1610',
+      elevated: '#261C14',
+      borderSubtle: '#2F2319',
+      border: '#423123',
+      text: '#FAF3EB',
+      accent: '#C78D52',
+      onAccent: '#0D0906',
+    },
+  },
+  {
+    id: 'imperial-jade',
+    name: 'Imperial Jade',
+    mode: 'dark',
+    category: 'royale-cosmic',
+    description: 'Deep malachite obsidian accented with rich imperial jade',
+    preview: {
+      canvas: '#060D0A',
+      chrome: '#09130F',
+      card: '#0C1914',
+      inner: '#10201A',
+      elevated: '#152922',
+      borderSubtle: '#1A332A',
+      border: '#24473A',
+      text: '#ECFDF5',
+      accent: '#059669',
+      onAccent: '#060D0A',
+    },
+  },
+  {
+    id: 'astral-lilac',
+    name: 'Astral Lilac',
+    mode: 'dark',
+    category: 'royale-cosmic',
+    description: 'Cosmic midnight amethyst framed with luminous astral lilac',
+    preview: {
+      canvas: '#0A0810',
+      chrome: '#0F0C16',
+      card: '#13101C',
+      inner: '#181424',
+      elevated: '#1F1A2E',
+      borderSubtle: '#262038',
+      border: '#352D4F',
+      text: '#F5F3FF',
+      accent: '#B794F4',
+      onAccent: '#0A0810',
+    },
+  },
+
   // --- Light Themes (8 clean daylight options) ---
   {
     id: 'cloud-white',
     name: 'Cloud White',
     mode: 'light',
+    category: 'light',
     description: 'Crisp studio mist with pure white cards and royal blue',
     preview: {
       canvas: '#F5F7FB',
@@ -334,6 +955,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'warm-paper',
     name: 'Warm Paper',
     mode: 'light',
+    category: 'light',
     description: 'Calm sun-warmed cream notebook with umber-bronze accents',
     preview: {
       canvas: '#F5F0E6',
@@ -352,6 +974,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'porcelain-blue',
     name: 'Porcelain Blue',
     mode: 'light',
+    category: 'light',
     description: 'Breezy porcelain sky wash with crisp white cards and slate blue',
     preview: {
       canvas: '#F0F5FC',
@@ -370,6 +993,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'sage-linen',
     name: 'Sage Linen',
     mode: 'light',
+    category: 'light',
     description: 'Botanical pale sage linen paired with crisp white surfaces',
     preview: {
       canvas: '#F1F5EF',
@@ -388,6 +1012,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'rose-blush',
     name: 'Rose Blush',
     mode: 'light',
+    category: 'light',
     description: 'Soft rosewater tint with pure white cards and muted berry rose',
     preview: {
       canvas: '#FBF0F3',
@@ -406,6 +1031,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'lilac-haze',
     name: 'Lilac Haze',
     mode: 'light',
+    category: 'light',
     description: 'Delicate wisteria mist with crisp white cards and iris lilac',
     preview: {
       canvas: '#F4F0FA',
@@ -424,6 +1050,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'apricot-cream',
     name: 'Apricot Cream',
     mode: 'light',
+    category: 'light',
     description: 'Warm peach-silk canvas with soft ivory panels and terracotta',
     preview: {
       canvas: '#FFF3E9',
@@ -442,6 +1069,7 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
     id: 'soft-lemon',
     name: 'Soft Lemon',
     mode: 'light',
+    category: 'light',
     description: 'Gentle chamomile sunlight with warm ivory panels and olive gold',
     preview: {
       canvas: '#F7F5E8',
@@ -456,6 +1084,14 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
       onAccent: '#191606',
     },
   },
+] as const;
+
+export const DARK_THEME_CATEGORY_ORDER: readonly ThemeCategory[] = [
+  'classic-dark',
+  'signature',
+  'cyber-neon',
+  'tactical-earth',
+  'royale-cosmic',
 ] as const;
 
 export const LEGACY_SURFACE_ALIASES: Record<string, SurfaceThemeId> = {

@@ -15,7 +15,7 @@ import { CodexConnectCard } from './CodexConnectCard';
 import { ProgressChart } from './ProgressChart';
 import { PWAInstallButton } from './PWAControls';
 import { TemplatesManagerPanel } from './TemplateBoardModal';
-import { ThemeStudioPanel, ThemeToggle } from './ThemeToggle';
+import { ThemeStudioPanel, ThemeToggle, TypographyControlsPanel } from './ThemeToggle';
 
 interface WorkspaceProgressViewProps {
   trend: TrendAnalysis;
@@ -198,16 +198,18 @@ export function WorkspaceSettingsView({
         )}
       </section>
 
-      <section className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 space-y-4">
+      <section className="lg:col-span-2 bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
-            Themes, Colors &amp; App Install
+            Themes, Colors, Font &amp; App Install
           </h2>
           <div className="flex items-center gap-2">
             <ThemeToggle />
             <PWAInstallButton />
           </div>
         </div>
+
+        <TypographyControlsPanel />
 
         <ThemeStudioPanel />
 

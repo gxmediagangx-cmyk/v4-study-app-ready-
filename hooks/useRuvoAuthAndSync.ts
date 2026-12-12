@@ -128,7 +128,10 @@ export function formatCloudErrorMessage(err: unknown): string {
     innerMessage.includes('Missing or insufficient permissions') ||
     innerMessage.includes('PERMISSION_DENIED')
   ) {
-    return `Cloud sync was blocked by Firestore security rules (${opLabel}) on project "${FIREBASE_PROJECT_ID}" (database "${FIREBASE_DATABASE_ID}"). All edits are saved locally — publish the latest firestore.rules in Firebase Console → Firestore Database → Rules, then click Retry Sync.`;
+    const detailIdx = innerMessage.indexOf(' | Detail: ');
+    const detailSuffix =
+      detailIdx !== -1 ? ` (${innerMessage.slice(detailIdx + 11)})` : '';
+    return `Cloud sync was blocked by Firestore security rules (${opLabel}) on project "${FIREBASE_PROJECT_ID}" (database "${FIREBASE_DATABASE_ID}")${detailSuffix}. All edits are saved locally — publish the latest firestore.rules in Firebase Console → Firestore Database → Rules, then click Retry Sync.`;
   }
 
   if (
