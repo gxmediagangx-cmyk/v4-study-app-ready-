@@ -23,6 +23,7 @@ import {
 } from '@/lib/cloud-merge';
 import {
   saveArchivedRecordToCloud,
+  saveBacklogJobToCloud,
   saveDailyState,
   saveMistakeToCloud,
   saveOtherStuffToCloud,
@@ -30,6 +31,7 @@ import {
   saveStopwatchLogToCloud,
   saveTemplateToCloud,
   saveUserPreferences,
+  subscribeToBacklogJobs,
   subscribeToDailyState,
   subscribeToMistakes,
   subscribeToOtherStuff,
@@ -45,8 +47,11 @@ import {
   createHydrationSafeState,
   createInitialDailyState,
   LIMITS,
+  type BacklogJob,
+  type DailyMissionHistoryEntry,
   type DailyRecord,
   type DailyState,
+  type MissionRoutineTemplate,
   type MistakeEntry,
   type NextStudyFocusState,
   type OtherStuffItem,
@@ -55,6 +60,7 @@ import {
   type WeeklyScheduleEvent,
 } from '@/lib/daily-tracker';
 import {
+  clearLocalBacklogCopy,
   clearLocalMistakesCopy,
   clearLocalOtherStuffCopy,
   clearLocalRecordsCopy,
@@ -62,6 +68,13 @@ import {
   clearLocalStateOnly,
   clearLocalStopwatchLogsCopy,
   clearLocalTemplatesCopy,
+  DEFAULT_BACKLOG_PREFERENCES,
+  DEFAULT_BACKLOG_SUBJECT_PREFERENCES,
+  loadLocalBacklogJobs,
+  loadLocalBacklogPreferences,
+  loadLocalBacklogSubjectPreferences,
+  loadLocalMissionHistory,
+  loadLocalMissionTemplates,
   loadLocalMistakes,
   loadLocalNextFocus,
   loadLocalOtherStuff,
@@ -71,9 +84,15 @@ import {
   loadLocalStopwatchLogs,
   loadLocalTemplates,
   loadSelectedAvatarId,
+  saveLocalBacklogPreferences,
+  saveLocalBacklogSubjectPreferences,
+  saveLocalMissionHistory,
+  saveLocalMissionTemplates,
   saveLocalNextFocus,
   saveLocalState,
   saveSelectedAvatarId,
+  type BacklogPreferences,
+  type BacklogSubjectPreferences,
 } from '@/lib/local-storage';
 import type { SurfaceThemeId } from '@/lib/themes';
 import {
@@ -155,11 +174,21 @@ export function useRuvoAuthAndSync() {
   const [scheduleEvents, setScheduleEvents] = useState<WeeklyScheduleEvent[]>([]);
   const [mistakes, setMistakes] = useState<MistakeEntry[]>([]);
   const [otherStuff, setOtherStuff] = useState<OtherStuffItem[]>([]);
+  const [backlogJobs, setBacklogJobs] = useState<BacklogJob[]>([]);
   const [stopwatchLogs, setStopwatchLogs] = useState<StopwatchLogEntry[]>([]);
   const [selectedAvatarId, setSelectedAvatarId] = useState<string | null>(null);
   const [nextFocus, setNextFocus] = useState<NextStudyFocusState>(() =>
     createEmptyNextStudyFocus('')
   );
+  const [backlogPrefs, setBacklogPrefs] = useState<BacklogPreferences>(() => ({
+    ...DEFAULT_BACKLOG_PREFERENCES,
+  }));
+  const [backlogSubjects, setBacklogSubjects] = useState<BacklogSubjectPreferences>(() => ({
+    hiddenSubjects: [],
+    customSubjects: [],
+  }));
+  const [missionTemplates, setMissionTemplates] = useState<MissionRoutineTemplate[]>([]);
+  const [missionHistory, setMissionHistory] = useState<DailyMissionHistoryEntry[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNonce, setSyncNonce] = useState(0);
@@ -170,6 +199,12 @@ export function useRuvoAuthAndSync() {
   const prefsExistsRef = useRef(false);
   const selectedAvatarIdRef = useRef<string | null>(null);
   const nextFocusRef = useRef<NextStudyFocusState>(createEmptyNextStudyFocus(''));
+  const backlogPrefsRef = useRef<BacklogPreferences>({ ...DEFAULT_BACKLOG_PREFERENCES });
+  const backlogSubjectsRef = useRef<BacklogSubjectPreferences>({
+    ...DEFAULT_BACKLOG_SUBJECT_PREFERENCES,
+  });
+  const missionTemplatesRef = useRef<MissionRoutineTemplate[]>([]);
+  const missionHistoryRef = useRef<DailyMissionHistoryEntry[]>([]);
   const themeSurfaceRef = useRef<SurfaceThemeId | null>(null);
   const localRevisionRef = useRef(0);
   const syncedRevisionRef = useRef(0);
@@ -212,11 +247,31 @@ export function useRuvoAuthAndSync() {
     nextFocusRef.current = nextFocus;
   }, [nextFocus]);
 
+  useEffect(() => {
+    backlogPrefsRef.current = backlogPrefs;
+  }, [backlogPrefs]);
+
+  useEffect(() => {
+    backlogSubjectsRef.current = backlogSubjects;
+  }, [backlogSubjects]);
+
+  useEffect(() => {
+    missionTemplatesRef.current = missionTemplates;
+  }, [missionTemplates]);
+
+  useEffect(() => {
+    missionHistoryRef.current = missionHistory;
+  }, [missionHistory]);
+
   const syncUserPreferences = useCallback(
     (patch: {
       selectedAvatarId?: string | null;
       themeSurface?: SurfaceThemeId;
       nextFocus?: NextStudyFocusState;
+      backlogPrefs?: BacklogPreferences;
+      backlogSubjects?: BacklogSubjectPreferences;
+      missionTemplates?: MissionRoutineTemplate[];
+      missionHistory?: DailyMissionHistoryEntry[];
     }) => {
       if (!user || !user.emailVerified || prefsBlockedRef.current) {
         return;
@@ -234,6 +289,20 @@ export function useRuvoAuthAndSync() {
               : themeSurfaceRef.current ?? readStoredThemePreferences().surface,
           nextFocus:
             patch.nextFocus !== undefined ? patch.nextFocus : nextFocusRef.current,
+          backlogPrefs:
+            patch.backlogPrefs !== undefined ? patch.backlogPrefs : backlogPrefsRef.current,
+          backlogSubjects:
+            patch.backlogSubjects !== undefined
+              ? patch.backlogSubjects
+              : backlogSubjectsRef.current,
+          missionTemplates:
+            patch.missionTemplates !== undefined
+              ? patch.missionTemplates
+              : missionTemplatesRef.current,
+          missionHistory:
+            patch.missionHistory !== undefined
+              ? patch.missionHistory
+              : missionHistoryRef.current,
         },
         prefsExistsRef.current
       )
@@ -303,9 +372,14 @@ export function useRuvoAuthAndSync() {
       setScheduleEvents(loadLocalSchedule());
       setMistakes(loadLocalMistakes());
       setOtherStuff(loadLocalOtherStuff());
+      setBacklogJobs(loadLocalBacklogJobs());
       setStopwatchLogs(loadLocalStopwatchLogs());
       setSelectedAvatarId(loadSelectedAvatarId());
       setNextFocus(loadLocalNextFocus(loadedState.dateKey));
+      setBacklogPrefs(loadLocalBacklogPreferences());
+      setBacklogSubjects(loadLocalBacklogSubjectPreferences());
+      setMissionTemplates(loadLocalMissionTemplates());
+      setMissionHistory(loadLocalMissionHistory());
       setHydrated(true);
     });
     return () => {
@@ -346,6 +420,7 @@ export function useRuvoAuthAndSync() {
         setScheduleEvents(loadLocalSchedule());
         setMistakes(loadLocalMistakes());
         setOtherStuff(loadLocalOtherStuff());
+        setBacklogJobs(loadLocalBacklogJobs());
         setStopwatchLogs(loadLocalStopwatchLogs());
       } else if (!nextUser.emailVerified) {
         setSyncError(
@@ -383,6 +458,7 @@ export function useRuvoAuthAndSync() {
     let scheduleMerged = false;
     let mistakesMerged = false;
     let otherStuffMerged = false;
+    let backlogMerged = false;
     let stopwatchLogsMerged = false;
     let prefsMerged = false;
 
@@ -672,6 +748,40 @@ export function useRuvoAuthAndSync() {
       }
     );
 
+    const unsubBacklog = subscribeToBacklogJobs(
+      user.uid,
+      (cloudJobs, fromCache) => {
+        if (cancelled) return;
+        if (!fromCache) markTargetSynced('backlog');
+        setBacklogJobs(cloudJobs);
+        if (!backlogMerged && !fromCache) {
+          backlogMerged = true;
+          const missing = findLocalItemsMissingFromCloud(
+            loadLocalBacklogJobs(),
+            cloudJobs,
+            LIMITS.MAX_BACKLOG_JOBS
+          );
+          if (missing.length > 0) {
+            Promise.all(missing.map((job) => saveBacklogJobToCloud(user.uid, job, false)))
+              .then(() => {
+                if (!cancelled) clearLocalBacklogCopy();
+              })
+              .catch((err) => {
+                if (!cancelled) reportTargetSyncError('backlog', err);
+              });
+          } else {
+            clearLocalBacklogCopy();
+          }
+        }
+      },
+      (err) => {
+        if (!cancelled) {
+          setBacklogJobs((prev) => (prev.length > 0 ? prev : loadLocalBacklogJobs()));
+          reportTargetSyncError('backlog', err);
+        }
+      }
+    );
+
     const unsubPrefs = subscribeToUserPreferences(
       user.uid,
       (cloudPrefs, exists, fromCache) => {
@@ -691,6 +801,10 @@ export function useRuvoAuthAndSync() {
                 selectedAvatarId: selectedAvatarIdRef.current,
                 themeSurface: themeSurfaceRef.current ?? readStoredThemePreferences().surface,
                 nextFocus: nextFocusRef.current,
+                backlogPrefs: backlogPrefsRef.current,
+                backlogSubjects: backlogSubjectsRef.current,
+                missionTemplates: missionTemplatesRef.current,
+                missionHistory: missionHistoryRef.current,
               },
               false
             )
@@ -725,6 +839,26 @@ export function useRuvoAuthAndSync() {
           if (cloudPrefs.nextFocus.dateKey) {
             setNextFocus(cloudPrefs.nextFocus);
             saveLocalNextFocus(cloudPrefs.nextFocus);
+          }
+          if (cloudPrefs.backlogPrefs) {
+            setBacklogPrefs(cloudPrefs.backlogPrefs);
+            backlogPrefsRef.current = cloudPrefs.backlogPrefs;
+            saveLocalBacklogPreferences(cloudPrefs.backlogPrefs);
+          }
+          if (cloudPrefs.backlogSubjects) {
+            setBacklogSubjects(cloudPrefs.backlogSubjects);
+            backlogSubjectsRef.current = cloudPrefs.backlogSubjects;
+            saveLocalBacklogSubjectPreferences(cloudPrefs.backlogSubjects);
+          }
+          if (cloudPrefs.missionTemplates) {
+            setMissionTemplates(cloudPrefs.missionTemplates);
+            missionTemplatesRef.current = cloudPrefs.missionTemplates;
+            saveLocalMissionTemplates(cloudPrefs.missionTemplates);
+          }
+          if (cloudPrefs.missionHistory) {
+            setMissionHistory(cloudPrefs.missionHistory);
+            missionHistoryRef.current = cloudPrefs.missionHistory;
+            saveLocalMissionHistory(cloudPrefs.missionHistory);
           }
         }
       },
@@ -780,6 +914,7 @@ export function useRuvoAuthAndSync() {
       unsubSchedule();
       unsubMistakes();
       unsubOtherStuff();
+      unsubBacklog();
       unsubStopwatchLogs();
       unsubPrefs();
     };
@@ -947,6 +1082,8 @@ export function useRuvoAuthAndSync() {
     setMistakes,
     otherStuff,
     setOtherStuff,
+    backlogJobs,
+    setBacklogJobs,
     stopwatchLogs,
     setStopwatchLogs,
     selectedAvatarId,
@@ -955,6 +1092,14 @@ export function useRuvoAuthAndSync() {
     nextFocus,
     setNextFocus,
     nextFocusRef,
+    backlogPrefs,
+    setBacklogPrefs,
+    backlogSubjects,
+    setBacklogSubjects,
+    missionTemplates,
+    setMissionTemplates,
+    missionHistory,
+    setMissionHistory,
     themeSurfaceRef,
     hydrated,
     syncError,

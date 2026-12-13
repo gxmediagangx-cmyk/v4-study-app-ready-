@@ -25,8 +25,11 @@ import {
   createEmptySocialConnections,
   createInitialDailyState,
   LIMITS,
+  sanitizeBacklogJob,
+  sanitizeDailyMissionHistory,
   sanitizeDailyState,
   sanitizeFriendCount,
+  sanitizeMissionRoutineTemplates,
   sanitizeMistakeEntry,
   sanitizeNote,
   sanitizeOtherStuffItem,
@@ -35,8 +38,12 @@ import {
   sanitizeStudyTasks,
   sanitizeStudyTemplate,
   sanitizeText,
+  sortBacklogJobs,
+  type BacklogJob,
+  type DailyMissionHistoryEntry,
   type DailyRecord,
   type DailyState,
+  type MissionRoutineTemplate,
   type MistakeEntry,
   type NextStudyFocusState,
   type OtherStuffItem,
@@ -210,6 +217,16 @@ export interface CloudUserPreferences {
   selectedAvatarId: string | null;
   themeSurface: SurfaceThemeId | null;
   nextFocus: NextStudyFocusState;
+  backlogPrefs?: {
+    autoLoadScheduledBacklog: boolean;
+    unlinkBacklogOnTaskDelete: boolean;
+  };
+  backlogSubjects?: {
+    hiddenSubjects: string[];
+    customSubjects: string[];
+  };
+  missionTemplates?: MissionRoutineTemplate[];
+  missionHistory?: DailyMissionHistoryEntry[];
 }
 
 export async function upsertUserProfile(user: User): Promise<void> {
@@ -297,11 +314,67 @@ export function subscribeToUserPreferences(
           }
         : createEmptyNextStudyFocus('');
 
+      const rawBacklogPrefs =
+        raw.backlogPrefs && typeof raw.backlogPrefs === 'object'
+          ? (raw.backlogPrefs as Record<string, unknown>)
+          : null;
+      const backlogPrefs = rawBacklogPrefs
+        ? {
+            autoLoadScheduledBacklog:
+              typeof rawBacklogPrefs.autoLoadScheduledBacklog === 'boolean'
+                ? rawBacklogPrefs.autoLoadScheduledBacklog
+                : true,
+            unlinkBacklogOnTaskDelete:
+              typeof rawBacklogPrefs.unlinkBacklogOnTaskDelete === 'boolean'
+                ? rawBacklogPrefs.unlinkBacklogOnTaskDelete
+                : true,
+          }
+        : undefined;
+
+      const rawBacklogSubjects =
+        raw.backlogSubjects && typeof raw.backlogSubjects === 'object'
+          ? (raw.backlogSubjects as Record<string, unknown>)
+          : null;
+      const backlogSubjects = rawBacklogSubjects
+        ? {
+            hiddenSubjects: Array.isArray(rawBacklogSubjects.hiddenSubjects)
+              ? Array.from(
+                  new Set(
+                    rawBacklogSubjects.hiddenSubjects
+                      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+                      .map((s) => s.trim().slice(0, LIMITS.MAX_SUBJECT_LEN))
+                  )
+                ).slice(0, 100)
+              : [],
+            customSubjects: Array.isArray(rawBacklogSubjects.customSubjects)
+              ? Array.from(
+                  new Set(
+                    rawBacklogSubjects.customSubjects
+                      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+                      .map((s) => s.trim().slice(0, LIMITS.MAX_SUBJECT_LEN))
+                  )
+                ).slice(0, 100)
+              : [],
+          }
+        : undefined;
+
+      const missionTemplates = Array.isArray(raw.missionTemplates)
+        ? sanitizeMissionRoutineTemplates(raw.missionTemplates as Partial<MissionRoutineTemplate>[])
+        : undefined;
+
+      const missionHistory = Array.isArray(raw.missionHistory)
+        ? sanitizeDailyMissionHistory(raw.missionHistory as Partial<DailyMissionHistoryEntry>[])
+        : undefined;
+
       onData(
         {
           selectedAvatarId: rawAvatar,
           themeSurface: rawSurface,
           nextFocus,
+          ...(backlogPrefs ? { backlogPrefs } : {}),
+          ...(backlogSubjects ? { backlogSubjects } : {}),
+          ...(missionTemplates ? { missionTemplates } : {}),
+          ...(missionHistory ? { missionHistory } : {}),
         },
         true,
         snapshot.metadata.fromCache
@@ -325,7 +398,7 @@ export async function saveUserPreferences(
   const path = `users/${uid}/private/preferences`;
   const ref = doc(db, 'users', uid, 'private', 'preferences');
   const normalizedSurface = normalizeSurfaceId(prefs.themeSurface) ?? '';
-  const mutableFields = {
+  const mutableFields: Record<string, unknown> = {
     selectedAvatarId: prefs.selectedAvatarId ? prefs.selectedAvatarId.slice(0, 64) : '',
     themeSurface: normalizedSurface,
     nextFocus: {
@@ -341,6 +414,28 @@ export async function saveUserPreferences(
         .slice(0, LIMITS.MAX_STUDY_TASKS),
     },
   };
+
+  if (prefs.backlogPrefs) {
+    mutableFields.backlogPrefs = {
+      autoLoadScheduledBacklog: Boolean(prefs.backlogPrefs.autoLoadScheduledBacklog),
+      unlinkBacklogOnTaskDelete: Boolean(prefs.backlogPrefs.unlinkBacklogOnTaskDelete),
+    };
+  }
+  if (prefs.backlogSubjects) {
+    mutableFields.backlogSubjects = {
+      hiddenSubjects: Array.from(new Set(prefs.backlogSubjects.hiddenSubjects)).slice(0, 100),
+      customSubjects: Array.from(new Set(prefs.backlogSubjects.customSubjects)).slice(0, 100),
+    };
+  }
+  if (prefs.missionTemplates) {
+    mutableFields.missionTemplates = sanitizeMissionRoutineTemplates(prefs.missionTemplates).slice(
+      0,
+      40
+    );
+  }
+  if (prefs.missionHistory) {
+    mutableFields.missionHistory = sanitizeDailyMissionHistory(prefs.missionHistory).slice(-365);
+  }
 
   try {
     await writeOwnedDocument(ref, uid, mutableFields, mutableFields, existsInCloud);
@@ -1342,6 +1437,144 @@ export async function clearAllStopwatchLogsFromCloud(
       }
       await batch.commit();
     }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToBacklogJobs(
+  uid: string,
+  onData: (jobs: BacklogJob[], fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/backlog`;
+  const q = query(
+    collection(db, 'users', uid, 'backlog'),
+    where('ownerId', '==', uid),
+    limit(LIMITS.MAX_BACKLOG_JOBS)
+  );
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: BacklogJob[] = [];
+      for (const d of snapshot.docs) {
+        const raw = d.data();
+        const tsCreated = raw.createdAt as Timestamp | undefined;
+        const tsUpdated = raw.updatedAt as Timestamp | undefined;
+        const fallbackMs = computeStableTimestampFallback(d.id);
+        const createdAtMs =
+          typeof raw.createdAtMs === 'number' && Number.isFinite(raw.createdAtMs)
+            ? raw.createdAtMs
+            : tsCreated && typeof tsCreated.toMillis === 'function'
+              ? tsCreated.toMillis()
+              : fallbackMs;
+        const updatedAtMs =
+          typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
+            ? raw.updatedAtMs
+            : tsUpdated && typeof tsUpdated.toMillis === 'function'
+              ? tsUpdated.toMillis()
+              : createdAtMs;
+
+        const parsed = sanitizeBacklogJob(
+          {
+            id: d.id,
+            subject: typeof raw.subject === 'string' ? raw.subject : undefined,
+            lessonNumber: typeof raw.lessonNumber === 'string' ? raw.lessonNumber : '',
+            title: typeof raw.title === 'string' ? raw.title : '',
+            status: raw.status,
+            workKind: raw.workKind,
+            priority: raw.priority,
+            targetDateKey: typeof raw.targetDateKey === 'string' ? raw.targetDateKey : undefined,
+            estimatedMinutes:
+              typeof raw.estimatedMinutes === 'number' ? raw.estimatedMinutes : undefined,
+            sourceNote: typeof raw.sourceNote === 'string' ? raw.sourceNote : undefined,
+            notes: typeof raw.notes === 'string' ? raw.notes : undefined,
+            steps: Array.isArray(raw.steps) ? raw.steps : [],
+            order: typeof raw.order === 'number' ? raw.order : 0,
+            linkedStudyDates: Array.isArray(raw.linkedStudyDates) ? raw.linkedStudyDates : [],
+            createdAtMs,
+            updatedAtMs,
+          },
+          d.id
+        );
+        if (parsed) {
+          list.push(parsed);
+        }
+      }
+      onData(sortBacklogJobs(list), snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveBacklogJobToCloud(
+  uid: string,
+  job: BacklogJob,
+  existsInCloud: boolean
+): Promise<void> {
+  const clean = sanitizeBacklogJob(job, job.id);
+  if (!clean) return;
+  const safeId =
+    clean.id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128) || `bl_${Date.now()}`;
+  const path = `users/${uid}/backlog/${safeId}`;
+  const ref = doc(db, 'users', uid, 'backlog', safeId);
+
+  const payload: Record<string, unknown> = {
+    subject: clean.subject,
+    lessonNumber: clean.lessonNumber,
+    title: clean.title,
+    status: clean.status,
+    workKind: clean.workKind ?? '',
+    priority: clean.priority ?? '',
+    targetDateKey: clean.targetDateKey ?? '',
+    estimatedMinutes: clean.estimatedMinutes ?? 0,
+    sourceNote: clean.sourceNote ?? '',
+    notes: clean.notes ?? '',
+    steps: clean.steps.map((s) => {
+      const stepOut: Record<string, unknown> = {
+        id: s.id,
+        title: s.title,
+        source: s.source,
+        completed: s.completed,
+        isBonus: s.isBonus,
+        order: s.order,
+      };
+      if (s.plannedMinutes !== undefined) stepOut.plannedMinutes = s.plannedMinutes;
+      if (s.actualMinutes !== undefined) stepOut.actualMinutes = s.actualMinutes;
+      return stepOut;
+    }),
+    order: clean.order,
+    linkedStudyDates: clean.linkedStudyDates,
+    updatedAtMs: clean.updatedAtMs,
+  };
+
+  try {
+    await writeOwnedDocument(
+      ref,
+      uid,
+      { ...payload, createdAtMs: clean.createdAtMs },
+      payload,
+      existsInCloud
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteBacklogJobFromCloud(uid: string, jobId: string): Promise<void> {
+  const safeId = jobId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/backlog/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'backlog', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

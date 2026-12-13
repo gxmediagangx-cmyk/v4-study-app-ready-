@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Clock,
   GripVertical,
+  Layers,
   LayoutTemplate,
   ListChecks,
   Pause,
@@ -118,6 +119,7 @@ interface StudyChecklistProps {
   onDeleteTemplate: (templateId: string) => Promise<void> | void;
   onOpenTemplatesInSettings?: () => void;
   onOpenStopwatch?: (taskId: string) => void;
+  onOpenBacklogJob?: (backlogJobId: string) => void;
   expandedView?: boolean;
 }
 
@@ -156,6 +158,7 @@ export function StudyChecklist({
   onDeleteTemplate,
   onOpenTemplatesInSettings,
   onOpenStopwatch,
+  onOpenBacklogJob,
   expandedView = false,
 }: StudyChecklistProps) {
   const [composerOpen, setComposerOpen] = useState(tasks.length === 0 || expandedView);
@@ -717,11 +720,23 @@ export function StudyChecklist({
                                   </button>
 
                                   {(task.isBonus ||
+                                    task.backlogJobId ||
                                     task.completed ||
                                     isNext ||
                                     durationEval.label ||
                                     hasSubtasks) && (
                                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                      {task.backlogJobId && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onOpenBacklogJob?.(task.backlogJobId!)}
+                                          title="Open linked Backlog job"
+                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-500/10 hover:bg-violet-500/20 text-violet-700 dark:text-violet-300 border border-violet-500/25 text-[10px] font-semibold uppercase tracking-wide transition-colors whitespace-nowrap"
+                                        >
+                                          <Layers className="w-2.5 h-2.5" aria-hidden="true" />
+                                          <span>Backlog</span>
+                                        </button>
+                                      )}
                                       {task.isBonus && (
                                         <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400 whitespace-nowrap">
                                           Bonus

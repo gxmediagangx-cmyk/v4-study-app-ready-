@@ -3,14 +3,20 @@
 import {
   createEmptyNextStudyFocus,
   createInitialDailyState,
+  sanitizeBacklogJobsList,
+  sanitizeDailyMissionHistory,
   sanitizeDailyState,
+  sanitizeMissionRoutineTemplates,
   sanitizeMistakesList,
   sanitizeOtherStuffList,
   sanitizeScheduleEvents,
   sanitizeStopwatchLogsList,
   sanitizeStudyTemplates,
+  type BacklogJob,
+  type DailyMissionHistoryEntry,
   type DailyRecord,
   type DailyState,
+  type MissionRoutineTemplate,
   type MistakeEntry,
   type NextStudyFocusState,
   type OtherStuffItem,
@@ -19,6 +25,11 @@ import {
   type WeeklyScheduleEvent,
 } from './daily-tracker';
 
+const STORAGE_BACKLOG_KEY = 'ruvo_backlog_jobs_v1';
+const STORAGE_BACKLOG_PREFS_KEY = 'ruvo_backlog_prefs_v1';
+const STORAGE_BACKLOG_SUBJECTS_KEY = 'ruvo_backlog_subjects_v1';
+const STORAGE_MISSION_TEMPLATES_KEY = 'ruvo_mission_templates_v1';
+const STORAGE_MISSION_HISTORY_KEY = 'ruvo_mission_history_v1';
 const STORAGE_STATE_KEY = 'ruvo_daily_state_v2';
 const LEGACY_STORAGE_STATE_KEY = 'mizan_daily_state_v2';
 const STORAGE_RECORDS_KEY = 'ruvo_daily_records_v2';
@@ -421,6 +432,182 @@ export function clearLocalRecordsCopy(): void {
     window.localStorage.removeItem(LEGACY_STORAGE_RECORDS_KEY);
   } catch {
     // Ignore storage errors gracefully
+  }
+}
+
+export function loadLocalBacklogJobs(): BacklogJob[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_BACKLOG_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeBacklogJobsList(parsed as Partial<BacklogJob>[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalBacklogJobs(jobs: BacklogJob[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_BACKLOG_KEY,
+      JSON.stringify(sanitizeBacklogJobsList(jobs))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearLocalBacklogCopy(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_BACKLOG_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export interface BacklogPreferences {
+  autoLoadScheduledBacklog: boolean;
+  unlinkBacklogOnTaskDelete: boolean;
+}
+
+export const DEFAULT_BACKLOG_PREFERENCES: BacklogPreferences = {
+  autoLoadScheduledBacklog: true,
+  unlinkBacklogOnTaskDelete: true,
+};
+
+export function loadLocalBacklogPreferences(): BacklogPreferences {
+  if (typeof window === 'undefined') {
+    return { ...DEFAULT_BACKLOG_PREFERENCES };
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_BACKLOG_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_BACKLOG_PREFERENCES };
+    const parsed = JSON.parse(raw) as Partial<BacklogPreferences> | null;
+    if (!parsed || typeof parsed !== 'object') {
+      return { ...DEFAULT_BACKLOG_PREFERENCES };
+    }
+    return {
+      autoLoadScheduledBacklog:
+        typeof parsed.autoLoadScheduledBacklog === 'boolean'
+          ? parsed.autoLoadScheduledBacklog
+          : true,
+      unlinkBacklogOnTaskDelete:
+        typeof parsed.unlinkBacklogOnTaskDelete === 'boolean'
+          ? parsed.unlinkBacklogOnTaskDelete
+          : true,
+    };
+  } catch {
+    return { ...DEFAULT_BACKLOG_PREFERENCES };
+  }
+}
+
+export function saveLocalBacklogPreferences(prefs: BacklogPreferences): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_BACKLOG_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadLocalMissionTemplates(): MissionRoutineTemplate[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_MISSION_TEMPLATES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeMissionRoutineTemplates(parsed as Partial<MissionRoutineTemplate>[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalMissionTemplates(templates: MissionRoutineTemplate[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_MISSION_TEMPLATES_KEY,
+      JSON.stringify(sanitizeMissionRoutineTemplates(templates))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadLocalMissionHistory(): DailyMissionHistoryEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_MISSION_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeDailyMissionHistory(parsed as Partial<DailyMissionHistoryEntry>[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalMissionHistory(entries: DailyMissionHistoryEntry[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_MISSION_HISTORY_KEY,
+      JSON.stringify(sanitizeDailyMissionHistory(entries))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export interface BacklogSubjectPreferences {
+  hiddenSubjects: string[];
+  customSubjects: string[];
+}
+
+export const DEFAULT_BACKLOG_SUBJECT_PREFERENCES: BacklogSubjectPreferences = {
+  hiddenSubjects: [],
+  customSubjects: [],
+};
+
+export function loadLocalBacklogSubjectPreferences(): BacklogSubjectPreferences {
+  if (typeof window === 'undefined') {
+    return { hiddenSubjects: [], customSubjects: [] };
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_BACKLOG_SUBJECTS_KEY);
+    if (!raw) return { hiddenSubjects: [], customSubjects: [] };
+    const parsed = JSON.parse(raw) as Partial<BacklogSubjectPreferences> | null;
+    if (!parsed || typeof parsed !== 'object') {
+      return { hiddenSubjects: [], customSubjects: [] };
+    }
+    const hiddenSubjects = Array.isArray(parsed.hiddenSubjects)
+      ? parsed.hiddenSubjects.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      : [];
+    const customSubjects = Array.isArray(parsed.customSubjects)
+      ? parsed.customSubjects.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      : [];
+    return {
+      hiddenSubjects: Array.from(new Set(hiddenSubjects)),
+      customSubjects: Array.from(new Set(customSubjects)),
+    };
+  } catch {
+    return { hiddenSubjects: [], customSubjects: [] };
+  }
+}
+
+export function saveLocalBacklogSubjectPreferences(prefs: BacklogSubjectPreferences): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_BACKLOG_SUBJECTS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota errors gracefully
   }
 }
 

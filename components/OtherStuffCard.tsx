@@ -10,6 +10,7 @@ import {
   ListTodo,
   Pencil,
   Plus,
+  Repeat,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import {
   addDaysToDateKey,
   formatTime12h,
   LIMITS,
+  type MissionRoutineTemplate,
   type OtherStuffItem,
   type OtherStuffPriority,
 } from '@/lib/daily-tracker';
@@ -37,6 +39,13 @@ interface OtherStuffCardProps {
     patch: { title: string; description?: string; priority: OtherStuffPriority }
   ) => void;
   onDeleteItem: (id: string) => void;
+  routineTemplates?: MissionRoutineTemplate[];
+  onSaveRoutineTemplate?: (payload: {
+    name: string;
+    steps: { title: string; description?: string; priority: OtherStuffPriority }[];
+  }) => void;
+  onApplyRoutineTemplate?: (template: MissionRoutineTemplate) => void;
+  onDeleteRoutineTemplate?: (templateId: string) => void;
 }
 
 const PRIORITY_UI: Record<
@@ -90,12 +99,19 @@ export function OtherStuffCard({
   onToggleItem,
   onUpdateItem,
   onDeleteItem,
+  routineTemplates = [],
+  onSaveRoutineTemplate,
+  onApplyRoutineTemplate,
+  onDeleteRoutineTemplate,
 }: OtherStuffCardProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<OtherStuffPriority>('none');
   const [customDateKey, setCustomDateKey] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
+  const [showRoutines, setShowRoutines] = useState(false);
+  const [routineName, setRoutineName] = useState('');
+  const [routineStepsText, setRoutineStepsText] = useState('');
   const [viewFilter, setViewFilter] = useState<'active' | 'done' | 'all'>('active');
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -172,50 +188,176 @@ export function OtherStuffCard({
               id="other-stuff-heading"
               className="font-display text-xs sm:text-sm font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100"
             >
-              Other Stuff
+              Daily Missions (Other Stuff)
             </h2>
+            <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+              Separate from Overall %
+            </span>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Personal daily errands (e.g. doing the laundry) &amp; items sent from your Calendar · Untracked (does not affect Ruvo scores)
+            Personal daily missions &amp; routine templates · Tracked in their own Insights tab without affecting Ruvo&apos;s overall score
           </p>
         </div>
 
-        <div className="inline-flex rounded-lg bg-slate-100 dark:bg-[#111629] border border-slate-200 dark:border-[#242B45] p-0.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setViewFilter('active')}
-            className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-              viewFilter === 'active'
-                ? 'bg-violet-600 text-white'
-                : 'text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            Active ({counts.active})
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewFilter('done')}
-            className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-              viewFilter === 'done'
-                ? 'bg-violet-600 text-white'
-                : 'text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            Done ({counts.done})
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewFilter('all')}
-            className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-              viewFilter === 'all'
-                ? 'bg-violet-600 text-white'
-                : 'text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            All ({counts.total})
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onSaveRoutineTemplate && (
+            <button
+              type="button"
+              onClick={() => setShowRoutines((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                showRoutines
+                  ? 'bg-emerald-600 text-white border-emerald-500'
+                  : 'bg-slate-100 dark:bg-[#111629] border-slate-200 dark:border-[#242B45] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-[#18203A]'
+              }`}
+            >
+              <Repeat className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Routines ({routineTemplates.length})</span>
+            </button>
+          )}
+          <div className="inline-flex rounded-lg bg-slate-100 dark:bg-[#111629] border border-slate-200 dark:border-[#242B45] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewFilter('active')}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                viewFilter === 'active'
+                  ? 'bg-violet-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Active ({counts.active})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewFilter('done')}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                viewFilter === 'done'
+                  ? 'bg-violet-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Done ({counts.done})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewFilter('all')}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                viewFilter === 'all'
+                  ? 'bg-violet-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              All ({counts.total})
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Reusable Daily Routine Templates Panel */}
+      {showRoutines && onSaveRoutineTemplate && (
+        <div className="p-3.5 rounded-xl bg-emerald-500/[0.04] border border-emerald-500/25 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+              Daily Routine Templates
+            </p>
+            {items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const todayTitles = items
+                    .filter((i) => i.dateKey === todayDateKey)
+                    .map((i) => i.title);
+                  const fallbackTitles = items.map((i) => i.title);
+                  const src = todayTitles.length > 0 ? todayTitles : fallbackTitles;
+                  setRoutineStepsText(src.join('\n'));
+                  if (!routineName.trim()) setRoutineName('Daily Routine');
+                }}
+                className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 hover:underline"
+              >
+                Use current missions
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+            <input
+              type="text"
+              value={routineName}
+              onChange={(e) => setRoutineName(e.target.value)}
+              placeholder="Routine name (e.g. Morning Reset)"
+              maxLength={LIMITS.MAX_TASK_TITLE_LEN}
+              className="rounded-lg bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#242B45] px-3 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const name = routineName.trim();
+                const steps = routineStepsText
+                  .split('\n')
+                  .map((l) => l.trim())
+                  .filter(Boolean)
+                  .map((t) => ({ title: t, priority: 'none' as OtherStuffPriority }));
+                if (!name || steps.length === 0) return;
+                onSaveRoutineTemplate({ name, steps });
+                setRoutineName('');
+                setRoutineStepsText('');
+              }}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
+            >
+              Save Routine
+            </button>
+          </div>
+
+          <textarea
+            value={routineStepsText}
+            onChange={(e) => setRoutineStepsText(e.target.value)}
+            rows={2}
+            placeholder={'One mission per line (e.g.\nDrink water & stretch\nClean desk\nCheck tomorrow schedule)'}
+            className="w-full rounded-lg bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#242B45] px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+          />
+
+          {routineTemplates.length > 0 && (
+            <div className="space-y-1.5 pt-1 border-t border-emerald-500/15">
+              {routineTemplates.map((tpl) => (
+                <div
+                  key={tpl.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B]"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                      {tpl.name}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {tpl.steps.length} {tpl.steps.length === 1 ? 'mission' : 'missions'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onApplyRoutineTemplate && (
+                      <button
+                        type="button"
+                        onClick={() => onApplyRoutineTemplate(tpl)}
+                        className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold"
+                      >
+                        Add to Today
+                      </button>
+                    )}
+                    {onDeleteRoutineTemplate && (
+                      <ConfirmDeleteButton
+                        onConfirm={() => onDeleteRoutineTemplate(tpl.id)}
+                        label="Delete"
+                        ariaLabel={`Delete routine ${tpl.name}`}
+                        confirmAriaLabel={`Confirm delete routine ${tpl.name}`}
+                        className="px-2 py-1 rounded-md text-[11px] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                        confirmClassName="px-2 py-1 rounded-md text-[11px] font-semibold bg-rose-600 text-white"
+                        cancelClassName="px-2 py-1 rounded-md text-[11px] bg-slate-100 dark:bg-[#171E36] text-slate-600 dark:text-slate-300"
+                      />
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Add Errand Form */}
       <form onSubmit={handleSubmit} className="space-y-2.5">

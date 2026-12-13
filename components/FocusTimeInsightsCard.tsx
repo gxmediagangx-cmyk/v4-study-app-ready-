@@ -455,14 +455,29 @@ export function FocusTimeInsightsCard({
 
       {/* Legend */}
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm bg-sky-500/35 border border-sky-400/60" aria-hidden="true" />
-          Elapsed window (outer bar)
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" aria-hidden="true" />
-          Focused time (inner bar)
-        </span>
+        {chartShape === 'bars' ? (
+          <>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm bg-sky-500/35 border border-sky-400/60" aria-hidden="true" />
+              Elapsed window (outer bar)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" aria-hidden="true" />
+              Focused time (inner bar)
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 border-t-2 border-dashed border-sky-400" aria-hidden="true" />
+              Elapsed window (dashed)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 border-t-2 border-emerald-500" aria-hidden="true" />
+              Focused time (solid)
+            </span>
+          </>
+        )}
         <span className="inline-flex items-center gap-1.5">
           <span className="font-mono font-semibold text-violet-600 dark:text-violet-400">%</span>
           Focus density per day
@@ -622,9 +637,13 @@ export function FocusTimeInsightsCard({
                         return (
                           <g
                             key={pt.id}
+                            tabIndex={0}
+                            role="button"
+                            aria-label={`${pt.dayLabel}: Focused ${formatCompactDuration(pt.focusedSec)}, Elapsed ${formatCompactDuration(pt.elapsedSec)}${pt.focusPct !== null ? `, ${pt.focusPct}% focus` : ''}`}
                             onClick={() => setSelectedId(pt.id)}
                             onMouseEnter={() => setSelectedId(pt.id)}
-                            className="cursor-pointer"
+                            onFocus={() => setSelectedId(pt.id)}
+                            className="cursor-pointer focus:outline-none"
                           >
                             <rect
                               x={pt.cx - slotW / 2}
@@ -665,7 +684,9 @@ export function FocusTimeInsightsCard({
                               y={baseLineY + 18}
                               textAnchor="middle"
                               className={`text-[10px] font-mono ${
-                                isSelected
+                                pt.isLiveToday
+                                  ? 'fill-violet-600 dark:fill-violet-400 font-semibold'
+                                  : isSelected
                                   ? 'fill-slate-900 dark:fill-white font-semibold'
                                   : 'fill-slate-400 dark:fill-slate-500'
                               }`}
@@ -680,96 +701,113 @@ export function FocusTimeInsightsCard({
                 })()}
 
               {/* Bars */}
-              {chartShape === 'bars' &&
-                visiblePoints.map((pt, idx) => {
-                  const slotW = plotW / Math.max(1, visiblePoints.length);
-                  const barW = Math.min(52, Math.max(14, slotW * 0.62));
-                  const cx = padLeft + slotW * idx + slotW / 2;
-                  const x = cx - barW / 2;
-                  const elapsedH = pt.elapsedSec > 0 ? Math.max(4, (pt.elapsedSec / maxSec) * plotH) : 0;
-                  const focusedH = pt.focusedSec > 0 ? Math.max(4, (pt.focusedSec / maxSec) * plotH) : 0;
-                  const elapsedY = baseLineY - elapsedH;
-                  const focusedY = baseLineY - focusedH;
-                  const isSelected = inspectedPoint?.id === pt.id;
-                  const pct = pt.focusPct;
-                  const innerFill =
-                    pct === null
-                      ? '#64748B'
-                      : pct >= 75
-                      ? '#10B981'
-                      : pct >= 50
-                      ? '#8B5CF6'
-                      : '#F59E0B';
-                  const xLabel = pt.isLiveToday ? 'Today' : pt.dateKey.slice(5);
+              {chartShape === 'bars' && (
+                <g data-testid="focus-shape-bars">
+                  <line
+                    x1={padLeft}
+                    y1={baseLineY}
+                    x2={chartWidth - padRight}
+                    y2={baseLineY}
+                    className="stroke-slate-300 dark:stroke-slate-600/70"
+                    strokeWidth="1.25"
+                  />
+                  {visiblePoints.map((pt, idx) => {
+                    const slotW = plotW / Math.max(1, visiblePoints.length);
+                    const barW = Math.min(34, Math.max(12, slotW * 0.48));
+                    const cx = padLeft + slotW * idx + slotW / 2;
+                    const x = cx - barW / 2;
+                    const elapsedH = pt.elapsedSec > 0 ? Math.max(3, (pt.elapsedSec / maxSec) * plotH) : 0;
+                    const focusedH = pt.focusedSec > 0 ? Math.max(3, (pt.focusedSec / maxSec) * plotH) : 0;
+                    const elapsedY = baseLineY - elapsedH;
+                    const focusedY = baseLineY - focusedH;
+                    const isSelected = inspectedPoint?.id === pt.id;
+                    const pct = pt.focusPct;
+                    const innerFill =
+                      pct === null
+                        ? '#64748B'
+                        : pct >= 75
+                        ? '#10B981'
+                        : pct >= 50
+                        ? '#8B5CF6'
+                        : '#F59E0B';
+                    const xLabel = pt.isLiveToday ? 'Today' : pt.dateKey.slice(5);
 
-                  return (
-                    <g
-                      key={pt.id}
-                      onClick={() => setSelectedId(pt.id)}
-                      onMouseEnter={() => setSelectedId(pt.id)}
-                      className="cursor-pointer"
-                    >
-                      <rect
-                        x={padLeft + slotW * idx}
-                        y={padTop}
-                        width={slotW}
-                        height={plotH + 24}
-                        fill={isSelected ? 'rgba(139,92,246,0.08)' : 'transparent'}
-                        rx="6"
-                      />
-                      {elapsedH > 0 && (
+                    return (
+                      <g
+                        key={pt.id}
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`${pt.dayLabel}: Focused ${formatCompactDuration(pt.focusedSec)}, Elapsed ${formatCompactDuration(pt.elapsedSec)}${pct !== null ? `, ${pct}% focus` : ''}`}
+                        onClick={() => setSelectedId(pt.id)}
+                        onMouseEnter={() => setSelectedId(pt.id)}
+                        onFocus={() => setSelectedId(pt.id)}
+                        className="cursor-pointer focus:outline-none"
+                      >
                         <rect
-                          x={x}
-                          y={elapsedY}
-                          width={barW}
-                          height={elapsedH}
-                          rx="6"
-                          className="fill-sky-500/25 stroke-sky-400/60"
-                          strokeWidth={isSelected ? '1.8' : '1'}
-                        />
-                      )}
-                      {focusedH > 0 && (
-                        <rect
-                          x={x + Math.min(3, barW * 0.1)}
-                          y={focusedY}
-                          width={Math.max(4, barW - Math.min(6, barW * 0.2))}
-                          height={focusedH}
+                          x={padLeft + slotW * idx}
+                          y={padTop}
+                          width={slotW}
+                          height={plotH + 24}
+                          fill={isSelected ? 'rgba(139,92,246,0.07)' : 'transparent'}
                           rx="4"
-                          fill={innerFill}
-                          fillOpacity={pt.isLiveToday ? 0.9 : 0.95}
                         />
-                      )}
-                      {pct !== null && (
+                        {elapsedH > 0 && (
+                          <rect
+                            x={x}
+                            y={elapsedY}
+                            width={barW}
+                            height={elapsedH}
+                            rx="3"
+                            className="fill-sky-500/20 stroke-sky-400/55"
+                            strokeWidth={isSelected ? '1.6' : '1'}
+                          />
+                        )}
+                        {focusedH > 0 && (
+                          <rect
+                            x={x + Math.min(2.5, barW * 0.1)}
+                            y={focusedY}
+                            width={Math.max(4, barW - Math.min(5, barW * 0.2))}
+                            height={focusedH}
+                            rx="2"
+                            fill={innerFill}
+                            fillOpacity={pt.isLiveToday ? 0.92 : 0.95}
+                          />
+                        )}
+                        {pct !== null && (
+                          <text
+                            x={cx}
+                            y={Math.max(14, (elapsedH > 0 ? elapsedY : focusedY) - 6)}
+                            textAnchor="middle"
+                            className={`text-[10px] font-mono font-semibold ${
+                              pct >= 75
+                                ? 'fill-emerald-600 dark:fill-emerald-400'
+                                : pct >= 50
+                                ? 'fill-violet-600 dark:fill-violet-400'
+                                : 'fill-amber-600 dark:fill-amber-400'
+                            }`}
+                          >
+                            {pct}%
+                          </text>
+                        )}
                         <text
                           x={cx}
-                          y={Math.max(14, (elapsedH > 0 ? elapsedY : focusedY) - 6)}
+                          y={baseLineY + 18}
                           textAnchor="middle"
-                          className={`text-[10px] font-mono font-semibold ${
-                            pct >= 75
-                              ? 'fill-emerald-600 dark:fill-emerald-400'
-                              : pct >= 50
-                              ? 'fill-violet-600 dark:fill-violet-400'
-                              : 'fill-amber-600 dark:fill-amber-400'
+                          className={`text-[10px] font-mono ${
+                            pt.isLiveToday
+                              ? 'fill-violet-600 dark:fill-violet-400 font-semibold'
+                              : isSelected
+                              ? 'fill-slate-900 dark:fill-white font-semibold'
+                              : 'fill-slate-400 dark:fill-slate-500'
                           }`}
                         >
-                          {pct}%
+                          {xLabel}
                         </text>
-                      )}
-                      <text
-                        x={cx}
-                        y={baseLineY + 18}
-                        textAnchor="middle"
-                        className={`text-[10px] font-mono ${
-                          isSelected
-                            ? 'fill-slate-900 dark:fill-white font-semibold'
-                            : 'fill-slate-400 dark:fill-slate-500'
-                        }`}
-                      >
-                        {xLabel}
-                      </text>
-                    </g>
-                  );
-                })}
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
             </svg>
           </div>
 
@@ -789,6 +827,9 @@ export function FocusTimeInsightsCard({
                   </span>
                   <span className="text-amber-700 dark:text-amber-400 font-semibold">
                     Gap {formatCompactDuration(inspectedPoint.gapSec)}
+                    {inspectedPoint.elapsedSec > 0 && inspectedPoint.gapSec > 0
+                      ? ` (${Math.round((inspectedPoint.gapSec / inspectedPoint.elapsedSec) * 100)}%)`
+                      : ''}
                   </span>
                   <span className="text-violet-700 dark:text-violet-400 font-bold">
                     {inspectedPoint.focusPct !== null ? `${inspectedPoint.focusPct}%` : '—'}

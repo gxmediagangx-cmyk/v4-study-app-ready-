@@ -1,7 +1,17 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { BarChart3, Clock, Sparkles, Trophy, TrendingDown, TrendingUp } from 'lucide-react';
+import {
+  BarChart3,
+  CheckCircle2,
+  Clock,
+  ListChecks,
+  SkipForward,
+  Sparkles,
+  Trophy,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
 import {
   computeDaySummary,
   computeRecordStudyBasePct,
@@ -261,6 +271,8 @@ export function ProgressChart({
       const x =
         chartShape === 'origin'
           ? padLeft + ((idx + 1) / Math.max(1, n)) * plotW
+          : chartShape === 'bars'
+          ? padLeft + (idx + 0.5) * (plotW / Math.max(1, n))
           : n === 1
           ? padLeft + plotW / 2
           : padLeft + (idx / (n - 1)) * plotW;
@@ -540,27 +552,38 @@ export function ProgressChart({
         {/* Visual Direction Legend */}
         {(orderedRecords.length >= 2 || metric === 'subtasks' || (metric === 'study' && hasStudyBoostDifference)) && (
           <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-              <span className="w-2.5 h-0.5 rounded bg-emerald-500" aria-hidden="true" />
-              {metric === 'subtasks'
-                ? 'Done % (Up / Best)'
-                : metric === 'study'
-                ? 'Study + Boost (Up)'
-                : 'Up / Best'}
-            </span>
-            <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-medium">
-              <span className="w-2.5 h-0.5 rounded bg-rose-500" aria-hidden="true" />
-              Drop
-            </span>
-            <span className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-400 font-medium">
-              <span className="w-2.5 h-0.5 rounded bg-violet-500" aria-hidden="true" />
-              Steady
-            </span>
-            {metric === 'study' && hasStudyBoostDifference && (
-              <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-300 font-medium">
-                <span className="w-3 border-t-2 border-dashed border-slate-400" aria-hidden="true" />
-                Base Plan %
-              </span>
+            {metric === 'subtasks' ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" aria-hidden="true" />
+                  Done %
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" aria-hidden="true" />
+                  Skipped %
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+                  <span className="w-2.5 h-0.5 rounded bg-emerald-500" aria-hidden="true" />
+                  {metric === 'study' ? 'Study + Boost (Up)' : 'Up / Best'}
+                </span>
+                <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-medium">
+                  <span className="w-2.5 h-0.5 rounded bg-rose-500" aria-hidden="true" />
+                  Drop
+                </span>
+                <span className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-400 font-medium">
+                  <span className="w-2.5 h-0.5 rounded bg-violet-500" aria-hidden="true" />
+                  Steady
+                </span>
+                {metric === 'study' && hasStudyBoostDifference && chartShape !== 'bars' && (
+                  <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-300 font-medium">
+                    <span className="w-3 border-t-2 border-dashed border-slate-400" aria-hidden="true" />
+                    Base Plan %
+                  </span>
+                )}
+              </>
             )}
           </div>
         )}
@@ -790,6 +813,40 @@ export function ProgressChart({
                     />
                     {points.map((pt, idx) => {
                       const slotW = plotW / Math.max(1, points.length);
+                      if (metric === 'subtasks') {
+                        const pairBarW = Math.min(16, Math.max(6, slotW * 0.28));
+                        const singleBarW = Math.min(20, Math.max(8, slotW * 0.42));
+                        const gap = 3;
+                        const doneH = pt.subtaskStats.completionPct > 0 ? Math.max(3, baseLineY - pt.y) : 0;
+                        const skipH = pt.subtaskStats.skippedPct > 0 ? Math.max(3, baseLineY - pt.skippedY) : 0;
+                        const both = doneH > 0 && skipH > 0;
+                        return (
+                          <g key={`bar-pair-${pt.rec.id}`}>
+                            {doneH > 0 && (
+                              <rect
+                                x={both ? pt.x - pairBarW - gap / 2 : pt.x - singleBarW / 2}
+                                y={pt.y}
+                                width={both ? pairBarW : singleBarW}
+                                height={doneH}
+                                rx="2"
+                                fill="#10B981"
+                                fillOpacity={pt.rec.isLiveToday ? 0.95 : 0.9}
+                              />
+                            )}
+                            {skipH > 0 && (
+                              <rect
+                                x={both ? pt.x + gap / 2 : pt.x - singleBarW / 2}
+                                y={pt.skippedY}
+                                width={both ? pairBarW : singleBarW}
+                                height={skipH}
+                                rx="2"
+                                fill="#F59E0B"
+                                fillOpacity={pt.rec.isLiveToday ? 0.95 : 0.9}
+                              />
+                            )}
+                          </g>
+                        );
+                      }
                       const barW = Math.min(20, Math.max(8, slotW * 0.42));
                       const barH = Math.max(2, baseLineY - pt.y);
                       const isBest = idx === bestIdx;
@@ -797,7 +854,7 @@ export function ProgressChart({
                       const isUp = pt.delta !== null && pt.delta > 0;
                       const isDown = pt.delta !== null && pt.delta < 0;
                       const barFill = pt.rec.isLiveToday
-                        ? '#E2E8F0'
+                        ? '#94A3B8'
                         : isBest || isUp
                         ? '#10B981'
                         : isDrop || isDown
@@ -812,7 +869,7 @@ export function ProgressChart({
                           height={barH}
                           rx="2"
                           fill={barFill}
-                          fillOpacity={pt.rec.isLiveToday ? 0.92 : 0.88}
+                          fillOpacity={pt.rec.isLiveToday ? 0.95 : 0.88}
                         />
                       );
                     })}
@@ -881,8 +938,8 @@ export function ProgressChart({
                   </>
                 )}
 
-                {/* Base Plan % dashed line beneath boosted Study Plan curve */}
-                {metric === 'study' && hasStudyBoostDifference && points.length >= 2 && (
+                {/* Base Plan % dashed line beneath boosted Study Plan curve (hidden on pure Bars view) */}
+                {metric === 'study' && hasStudyBoostDifference && chartShape !== 'bars' && points.length >= 2 && (
                   <polyline
                     fill="none"
                     stroke="#94A3B8"
@@ -897,6 +954,7 @@ export function ProgressChart({
                 )}
                 {metric === 'study' &&
                   hasStudyBoostDifference &&
+                  chartShape !== 'bars' &&
                   points.map((pt) =>
                     pt.val !== pt.baseStudyVal ? (
                       <g key={`base-study-${pt.rec.id}`} className="pointer-events-none">
@@ -973,11 +1031,18 @@ export function ProgressChart({
                     Math.max(pt.x - tagWidth / 2, padLeft),
                     width - padRight - tagWidth
                   );
+                  const anchorY =
+                    metric === 'subtasks' && chartShape === 'bars'
+                      ? Math.min(pt.y, pt.skippedY)
+                      : pt.y;
                   const placeBelow =
-                    (isDrop || isValley) && pt.y < baseLineY - 26 && pt.y > padTop + 12;
+                    chartShape !== 'bars' &&
+                    (isDrop || isValley) &&
+                    anchorY < baseLineY - 26 &&
+                    anchorY > padTop + 12;
                   const tagY = placeBelow
-                    ? Math.min(baseLineY - 19, pt.y + 11)
-                    : Math.max(4, pt.y - 26);
+                    ? Math.min(baseLineY - 19, anchorY + 11)
+                    : Math.max(4, anchorY - 24);
 
                   const tagFill = isBest
                     ? '#059669'
@@ -988,35 +1053,55 @@ export function ProgressChart({
                     : '#7C3AED';
 
                   const inlineY = placeBelow
-                    ? Math.min(baseLineY - 5, pt.y + 17)
-                    : Math.max(12, pt.y - 10);
+                    ? Math.min(baseLineY - 5, anchorY + 17)
+                    : Math.max(12, anchorY - 8);
 
                   return (
                     <g key={pt.rec.id}>
-                      {(isBest || isDrop || isSelected) && (
-                        <circle
-                          cx={pt.x}
-                          cy={pt.y}
-                          r={isBest || isDrop ? 9.5 : 8}
-                          fill={nodeColor}
-                          fillOpacity="0.18"
+                      {chartShape === 'bars' ? (
+                        <rect
+                          x={pt.x - (plotW / Math.max(1, points.length)) / 2}
+                          y={padTop - 8}
+                          width={plotW / Math.max(1, points.length)}
+                          height={plotH + 34}
+                          fill={isSelected ? 'rgba(139,92,246,0.06)' : 'transparent'}
+                          rx="6"
+                          className="cursor-pointer"
+                          tabIndex={0}
+                          role="button"
+                          aria-label={`${pt.rec.dayLabel}: ${formatMetricReadout(pt.rec, metric)}`}
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onFocus={() => setActiveIndex(idx)}
+                          onClick={() => setActiveIndex(idx)}
                         />
+                      ) : (
+                        <>
+                          {(isBest || isDrop || isSelected) && (
+                            <circle
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={isBest || isDrop ? 9.5 : 8}
+                              fill={nodeColor}
+                              fillOpacity="0.18"
+                            />
+                          )}
+                          <circle
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={isBest || isDrop || isSelected ? 5.5 : 4.2}
+                            fill={nodeColor}
+                            stroke="#FFFFFF"
+                            strokeWidth="1.8"
+                            className="cursor-pointer"
+                            tabIndex={0}
+                            role="button"
+                            aria-label={`${pt.rec.dayLabel}: ${formatMetricReadout(pt.rec, metric)}`}
+                            onMouseEnter={() => setActiveIndex(idx)}
+                            onFocus={() => setActiveIndex(idx)}
+                            onClick={() => setActiveIndex(idx)}
+                          />
+                        </>
                       )}
-                      <circle
-                        cx={pt.x}
-                        cy={pt.y}
-                        r={isBest || isDrop || isSelected ? 5.5 : 4.2}
-                        fill={nodeColor}
-                        stroke="#FFFFFF"
-                        strokeWidth="1.8"
-                        className="cursor-pointer"
-                        tabIndex={0}
-                        role="button"
-                        aria-label={`${pt.rec.dayLabel}: ${formatMetricReadout(pt.rec, metric)}`}
-                        onMouseEnter={() => setActiveIndex(idx)}
-                        onFocus={() => setActiveIndex(idx)}
-                        onClick={() => setActiveIndex(idx)}
-                      />
 
                       {tagText && (
                         <g className="pointer-events-none">
@@ -1084,43 +1169,61 @@ export function ProgressChart({
             {inspectedPoint && (
               <div
                 data-testid="chart-inspector"
-                className="mt-2 pt-2.5 border-t border-slate-100 dark:border-[#1A2036] flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400"
+                className="mt-2 pt-2.5 border-t border-slate-100 dark:border-[#1A2036] space-y-2 text-xs text-slate-600 dark:text-slate-400"
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-slate-900 dark:text-slate-100">
-                    {inspectedPoint.rec.dayLabel}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono text-violet-600 dark:text-violet-400 font-semibold tabular-nums">
-                    {formatMetricReadout(inspectedPoint.rec, metric)}
-                  </span>
-                  {inspectedPoint.delta !== null && (
-                    <span
-                      className={`font-mono text-[11px] font-semibold tabular-nums ${
-                        inspectedPoint.delta > 0
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : inspectedPoint.delta < 0
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      ({inspectedPoint.delta > 0 ? `+${inspectedPoint.delta}%` : `${inspectedPoint.delta}%`} vs prev)
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-slate-900 dark:text-slate-100">
+                      {inspectedPoint.rec.dayLabel}
                     </span>
-                  )}
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono text-violet-600 dark:text-violet-400 font-semibold tabular-nums">
+                      {formatMetricReadout(inspectedPoint.rec, metric)}
+                    </span>
+                    {inspectedPoint.delta !== null && (
+                      <span
+                        className={`font-mono text-[11px] font-semibold tabular-nums ${
+                          inspectedPoint.delta > 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : inspectedPoint.delta < 0
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        ({inspectedPoint.delta > 0 ? `+${inspectedPoint.delta}%` : `${inspectedPoint.delta}%`} vs prev)
+                      </span>
+                    )}
+                  </div>
+                  <div className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                    {metric === 'subtasks' && inspectedPoint.subtaskStats.total > 0 ? (
+                      <>
+                        {inspectedPoint.subtaskStats.remaining} left · {inspectedPoint.subtaskStats.total} total
+                      </>
+                    ) : (
+                      <>
+                        {computeRecordStudyProgressPct(inspectedPoint.rec)}% Study ({inspectedPoint.rec.studyCompleted}/{inspectedPoint.rec.studyTotal}) ·{' '}
+                        {inspectedPoint.rec.prayersCompleted}/5 Prayers ·{' '}
+                        {countRechargeDone(inspectedPoint.rec)}/4 Recharge
+                      </>
+                    )}
+                  </div>
                 </div>
-                <div className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                  {metric === 'subtasks' && inspectedPoint.subtaskStats.total > 0 ? (
-                    <>
-                      {inspectedPoint.subtaskStats.remaining} left · {inspectedPoint.subtaskStats.total} total
-                    </>
-                  ) : (
-                    <>
-                      {computeRecordStudyProgressPct(inspectedPoint.rec)}% Study ({inspectedPoint.rec.studyCompleted}/{inspectedPoint.rec.studyTotal}) ·{' '}
-                      {inspectedPoint.rec.prayersCompleted}/5 Prayers ·{' '}
-                      {countRechargeDone(inspectedPoint.rec)}/4 Recharge
-                    </>
-                  )}
-                </div>
+                {metric === 'subtasks' && inspectedPoint.subtaskStats.total > 0 && (
+                  <div className="flex h-2 w-full rounded-full overflow-hidden bg-slate-200/80 dark:bg-white/10">
+                    <div
+                      className="h-full bg-emerald-500 transition-[width] duration-300"
+                      style={{
+                        width: `${Math.round((inspectedPoint.subtaskStats.completed / inspectedPoint.subtaskStats.total) * 100)}%`,
+                      }}
+                    />
+                    <div
+                      className="h-full bg-amber-500 transition-[width] duration-300"
+                      style={{
+                        width: `${Math.round((inspectedPoint.subtaskStats.skipped / inspectedPoint.subtaskStats.total) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -1128,39 +1231,107 @@ export function ProgressChart({
 
         {/* 3 Insight Tiles */}
         {metric === 'subtasks' ? (
-          <div
-            data-testid="subtask-chart-tiles"
-            className="mt-4 grid grid-cols-3 gap-2.5"
-          >
-            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#12172B] border border-slate-200/70 dark:border-[#1E243B] min-w-0">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Subtasks done</p>
-              <p className="mt-1 font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400 truncate tabular-nums">
-                {rangeSubtaskTotals.completed}{' '}
-                <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                  / {rangeSubtaskTotals.activeTotal}
-                </span>
-              </p>
+          <div className="mt-4 space-y-2.5">
+            <div
+              data-testid="subtask-chart-tiles"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+            >
+              {/* Done Rate */}
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-4 py-3.5 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Done Rate
+                  </span>
+                  {liveTodayRecord && (
+                    <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 tabular-nums">
+                      Today {computeSubtaskStats(liveTodayRecord.studyTasks ?? []).completionPct}%
+                    </span>
+                  )}
+                </div>
+                <p className="mt-2 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums leading-none">
+                  {rangeSubtaskTotals.completionPct}%
+                </p>
+                <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                  {rangeSubtaskTotals.completed} done of {rangeSubtaskTotals.activeTotal} active
+                </p>
+              </div>
+
+              {/* Skip Rate */}
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3.5 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                    <SkipForward className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Skip Rate
+                  </span>
+                  {liveTodayRecord && (
+                    <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-800 dark:text-amber-300 tabular-nums">
+                      Today {computeSubtaskStats(liveTodayRecord.studyTasks ?? []).skipped}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-2 font-mono text-2xl font-bold text-amber-700 dark:text-amber-300 tabular-nums leading-none">
+                  {rangeSubtaskTotals.skippedPct}%
+                </p>
+                <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                  {rangeSubtaskTotals.skipped} skipped of {rangeSubtaskTotals.total} total
+                </p>
+              </div>
+
+              {/* Total Tracked */}
+              <div className="rounded-xl border border-violet-500/25 bg-violet-500/[0.06] px-4 py-3.5 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-violet-700 dark:text-violet-400">
+                    <ListChecks className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Total Tracked
+                  </span>
+                  <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-800 dark:text-violet-300 tabular-nums">
+                    {rangeSubtaskTotals.remaining} left
+                  </span>
+                </div>
+                <p className="mt-2 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums leading-none">
+                  {rangeSubtaskTotals.total}
+                </p>
+                <div className="mt-2 flex h-1.5 w-full rounded-full overflow-hidden bg-slate-200/80 dark:bg-white/10">
+                  <div
+                    className="h-full bg-emerald-500 transition-[width] duration-300"
+                    style={{
+                      width: `${
+                        rangeSubtaskTotals.total > 0
+                          ? Math.round((rangeSubtaskTotals.completed / rangeSubtaskTotals.total) * 100)
+                          : 0
+                      }%`,
+                    }}
+                  />
+                  <div
+                    className="h-full bg-amber-500 transition-[width] duration-300"
+                    style={{
+                      width: `${
+                        rangeSubtaskTotals.total > 0
+                          ? Math.round((rangeSubtaskTotals.skipped / rangeSubtaskTotals.total) * 100)
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+                <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                  Across {orderedRecords.length} {orderedRecords.length === 1 ? 'day' : 'days'}
+                </p>
+              </div>
             </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#12172B] border border-slate-200/70 dark:border-[#1E243B] min-w-0">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Subtasks skipped</p>
-              <p className="mt-1 font-mono text-xs font-semibold text-amber-600 dark:text-amber-400 truncate tabular-nums">
-                {rangeSubtaskTotals.skipped}{' '}
-                <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                  ({rangeSubtaskTotals.skippedPct}%)
-                </span>
-              </p>
-            </div>
-
-            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#12172B] border border-slate-200/70 dark:border-[#1E243B] min-w-0">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Completion rate</p>
-              <p className="mt-1 font-mono text-xs font-semibold text-violet-600 dark:text-violet-400 truncate tabular-nums">
-                {rangeSubtaskTotals.completionPct}%{' '}
-                <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                  {rangeSubtaskTotals.remaining} left
-                </span>
-              </p>
-            </div>
+            {rangeSubtaskTotals.total > 0 && (
+              <div className="flex items-start gap-2 rounded-lg border border-slate-200/70 dark:border-[#1E243B] bg-slate-50/50 dark:bg-white/[0.02] px-3 py-2 text-xs text-slate-600 dark:text-slate-300">
+                <TrendingUp className="w-3.5 h-3.5 mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <p className="leading-relaxed">
+                  {rangeSubtaskTotals.skippedPct >= 30
+                    ? `Skip rate is ${rangeSubtaskTotals.skippedPct}% across this range — try breaking big study tasks into smaller, easier-to-finish steps.`
+                    : rangeSubtaskTotals.completionPct >= 80
+                    ? `Strong follow-through (${rangeSubtaskTotals.completionPct}% done) — your subtask sizing is dialed in.`
+                    : `${rangeSubtaskTotals.remaining} ${rangeSubtaskTotals.remaining === 1 ? 'step' : 'steps'} remaining in this window — finishing small steps first builds momentum quickly.`}
+                </p>
+              </div>
+            )}
           </div>
         ) : metric === 'study' ? (
           <div

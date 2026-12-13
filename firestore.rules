@@ -158,11 +158,20 @@ service cloud.firestore {
         && nf.dismissedTaskIds is list && nf.dismissedTaskIds.size() <= 50;
     }
 
+    function isValidBacklogPrefsMap(bp) {
+      return bp is map
+        && (!('autoLoadScheduledBacklog' in bp) || bp.autoLoadScheduledBacklog is bool)
+        && (!('unlinkBacklogOnTaskDelete' in bp) || bp.unlinkBacklogOnTaskDelete is bool);
+    }
+
+    function isValidBacklogSubjectsMap(bs) {
+      return bs is map
+        && (!('hiddenSubjects' in bs) || (bs.hiddenSubjects is list && bs.hiddenSubjects.size() <= 100))
+        && (!('customSubjects' in bs) || (bs.customSubjects is list && bs.customSubjects.size() <= 100));
+    }
+
     function isValidUserPreferences(data, userId) {
       return data.keys().hasAll([
-          'ownerId', 'selectedAvatarId', 'themeSurface', 'nextFocus', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
           'ownerId', 'selectedAvatarId', 'themeSurface', 'nextFocus', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
@@ -183,6 +192,10 @@ service cloud.firestore {
           'rose-blush', 'lilac-haze', 'apricot-cream', 'soft-lemon'
         ]
         && isValidNextFocusMap(data.nextFocus)
+        && (!('backlogPrefs' in data) || isValidBacklogPrefsMap(data.backlogPrefs))
+        && (!('backlogSubjects' in data) || isValidBacklogSubjectsMap(data.backlogSubjects))
+        && (!('missionTemplates' in data) || (data.missionTemplates is list && data.missionTemplates.size() <= 40))
+        && (!('missionHistory' in data) || (data.missionHistory is list && data.missionHistory.size() <= 365))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -395,6 +408,42 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidBacklogStepMap(step) {
+      return step is map
+        && step.keys().hasAll(['id', 'title', 'completed'])
+        && step.id is string && step.id.size() >= 1 && step.id.size() <= 128
+        && step.title is string && step.title.size() >= 1 && step.title.size() <= 1000
+        && step.completed is bool
+        && (!('isBonus' in step) || step.isBonus is bool)
+        && (!('plannedMinutes' in step) || (step.plannedMinutes is number && step.plannedMinutes >= 0))
+        && (!('actualMinutes' in step) || (step.actualMinutes is number && step.actualMinutes >= 0));
+    }
+
+    function isValidBacklogStepsList(steps) {
+      return steps is list
+        && steps.size() <= 60
+        && (steps.size() == 0 || isValidBacklogStepMap(steps[0]));
+    }
+
+    function isValidBacklogJob(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'subject', 'title', 'status', 'steps', 'order', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 1000
+        && data.status in ['backlog', 'in-progress', 'done', 'archived']
+        && (!('lessonNumber' in data) || (data.lessonNumber is string && data.lessonNumber.size() <= 160))
+        && (!('sourceNote' in data) || (data.sourceNote is string && data.sourceNote.size() <= 800))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 16000))
+        && (!('estimatedMinutes' in data) || (data.estimatedMinutes is number && data.estimatedMinutes >= 0))
+        && isValidBacklogStepsList(data.steps)
+        && data.order is number && data.order >= 0
+        && (!('linkedStudyDates' in data) || (data.linkedStudyDates is list && data.linkedStudyDates.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId}/private/{docId} {
       allow get: if isOwner(userId) && isValidId(userId) && docId in ['profile', 'preferences'];
@@ -423,12 +472,8 @@ service cloud.firestore {
           || (
             docId == 'preferences'
             && isValidUserPreferences(incoming(), userId)
-            && (
-              isLegacyMigrationAllowed()
-              || incoming().diff(existing()).affectedKeys().hasOnly([
-                'selectedAvatarId', 'themeSurface', 'nextFocus', 'updatedAt'
-              ])
-            )
+            && isOwnerPreservedOrBackfilled(userId)
+            && isCreatedAtPreservedOrBackfilled()
           )
         );
     }
@@ -576,6 +621,25 @@ service cloud.firestore {
         && isValidStopwatchLogEntry(incoming(), userId)
         && incoming().createdAt == request.time;
       allow delete: if isOwner(userId) && isValidId(userId) && isValidId(logId);
+    }
+
+    match /users/{userId}/backlog/{jobId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(jobId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(jobId)
+        && isValidBacklogJob(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(jobId)
+        && isValidBacklogJob(incoming(), userId)
+        && isOwnerPreservedOrBackfilled(userId)
+        && isCreatedAtPreservedOrBackfilled()
+        && incoming().updatedAt == request.time;
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(jobId);
     }
   }
 }

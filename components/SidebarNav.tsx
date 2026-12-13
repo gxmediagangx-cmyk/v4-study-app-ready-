@@ -9,6 +9,8 @@ import {
   BookOpen,
   CalendarDays,
   Cloud,
+  History,
+  Layers,
   LayoutGrid,
   LogOut,
   Moon,
@@ -24,11 +26,13 @@ import { PetAvatar } from './PetAvatar';
 export type ActiveTab =
   | 'dashboard'
   | 'study'
+  | 'backlog'
   | 'focus'
   | 'mistakes'
   | 'prayers'
   | 'progress'
   | 'history'
+  | 'logs'
   | 'achievements'
   | 'settings';
 
@@ -52,11 +56,13 @@ interface SidebarNavProps {
 const NAV_ITEMS: { id: ActiveTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'dashboard', label: 'Dashboard', Icon: LayoutGrid },
   { id: 'study', label: 'Study Plan', Icon: BookOpen },
+  { id: 'backlog', label: 'Backlog', Icon: Layers },
   { id: 'focus', label: 'Stopwatch', Icon: Timer },
   { id: 'mistakes', label: 'Mistakes Review', Icon: NotebookPen },
   { id: 'prayers', label: 'Prayers & Habits', Icon: Moon },
   { id: 'progress', label: 'Insights', Icon: BarChart3 },
   { id: 'history', label: 'Schedule', Icon: CalendarDays },
+  { id: 'logs', label: 'Daily Logs', Icon: History },
   { id: 'achievements', label: 'Achievements', Icon: Award },
   { id: 'settings', label: 'Settings', Icon: Settings },
 ];

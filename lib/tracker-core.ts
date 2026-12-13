@@ -98,6 +98,14 @@ export function sanitizeStudySubtasks(subtasks: StudySubtask[] | undefined): Stu
       if (actual !== undefined) {
         cleanSub.actualMinutes = actual;
       }
+      if (typeof sub?.backlogStepId === 'string') {
+        const cleanStepLink = sub.backlogStepId
+          .replace(/[^a-zA-Z0-9_\-]/g, '')
+          .slice(0, LIMITS.MAX_TASK_ID_LEN);
+        if (cleanStepLink) {
+          cleanSub.backlogStepId = cleanStepLink;
+        }
+      }
       return cleanSub;
     });
 }
@@ -762,6 +770,14 @@ export function sanitizeStudyTasks(tasks: StudyTask[]): StudyTask[] {
       const actual = sanitizeMinutes(task.actualMinutes);
       if (actual !== undefined) {
         cleanTask.actualMinutes = actual;
+      }
+      if (typeof task.backlogJobId === 'string') {
+        const cleanJobLink = task.backlogJobId
+          .replace(/[^a-zA-Z0-9_\-]/g, '')
+          .slice(0, LIMITS.MAX_TASK_ID_LEN);
+        if (cleanJobLink) {
+          cleanTask.backlogJobId = cleanJobLink;
+        }
       }
       const timerStartedAt = sanitizeTimerEpochMs(task.timerStartedAt);
       if (timerStartedAt !== undefined) {

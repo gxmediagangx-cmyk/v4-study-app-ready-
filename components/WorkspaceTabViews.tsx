@@ -1,11 +1,13 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Cloud, LogOut, Sparkles } from 'lucide-react';
 import type {
+  DailyMissionHistoryEntry,
   DailyRecord,
   DailyState,
+  OtherStuffItem,
   StudyTemplate,
   TrendAnalysis,
 } from '@/lib/daily-tracker';
@@ -13,6 +15,7 @@ import type { CodexStorageProbe } from '@/hooks/useCodexBridge';
 import type { LocalCodexPairing } from '@/lib/local-storage';
 import { CodexConnectCard } from './CodexConnectCard';
 import { FocusTimeInsightsCard } from './FocusTimeInsightsCard';
+import { MissionsInsightsCard } from './MissionsInsightsCard';
 import { ProgressChart } from './ProgressChart';
 import { PWAInstallButton } from './PWAControls';
 import { TemplatesManagerPanel } from './TemplateBoardModal';
@@ -22,73 +25,131 @@ interface WorkspaceProgressViewProps {
   trend: TrendAnalysis;
   records: DailyRecord[];
   dailyState: DailyState;
+  otherStuff?: OtherStuffItem[];
+  missionHistory?: DailyMissionHistoryEntry[];
 }
 
 export function WorkspaceProgressView({
   trend,
   records,
   dailyState,
+  otherStuff = [],
+  missionHistory = [],
 }: WorkspaceProgressViewProps) {
+  const [insightsSection, setInsightsSection] = useState<'overview' | 'missions'>('overview');
+
   return (
     <div className="space-y-5">
-      <section aria-label="Long-term averages" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Days Recorded</p>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-            {trend.totalDays}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Archived daily cycles</p>
-        </div>
-        <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Average Score</p>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-violet-600 dark:text-violet-400 tabular-nums">
-            {trend.averageScore}%
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{trend.trendLabel}</p>
-        </div>
-        <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Prayers Average</p>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-            {trend.averagePrayers}/5
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {trend.currentPrayerStreak}d current · {trend.longestPrayerStreak}d best
-          </p>
-        </div>
-        <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Study Completion
-          </p>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-            {trend.averageStudyRate}%
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {trend.subtasks.total > 0
-              ? `Subtasks: ${trend.subtasks.completed} done · ${trend.subtasks.skipped} skipped`
-              : 'Planned tasks completed'}
-          </p>
-        </div>
-      </section>
-
-      <FocusTimeInsightsCard records={records} dailyState={dailyState} />
-
-      <ProgressChart records={records} todayState={dailyState} />
-
-      <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 text-sm text-slate-600 dark:text-slate-400">
-        <h3 className="font-display font-semibold text-slate-900 dark:text-white">
-          How your daily score is calculated
-        </h3>
-        <p className="mt-1.5 leading-relaxed">
-          <strong>77% Core Focus:</strong> <strong>55% Study Plan</strong> +{' '}
-          <strong>22% Five Prayers</strong>.{' '}
-          <strong>23% Connections &amp; Recharge:</strong> <strong>9% Friends</strong> (4.5%
-          messaging 5+ friends + 4.5% calling a friend), <strong>7% Physical Activity</strong>, and{' '}
-          <strong>7% Daily Review Video</strong>. Optional time targets give +10% on time and up to
-          +15% maximum when completed early (or -3% when finished late to encourage working faster),
-          while Bonus tasks and Bonus subtasks add extra lift on top of your base plan without
-          penalizing you if skipped.
-        </p>
+      <div
+        role="tablist"
+        aria-label="Insights sections"
+        className="inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B]"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={insightsSection === 'overview'}
+          onClick={() => setInsightsSection('overview')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            insightsSection === 'overview'
+              ? 'bg-violet-500 text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#151B30]'
+          }`}
+        >
+          Overview &amp; Study
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={insightsSection === 'missions'}
+          onClick={() => setInsightsSection('missions')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            insightsSection === 'missions'
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#151B30]'
+          }`}
+        >
+          Daily Missions
+        </button>
       </div>
+
+      {insightsSection === 'missions' ? (
+        <MissionsInsightsCard
+          items={otherStuff}
+          history={missionHistory}
+          todayDateKey={dailyState.dateKey}
+        />
+      ) : (
+        <>
+          <section aria-label="Long-term averages" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Days Recorded
+              </p>
+              <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                {trend.totalDays}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Archived daily cycles
+              </p>
+            </div>
+            <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Average Score
+              </p>
+              <p className="mt-1.5 font-mono text-2xl font-bold text-violet-600 dark:text-violet-400 tabular-nums">
+                {trend.averageScore}%
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{trend.trendLabel}</p>
+            </div>
+            <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Prayers Average
+              </p>
+              <p className="mt-1.5 font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                {trend.averagePrayers}/5
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {trend.currentPrayerStreak}d current · {trend.longestPrayerStreak}d best
+              </p>
+            </div>
+            <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Study Completion
+              </p>
+              <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                {trend.averageStudyRate}%
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {trend.subtasks.total > 0
+                  ? `Subtasks: ${trend.subtasks.completed} done · ${trend.subtasks.skipped} skipped`
+                  : 'Planned tasks completed'}
+              </p>
+            </div>
+          </section>
+
+          <FocusTimeInsightsCard records={records} dailyState={dailyState} />
+
+          <ProgressChart records={records} todayState={dailyState} />
+
+          <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 text-sm text-slate-600 dark:text-slate-400">
+            <h3 className="font-display font-semibold text-slate-900 dark:text-white">
+              How your daily score is calculated
+            </h3>
+            <p className="mt-1.5 leading-relaxed">
+              <strong>77% Core Focus:</strong> <strong>55% Study Plan</strong> +{' '}
+              <strong>22% Five Prayers</strong>.{' '}
+              <strong>23% Connections &amp; Recharge:</strong> <strong>9% Friends</strong> (4.5%
+              messaging 5+ friends + 4.5% calling a friend), <strong>7% Physical Activity</strong>,
+              and <strong>7% Daily Review Video</strong>. Optional time targets give +10% on time
+              and up to +15% maximum when completed early (or -3% when finished late to encourage
+              working faster), while Bonus tasks and Bonus subtasks add extra lift on top of your
+              base plan without penalizing you if skipped. Daily Missions (Other Stuff) are tracked
+              separately and never affect this score.
+            </p>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -116,6 +177,10 @@ interface WorkspaceSettingsViewProps {
   onGenerateCodexPairing: () => Promise<void>;
   onSyncCodexNow: () => Promise<void>;
   onRevokeCodexPairing: () => Promise<void>;
+  autoLoadScheduledBacklog?: boolean;
+  unlinkBacklogOnTaskDelete?: boolean;
+  onToggleAutoLoadBacklog?: () => void;
+  onToggleUnlinkBacklogOnDelete?: () => void;
 }
 
 export function WorkspaceSettingsView({
@@ -135,6 +200,10 @@ export function WorkspaceSettingsView({
   onGenerateCodexPairing,
   onSyncCodexNow,
   onRevokeCodexPairing,
+  autoLoadScheduledBacklog = true,
+  unlinkBacklogOnTaskDelete = true,
+  onToggleAutoLoadBacklog,
+  onToggleUnlinkBacklogOnDelete,
 }: WorkspaceSettingsViewProps) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -263,6 +332,89 @@ export function WorkspaceSettingsView({
           onDeleteTemplate={onDeleteTemplate}
         />
       </section>
+
+      {onToggleAutoLoadBacklog && onToggleUnlinkBacklogOnDelete && (
+        <section
+          id="settings-backlog-preferences"
+          aria-labelledby="settings-backlog-preferences-heading"
+          className="lg:col-span-2 bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 space-y-4"
+        >
+          <div className="space-y-1">
+            <h2
+              id="settings-backlog-preferences-heading"
+              className="font-display text-sm font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100"
+            >
+              Backlog &amp; Study Plan Linking
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Control how scheduled Backlog jobs connect to your daily Study Plan. Synced to your
+              Firebase account across phone, tablet, and computer (with instant offline fallback).
+            </p>
+          </div>
+
+          <div className="divide-y divide-slate-100 dark:divide-[#1A2036]">
+            <div className="flex items-start justify-between gap-4 py-3 first:pt-0">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-slate-900 dark:text-white">
+                  Auto-load scheduled Backlog jobs
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Automatically add Backlog jobs scheduled for today&apos;s date into your Study
+                  Plan when you open that day (never duplicates tasks already on the list).
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoLoadScheduledBacklog}
+                aria-label="Auto-load scheduled Backlog jobs"
+                onClick={onToggleAutoLoadBacklog}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                  autoLoadScheduledBacklog
+                    ? 'bg-emerald-600 border-emerald-500'
+                    : 'bg-slate-200 dark:bg-[#1A2036] border-slate-300 dark:border-[#2B3350]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    autoLoadScheduledBacklog ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-start justify-between gap-4 py-3 last:pb-0">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-slate-900 dark:text-white">
+                  Unlink Backlog date when deleting a task
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  When you delete a linked task from today&apos;s Study Plan, remove today&apos;s
+                  date tag from the Backlog job while keeping all your job details and progress.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={unlinkBacklogOnTaskDelete}
+                aria-label="Unlink Backlog date when deleting a task"
+                onClick={onToggleUnlinkBacklogOnDelete}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                  unlinkBacklogOnTaskDelete
+                    ? 'bg-emerald-600 border-emerald-500'
+                    : 'bg-slate-200 dark:bg-[#1A2036] border-slate-300 dark:border-[#2B3350]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    unlinkBacklogOnTaskDelete ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       <CodexConnectCard
         pairing={codexPairing}

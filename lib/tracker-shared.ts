@@ -44,6 +44,7 @@ export interface StudySubtask {
   isBonus?: boolean;
   plannedMinutes?: number;
   actualMinutes?: number;
+  backlogStepId?: string;
 }
 
 export interface StudyTask {
@@ -61,6 +62,7 @@ export interface StudyTask {
   timerFinishedAt?: number;
   focusCheckpointSec?: number;
   focusSplits?: number[];
+  backlogJobId?: string;
 }
 
 export interface StudyTemplate {
@@ -311,6 +313,11 @@ export const LIMITS = {
   MAX_MISTAKE_TEXT_LEN: 20000,
   MAX_OTHER_STUFF: 120,
   MAX_OTHER_DESC_LEN: 2000,
+  MAX_BACKLOG_JOBS: 300,
+  MAX_BACKLOG_STEPS: 60,
+  MAX_BACKLOG_LABEL_LEN: 40,
+  MAX_BACKLOG_SOURCE_LEN: 200,
+  MAX_BACKLOG_NOTES_LEN: 4000,
   DATE_KEY_REGEX: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   TIME_24H_REGEX: /^([01][0-9]|2[0-3]):[0-5][0-9]$/,
   RECORD_ID_REGEX: /^[a-zA-Z0-9_\-]+$/,
