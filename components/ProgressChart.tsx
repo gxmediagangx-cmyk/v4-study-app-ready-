@@ -96,6 +96,14 @@ function formatShortChip(record: ChartRecord, mode: MetricMode): string {
   }
 }
 
+function formatDurationCompact(totalMinutes: number): string {
+  const rounded = Math.max(0, Math.round(totalMinutes));
+  if (rounded < 60) return `${rounded}m`;
+  const hours = Math.floor(rounded / 60);
+  const mins = rounded % 60;
+  return mins === 0 ? `${hours}h` : `${hours}h ${mins}m`;
+}
+
 function formatMetricReadout(record: ChartRecord, mode: MetricMode): string {
   switch (mode) {
     case 'overall':
@@ -221,44 +229,38 @@ export function ProgressChart({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const { minBound, maxBound } = useMemo(() => {
+  const { minBound, maxBound, yStep } = useMemo(() => {
     const vals =
       metric === 'subtasks'
         ? orderedRecords.flatMap((r) => {
             const s = computeSubtaskStats(r.studyTasks ?? []);
             return s.skipped > 0 ? [s.completionPct, s.skippedPct] : [s.completionPct];
           })
-        : metric === 'study'
-        ? orderedRecords.flatMap((r) => [
-            getMetricValue(r, 'study'),
-            computeRecordStudyBasePct(r),
-          ])
         : orderedRecords.map((r) => getMetricValue(r, metric));
 
-    const maxCeiling = vals.length > 0 && Math.max(...vals) > 100 ? 150 : 100;
+    const maxRaw = vals.length > 0 ? Math.max(...vals) : 0;
+    const minRaw = vals.length > 0 ? Math.min(...vals) : 0;
+    const maxCeiling = maxRaw > 100 ? 150 : 100;
 
     if (scaleMode === 'full' || chartShape === 'origin' || chartShape === 'bars' || orderedRecords.length < 2) {
-      const top = vals.length > 0 && Math.max(...vals) > 100
-        ? Math.min(150, Math.ceil(Math.max(...vals) / 10) * 10)
-        : 100;
-      return { minBound: 0, maxBound: top };
+      if (maxRaw > 100) {
+        const top = Math.min(150, Math.ceil(maxRaw / 25) * 25);
+        return { minBound: 0, maxBound: top, yStep: 25 };
+      }
+      return { minBound: 0, maxBound: 100, yStep: 25 };
     }
 
-    const rawMin = Math.min(...vals);
-    const rawMax = Math.max(...vals);
-    if (rawMax - rawMin < 8) {
-      const center = Math.round((rawMin + rawMax) / 2);
-      const lo = Math.max(0, center - 20);
-      const hi = Math.min(maxCeiling, Math.max(lo + 40, rawMax + 5));
-      return { minBound: lo, maxBound: hi };
+    // Choose clean round bounds divisible by a friendly step (20 or 25)
+    const step = maxRaw > 100 ? 25 : maxRaw - minRaw > 45 ? 25 : 20;
+    let lo = Math.max(0, Math.floor((minRaw - 5) / step) * step);
+    let hi = Math.min(maxCeiling, Math.ceil((maxRaw + 8) / step) * step);
+    if (hi - lo < step * 2) {
+      hi = Math.min(maxCeiling, lo + step * 2);
+      if (hi - lo < step * 2) {
+        lo = Math.max(0, hi - step * 2);
+      }
     }
-    let lo = Math.max(0, Math.floor((rawMin - 10) / 10) * 10);
-    let hi = Math.min(maxCeiling, Math.ceil((rawMax + 10) / 10) * 10);
-    if (hi - lo < 25) {
-      hi = Math.min(maxCeiling, lo + 25);
-      if (hi - lo < 25) lo = Math.max(0, hi - 25);
-    }
-    return { minBound: lo, maxBound: hi };
+    return { minBound: lo, maxBound: hi, yStep: step };
   }, [scaleMode, chartShape, orderedRecords, metric]);
 
   const points = useMemo(() => {
@@ -288,10 +290,27 @@ export function ProgressChart({
     });
   }, [orderedRecords, metric, chartShape, plotW, plotH, minBound, maxBound]);
 
-  const hasStudyBoostDifference = useMemo(
-    () => points.some((pt) => pt.val !== pt.baseStudyVal),
-    [points]
-  );
+  const visibleXLabelIndices = useMemo(() => {
+    const kept = new Set<number>();
+    if (points.length === 0) return kept;
+    const minGap = compact ? 48 : 54;
+    const tryKeep = (idx: number) => {
+      if (idx < 0 || idx >= points.length || kept.has(idx)) return;
+      const x = points[idx].x;
+      for (const other of kept) {
+        if (Math.abs(points[other].x - x) < minGap) return;
+      }
+      kept.add(idx);
+    };
+    // Priority: live/last point -> first point -> evenly spaced intermediate ticks
+    tryKeep(points.length - 1);
+    tryKeep(0);
+    const stride = Math.max(1, Math.ceil(points.length / (compact ? 5 : 7)));
+    for (let i = stride; i < points.length - 1; i += stride) {
+      tryKeep(i);
+    }
+    return kept;
+  }, [points, compact]);
 
   const rangeSubtaskTotals = useMemo(
     () => computeSubtaskStats(orderedRecords.flatMap((r) => r.studyTasks ?? [])),
@@ -398,11 +417,10 @@ export function ProgressChart({
       : null;
 
   const yTicks = useMemo(() => {
-    const count = 4;
     const ticks: { val: number; y: number; label: string }[] = [];
     const span = Math.max(1, maxBound - minBound);
-    for (let i = 0; i <= count; i++) {
-      const val = Math.round(minBound + (span * i) / count);
+    const step = Math.max(5, yStep);
+    for (let val = minBound; val <= maxBound; val += step) {
       const y = padTop + plotH - ((val - minBound) / span) * plotH;
       let label = `${val}%`;
       if (metric === 'prayers') {
@@ -412,8 +430,21 @@ export function ProgressChart({
       }
       ticks.push({ val, y, label });
     }
+    if (ticks.length === 0 || ticks[ticks.length - 1].val !== maxBound) {
+      const y = padTop;
+      ticks.push({
+        val: maxBound,
+        y,
+        label:
+          metric === 'prayers'
+            ? `${((maxBound / 100) * 5).toFixed(1).replace(/\.0$/, '')}/5`
+            : metric === 'habits'
+            ? `${((maxBound / 100) * 4).toFixed(1).replace(/\.0$/, '')}/4`
+            : `${maxBound}%`,
+      });
+    }
     return ticks;
-  }, [minBound, maxBound, plotH, metric]);
+  }, [minBound, maxBound, yStep, plotH, metric]);
 
   const goalPct = metric === 'prayers' || metric === 'habits' ? 100 : 80;
   const showGoalLine =
@@ -520,15 +551,11 @@ export function ProgressChart({
           </div>
         </div>
 
-        {/* Metric Tabs */}
+        {/* Metric Tabs — always single clean horizontal row */}
         <div
           role="group"
           aria-label="Chart metric filter"
-          className={`mt-3 p-1 bg-slate-100 dark:bg-[#12172A] rounded-lg border border-slate-200/70 dark:border-[#1E243B] ${
-            compact
-              ? 'flex flex-wrap items-center gap-1'
-              : 'grid grid-cols-3 sm:grid-cols-5 gap-1'
-          }`}
+          className="mt-3 p-1 bg-slate-100 dark:bg-[#12172A] rounded-lg border border-slate-200/70 dark:border-[#1E243B] flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar"
         >
           {metricTabs.map((t) => (
             <button
@@ -536,9 +563,7 @@ export function ProgressChart({
               type="button"
               onClick={() => setMetric(t.id)}
               aria-pressed={metric === t.id}
-              className={`px-2.5 py-1.5 text-[11px] sm:text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                compact ? 'flex-1 text-center' : ''
-              } ${
+              className={`flex-1 min-w-fit px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-medium rounded-md transition-colors whitespace-nowrap text-center ${
                 metric === t.id
                   ? 'bg-violet-600 text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -550,7 +575,7 @@ export function ProgressChart({
         </div>
 
         {/* Visual Direction Legend */}
-        {(orderedRecords.length >= 2 || metric === 'subtasks' || (metric === 'study' && hasStudyBoostDifference)) && (
+        {(orderedRecords.length >= 2 || metric === 'subtasks') && (
           <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
             {metric === 'subtasks' ? (
               <>
@@ -567,7 +592,7 @@ export function ProgressChart({
               <>
                 <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
                   <span className="w-2.5 h-0.5 rounded bg-emerald-500" aria-hidden="true" />
-                  {metric === 'study' ? 'Study + Boost (Up)' : 'Up / Best'}
+                  Up / Best
                 </span>
                 <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-medium">
                   <span className="w-2.5 h-0.5 rounded bg-rose-500" aria-hidden="true" />
@@ -577,12 +602,6 @@ export function ProgressChart({
                   <span className="w-2.5 h-0.5 rounded bg-violet-500" aria-hidden="true" />
                   Steady
                 </span>
-                {metric === 'study' && hasStudyBoostDifference && chartShape !== 'bars' && (
-                  <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-300 font-medium">
-                    <span className="w-3 border-t-2 border-dashed border-slate-400" aria-hidden="true" />
-                    Base Plan %
-                  </span>
-                )}
               </>
             )}
           </div>
@@ -938,61 +957,13 @@ export function ProgressChart({
                   </>
                 )}
 
-                {/* Base Plan % dashed line beneath boosted Study Plan curve (hidden on pure Bars view) */}
-                {metric === 'study' && hasStudyBoostDifference && chartShape !== 'bars' && points.length >= 2 && (
-                  <polyline
-                    fill="none"
-                    stroke="#94A3B8"
-                    strokeWidth="1.8"
-                    strokeDasharray="4 4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points={points
-                      .map((pt) => `${pt.x.toFixed(1)},${pt.baseY.toFixed(1)}`)
-                      .join(' ')}
-                  />
-                )}
-                {metric === 'study' &&
-                  hasStudyBoostDifference &&
-                  chartShape !== 'bars' &&
-                  points.map((pt) =>
-                    pt.val !== pt.baseStudyVal ? (
-                      <g key={`base-study-${pt.rec.id}`} className="pointer-events-none">
-                        <line
-                          x1={pt.x}
-                          y1={pt.baseY}
-                          x2={pt.x}
-                          y2={pt.y}
-                          stroke="#10B981"
-                          strokeOpacity="0.65"
-                          strokeWidth="2"
-                          strokeDasharray="3 3"
-                        />
-                        <circle
-                          cx={pt.x}
-                          cy={pt.baseY}
-                          r={3.2}
-                          fill="#94A3B8"
-                          stroke="#FFFFFF"
-                          strokeWidth="1.2"
-                        />
-                      </g>
-                    ) : null
-                  )}
-
                 {/* Nodes, Best/Drop Badges, Value Labels & X-Axis Dates */}
                 {points.map((pt, idx) => {
                   const isSelected =
                     inspectedPoint && inspectedPoint.rec.id === pt.rec.id;
                   const isBest = idx === bestIdx;
                   const isDrop = idx === dropIdx;
-                  const showLabel =
-                    points.length <= 8 ||
-                    idx === 0 ||
-                    idx === points.length - 1 ||
-                    isBest ||
-                    isDrop ||
-                    idx % Math.ceil(points.length / 6) === 0;
+                  const showLabel = visibleXLabelIndices.has(idx);
                   const xLabel = pt.rec.isLiveToday ? 'Today' : pt.rec.dateKey.slice(5);
                   const chipText = formatShortChip(pt.rec, metric);
 
@@ -1169,14 +1140,14 @@ export function ProgressChart({
             {inspectedPoint && (
               <div
                 data-testid="chart-inspector"
-                className="mt-2 pt-2.5 border-t border-slate-100 dark:border-[#1A2036] space-y-2 text-xs text-slate-600 dark:text-slate-400"
+                className="mt-3 pt-3 border-t border-slate-100 dark:border-[#1A2036] space-y-1.5 text-xs text-slate-600 dark:text-slate-400"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-slate-900 dark:text-slate-100">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
                       {inspectedPoint.rec.dayLabel}
                     </span>
-                    <span aria-hidden="true">·</span>
+                    <span aria-hidden="true" className="text-slate-400">·</span>
                     <span className="font-mono text-violet-600 dark:text-violet-400 font-semibold tabular-nums">
                       {formatMetricReadout(inspectedPoint.rec, metric)}
                     </span>
@@ -1194,7 +1165,7 @@ export function ProgressChart({
                       </span>
                     )}
                   </div>
-                  <div className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                  <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                     {metric === 'subtasks' && inspectedPoint.subtaskStats.total > 0 ? (
                       <>
                         {inspectedPoint.subtaskStats.remaining} left · {inspectedPoint.subtaskStats.total} total
@@ -1336,14 +1307,14 @@ export function ProgressChart({
         ) : metric === 'study' ? (
           <div
             data-testid="study-chart-tiles"
-            className="mt-4 grid grid-cols-3 gap-2.5"
+            className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
           >
             <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#12172B] border border-slate-200/70 dark:border-[#1E243B] min-w-0">
               <div className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                 <Sparkles className="w-3 h-3 text-amber-500 shrink-0" aria-hidden="true" />
                 <span>Bonus work</span>
               </div>
-              <p className="mt-1 font-mono text-xs font-semibold text-amber-600 dark:text-amber-400 truncate tabular-nums">
+              <p className="mt-1 font-mono text-xs font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
                 {rangeStudyInsights.bonusTasksCompleted + rangeStudyInsights.bonusSubtasksCompleted}{' '}
                 <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
                   / {rangeStudyInsights.bonusTasksTotal + rangeStudyInsights.bonusSubtasksTotal} done
@@ -1353,7 +1324,7 @@ export function ProgressChart({
 
             <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#12172B] border border-slate-200/70 dark:border-[#1E243B] min-w-0">
               <p className="text-[11px] text-slate-500 dark:text-slate-400">Pace vs target</p>
-              <p className="mt-1 font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400 truncate tabular-nums">
+              <p className="mt-1 font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
                 {rangeStudyInsights.timedCompletedOnTime} on time{' '}
                 <span className="text-[10px] font-normal text-amber-600 dark:text-amber-400">
                   · {rangeStudyInsights.timedCompletedOverTime} over
@@ -1366,10 +1337,10 @@ export function ProgressChart({
                 <Clock className="w-3 h-3 text-violet-500 shrink-0" aria-hidden="true" />
                 <span>Time logged</span>
               </div>
-              <p className="mt-1 font-mono text-xs font-semibold text-violet-600 dark:text-violet-400 truncate tabular-nums">
-                {rangeStudyInsights.totalActualMinutes}m{' '}
+              <p className="mt-1 font-mono text-xs font-semibold text-violet-600 dark:text-violet-400 tabular-nums">
+                {formatDurationCompact(rangeStudyInsights.totalActualMinutes)}{' '}
                 <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                  / {rangeStudyInsights.totalPlannedMinutes}m plan
+                  / {formatDurationCompact(rangeStudyInsights.totalPlannedMinutes)} plan
                 </span>
               </p>
             </div>
