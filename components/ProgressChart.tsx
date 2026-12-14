@@ -44,6 +44,23 @@ function buildSmoothCurvePath(pts: Array<{ x: number; y: number }>): string {
   return d;
 }
 
+function topRoundedBarPath(x: number, y: number, w: number, h: number, radius: number): string {
+  if (h <= 0 || w <= 0) return '';
+  const r = Math.max(0, Math.min(radius, w / 2, h));
+  if (r <= 0.5) {
+    return `M ${x.toFixed(1)} ${(y + h).toFixed(1)} L ${x.toFixed(1)} ${y.toFixed(1)} L ${(x + w).toFixed(1)} ${y.toFixed(1)} L ${(x + w).toFixed(1)} ${(y + h).toFixed(1)} Z`;
+  }
+  return [
+    `M ${x.toFixed(1)} ${(y + h).toFixed(1)}`,
+    `L ${x.toFixed(1)} ${(y + r).toFixed(1)}`,
+    `Q ${x.toFixed(1)} ${y.toFixed(1)} ${(x + r).toFixed(1)} ${y.toFixed(1)}`,
+    `L ${(x + w - r).toFixed(1)} ${y.toFixed(1)}`,
+    `Q ${(x + w).toFixed(1)} ${y.toFixed(1)} ${(x + w).toFixed(1)} ${(y + r).toFixed(1)}`,
+    `L ${(x + w).toFixed(1)} ${(y + h).toFixed(1)}`,
+    'Z',
+  ].join(' ');
+}
+
 interface ChartRecord extends DailyRecord {
   isLiveToday?: boolean;
 }
@@ -580,11 +597,17 @@ export function ProgressChart({
             {metric === 'subtasks' ? (
               <>
                 <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" aria-hidden="true" />
+                  <span
+                    className={chartShape === 'bars' ? 'w-2.5 h-2.5 rounded-sm bg-emerald-500' : 'w-3 h-0.5 rounded-full bg-emerald-500'}
+                    aria-hidden="true"
+                  />
                   Done %
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" aria-hidden="true" />
+                  <span
+                    className={chartShape === 'bars' ? 'w-2.5 h-2.5 rounded-sm bg-amber-500' : 'w-3 h-0.5 rounded-full bg-amber-500'}
+                    aria-hidden="true"
+                  />
                   Skipped %
                 </span>
               </>
@@ -639,6 +662,30 @@ export function ProgressChart({
                   <linearGradient id="mizanFlatFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="var(--ruvo-accent, #3B82F6)" stopOpacity="0.24" />
                     <stop offset="100%" stopColor="var(--ruvo-accent, #3B82F6)" stopOpacity="0.02" />
+                  </linearGradient>
+                  <linearGradient id="mizanSkipFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="#F59E0B" stopOpacity="0.02" />
+                  </linearGradient>
+                  <linearGradient id="ruvoBarUpGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#34D399" stopOpacity="1" />
+                    <stop offset="100%" stopColor="#059669" stopOpacity="0.72" />
+                  </linearGradient>
+                  <linearGradient id="ruvoBarDownGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#FB7185" stopOpacity="1" />
+                    <stop offset="100%" stopColor="#E11D48" stopOpacity="0.72" />
+                  </linearGradient>
+                  <linearGradient id="ruvoBarFlatGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#A78BFA" stopOpacity="0.95" />
+                    <stop offset="100%" stopColor="#6D28D9" stopOpacity="0.68" />
+                  </linearGradient>
+                  <linearGradient id="ruvoBarSkipGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#FBBF24" stopOpacity="1" />
+                    <stop offset="100%" stopColor="#D97706" stopOpacity="0.74" />
+                  </linearGradient>
+                  <linearGradient id="ruvoBarLiveGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#FCD34D" stopOpacity="1" />
+                    <stop offset="100%" stopColor="#D97706" stopOpacity="0.78" />
                   </linearGradient>
                 </defs>
 
@@ -832,64 +879,98 @@ export function ProgressChart({
                     />
                     {points.map((pt, idx) => {
                       const slotW = plotW / Math.max(1, points.length);
+                      const isSelected = Boolean(inspectedPoint && inspectedPoint.rec.id === pt.rec.id);
                       if (metric === 'subtasks') {
-                        const pairBarW = Math.min(16, Math.max(6, slotW * 0.28));
-                        const singleBarW = Math.min(20, Math.max(8, slotW * 0.42));
-                        const gap = 3;
-                        const doneH = pt.subtaskStats.completionPct > 0 ? Math.max(3, baseLineY - pt.y) : 0;
-                        const skipH = pt.subtaskStats.skippedPct > 0 ? Math.max(3, baseLineY - pt.skippedY) : 0;
+                        const pairBarW = Math.min(18, Math.max(7, slotW * 0.30));
+                        const singleBarW = Math.min(26, Math.max(10, slotW * 0.50));
+                        const gap = 4;
+                        const doneH = pt.subtaskStats.completionPct > 0 ? Math.max(4, baseLineY - pt.y) : 0;
+                        const skipH = pt.subtaskStats.skippedPct > 0 ? Math.max(4, baseLineY - pt.skippedY) : 0;
                         const both = doneH > 0 && skipH > 0;
+                        const doneX = both ? pt.x - pairBarW - gap / 2 : pt.x - singleBarW / 2;
+                        const doneW = both ? pairBarW : singleBarW;
+                        const skipX = both ? pt.x + gap / 2 : pt.x - singleBarW / 2;
+                        const skipW = both ? pairBarW : singleBarW;
+                        const trackW = both ? pairBarW * 2 + gap : singleBarW;
+                        const doneRadius = Math.min(5.5, doneW / 2.5, doneH / 2);
+                        const skipRadius = Math.min(5.5, skipW / 2.5, skipH / 2);
                         return (
                           <g key={`bar-pair-${pt.rec.id}`}>
+                            <path
+                              d={topRoundedBarPath(pt.x - trackW / 2, padTop, trackW, plotH, Math.min(6, trackW / 3))}
+                              className="fill-slate-200/40 dark:fill-white/[0.03]"
+                            />
                             {doneH > 0 && (
-                              <rect
-                                x={both ? pt.x - pairBarW - gap / 2 : pt.x - singleBarW / 2}
-                                y={pt.y}
-                                width={both ? pairBarW : singleBarW}
-                                height={doneH}
-                                rx="2"
-                                fill="#10B981"
-                                fillOpacity={pt.rec.isLiveToday ? 0.95 : 0.9}
+                              <path
+                                d={topRoundedBarPath(doneX, baseLineY - doneH, doneW, doneH, doneRadius)}
+                                fill="url(#ruvoBarUpGrad)"
+                                fillOpacity={isSelected ? 1 : pt.rec.isLiveToday ? 0.96 : 0.88}
+                                stroke={isSelected ? '#A7F3D0' : 'none'}
+                                strokeWidth={isSelected ? 1.4 : 0}
                               />
                             )}
                             {skipH > 0 && (
-                              <rect
-                                x={both ? pt.x + gap / 2 : pt.x - singleBarW / 2}
-                                y={pt.skippedY}
-                                width={both ? pairBarW : singleBarW}
-                                height={skipH}
-                                rx="2"
-                                fill="#F59E0B"
-                                fillOpacity={pt.rec.isLiveToday ? 0.95 : 0.9}
+                              <path
+                                d={topRoundedBarPath(skipX, baseLineY - skipH, skipW, skipH, skipRadius)}
+                                fill="url(#ruvoBarSkipGrad)"
+                                fillOpacity={isSelected ? 1 : pt.rec.isLiveToday ? 0.96 : 0.88}
+                                stroke={isSelected ? '#FDE68A' : 'none'}
+                                strokeWidth={isSelected ? 1.4 : 0}
                               />
                             )}
                           </g>
                         );
                       }
-                      const barW = Math.min(20, Math.max(8, slotW * 0.42));
-                      const barH = Math.max(2, baseLineY - pt.y);
+                      const barW = Math.min(28, Math.max(10, slotW * 0.52));
+                      const barH = Math.max(4, baseLineY - pt.y);
+                      const barX = pt.x - barW / 2;
+                      const barY = baseLineY - barH;
                       const isBest = idx === bestIdx;
                       const isDrop = idx === dropIdx;
                       const isUp = pt.delta !== null && pt.delta > 0;
                       const isDown = pt.delta !== null && pt.delta < 0;
                       const barFill = pt.rec.isLiveToday
-                        ? '#94A3B8'
+                        ? 'url(#ruvoBarLiveGrad)'
                         : isBest || isUp
-                        ? '#10B981'
+                        ? 'url(#ruvoBarUpGrad)'
                         : isDrop || isDown
-                        ? '#F43F5E'
-                        : '#64748B';
+                        ? 'url(#ruvoBarDownGrad)'
+                        : 'url(#ruvoBarFlatGrad)';
+                      const highlightStroke = pt.rec.isLiveToday
+                        ? '#FDE68A'
+                        : isBest || isUp
+                        ? '#A7F3D0'
+                        : isDrop || isDown
+                        ? '#FECDD3'
+                        : '#DDD6FE';
+                      const topRadius = Math.min(6, barW / 2.5, barH / 2);
                       return (
-                        <rect
-                          key={`bar-${pt.rec.id}`}
-                          x={pt.x - barW / 2}
-                          y={pt.y}
-                          width={barW}
-                          height={barH}
-                          rx="2"
-                          fill={barFill}
-                          fillOpacity={pt.rec.isLiveToday ? 0.95 : 0.88}
-                        />
+                        <g key={`bar-${pt.rec.id}`}>
+                          <path
+                            d={topRoundedBarPath(barX, padTop, barW, plotH, Math.min(6, barW / 2.5))}
+                            className="fill-slate-200/40 dark:fill-white/[0.03]"
+                          />
+                          <path
+                            d={topRoundedBarPath(barX, barY, barW, barH, topRadius)}
+                            fill={barFill}
+                            fillOpacity={isSelected ? 1 : 0.88}
+                            stroke={isSelected ? highlightStroke : 'rgba(255,255,255,0.10)'}
+                            strokeWidth={isSelected ? 1.5 : 0.6}
+                          />
+                          {barH >= 14 && (
+                            <line
+                              x1={barX + topRadius}
+                              y1={barY + 1.5}
+                              x2={barX + barW - topRadius}
+                              y2={barY + 1.5}
+                              stroke="#FFFFFF"
+                              strokeOpacity={isSelected ? 0.55 : 0.28}
+                              strokeWidth="1.2"
+                              strokeLinecap="round"
+                              className="pointer-events-none"
+                            />
+                          )}
+                        </g>
                       );
                     })}
                   </g>
@@ -955,6 +1036,78 @@ export function ProgressChart({
                       );
                     })}
                   </>
+                )}
+
+                {/* Amber/yellow Skipped % line on Subtasks non-bar charts */}
+                {metric === 'subtasks' && chartShape !== 'bars' && points.length > 0 && (
+                  <g data-testid="subtasks-skipped-line" className="pointer-events-none">
+                    {(() => {
+                      const skipPts = points.map((pt) => ({ x: pt.x, y: pt.skippedY }));
+                      if (skipPts.length >= 2) {
+                        if (chartShape === 'smooth') {
+                          const curve = buildSmoothCurvePath(skipPts);
+                          return (
+                            <>
+                              <path
+                                d={`${curve} L ${skipPts[skipPts.length - 1].x.toFixed(1)} ${baseLineY.toFixed(1)} L ${skipPts[0].x.toFixed(1)} ${baseLineY.toFixed(1)} Z`}
+                                fill="url(#mizanSkipFill)"
+                              />
+                              <path
+                                d={curve}
+                                fill="none"
+                                stroke="#F59E0B"
+                                strokeWidth="2.4"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </>
+                          );
+                        }
+                        const polyPoints = skipPts
+                          .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+                          .join(' ');
+                        const areaPoints = `${polyPoints} ${skipPts[skipPts.length - 1].x.toFixed(1)},${baseLineY.toFixed(1)} ${skipPts[0].x.toFixed(1)},${baseLineY.toFixed(1)}`;
+                        return (
+                          <>
+                            <polygon points={areaPoints} fill="url(#mizanSkipFill)" />
+                            <polyline
+                              fill="none"
+                              stroke="#F59E0B"
+                              strokeWidth="2.4"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              points={polyPoints}
+                            />
+                          </>
+                        );
+                      }
+                      return null;
+                    })()}
+                    {points.map((pt) => {
+                      const isSel = Boolean(inspectedPoint && inspectedPoint.rec.id === pt.rec.id);
+                      return (
+                        <g key={`skip-pt-${pt.rec.id}`}>
+                          {isSel && (
+                            <circle
+                              cx={pt.x}
+                              cy={pt.skippedY}
+                              r={7.5}
+                              fill="#F59E0B"
+                              fillOpacity="0.22"
+                            />
+                          )}
+                          <circle
+                            cx={pt.x}
+                            cy={pt.skippedY}
+                            r={isSel ? 4.4 : 3.2}
+                            fill="#F59E0B"
+                            stroke="#FFFFFF"
+                            strokeWidth="1.4"
+                          />
+                        </g>
+                      );
+                    })}
+                  </g>
                 )}
 
                 {/* Nodes, Best/Drop Badges, Value Labels & X-Axis Dates */}
@@ -1205,17 +1358,17 @@ export function ProgressChart({
           <div className="mt-4 space-y-2.5">
             <div
               data-testid="subtask-chart-tiles"
-              className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+              className={compact ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-1 sm:grid-cols-3 gap-3'}
             >
               {/* Done Rate */}
-              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-4 py-3.5 min-w-0">
-                <div className="flex items-center justify-between gap-2">
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3.5 py-3 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     Done Rate
                   </span>
                   {liveTodayRecord && (
-                    <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 tabular-nums">
+                    <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 tabular-nums whitespace-nowrap">
                       Today {computeSubtaskStats(liveTodayRecord.studyTasks ?? []).completionPct}%
                     </span>
                   )}
@@ -1229,14 +1382,14 @@ export function ProgressChart({
               </div>
 
               {/* Skip Rate */}
-              <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3.5 min-w-0">
-                <div className="flex items-center justify-between gap-2">
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-3 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
                     <SkipForward className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     Skip Rate
                   </span>
                   {liveTodayRecord && (
-                    <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-800 dark:text-amber-300 tabular-nums">
+                    <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-800 dark:text-amber-300 tabular-nums whitespace-nowrap">
                       Today {computeSubtaskStats(liveTodayRecord.studyTasks ?? []).skipped}
                     </span>
                   )}
@@ -1250,13 +1403,13 @@ export function ProgressChart({
               </div>
 
               {/* Total Tracked */}
-              <div className="rounded-xl border border-violet-500/25 bg-violet-500/[0.06] px-4 py-3.5 min-w-0">
-                <div className="flex items-center justify-between gap-2">
+              <div className="rounded-xl border border-violet-500/25 bg-violet-500/[0.06] px-3.5 py-3 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-violet-700 dark:text-violet-400">
                     <ListChecks className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     Total Tracked
                   </span>
-                  <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-800 dark:text-violet-300 tabular-nums">
+                  <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-800 dark:text-violet-300 tabular-nums whitespace-nowrap">
                     {rangeSubtaskTotals.remaining} left
                   </span>
                 </div>
