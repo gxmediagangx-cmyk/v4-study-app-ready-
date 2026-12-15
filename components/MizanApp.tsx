@@ -22,6 +22,7 @@ import {
   saveTemplateToCloud,
 } from '@/lib/firestore-sync';
 import {
+  adjustTaskFocusForManualMinutesDelta,
   advanceNextAfterTaskCompleted,
   appendTemplateSubtasks,
   archiveAndResetDay,
@@ -511,24 +512,63 @@ function MizanWorkspace() {
     id: string,
     timing: { plannedMinutes?: number; actualMinutes?: number }
   ) => {
+    const now = getEventTimestampMs();
     const prevTask = dailyState.studyTasks.find((t) => t.id === id);
-    const prevActual = prevTask?.actualMinutes;
+    const prevActual = sanitizeMinutes(prevTask?.actualMinutes);
+    const nextActual = sanitizeMinutes(timing.actualMinutes);
+    const deltaMinutes =
+      nextActual !== undefined
+        ? Number(((nextActual ?? 0) - (prevActual ?? 0)).toFixed(2))
+        : 0;
+    let adjustedTask: StudyTask | null = null;
+    let appliedToFocus = false;
+
     const nextTasks = dailyState.studyTasks.map((t) => {
       if (t.id !== id) return t;
-      const next: StudyTask = { ...t };
+      let next: StudyTask = { ...t };
       const p = sanitizeMinutes(timing.plannedMinutes);
-      const a = sanitizeMinutes(timing.actualMinutes);
       if (p !== undefined) next.plannedMinutes = p;
       else delete next.plannedMinutes;
-      if (a !== undefined) next.actualMinutes = a;
+      if (nextActual !== undefined) next.actualMinutes = nextActual;
       else delete next.actualMinutes;
+      if (deltaMinutes !== 0 && next.timerStartedAt !== undefined) {
+        const synced = adjustTaskFocusForManualMinutesDelta(next, deltaMinutes, now);
+        if (synced !== next) {
+          next = synced;
+          appliedToFocus = true;
+          adjustedTask = synced;
+        }
+      }
       return next;
     });
     persistState({
       ...dailyState,
       studyTasks: nextTasks,
     });
-    const nextActual = sanitizeMinutes(timing.actualMinutes);
+    if (appliedToFocus && adjustedTask) {
+      const recorded = adjustedTask as StudyTask;
+      if (recorded.timerFinishedAt !== undefined) {
+        const snap = computeStudyTaskTimings(recorded, now);
+        const sharedElapsedSec = Math.max(
+          snap.focusedSec,
+          computeSharedStudySessionStats(nextTasks, now).sharedElapsedSec
+        );
+        recordStopwatchLog({
+          action: 'save-stop',
+          task: recorded,
+          recordedAtMs: now,
+          focusedSec: snap.focusedSec,
+          elapsedSec: sharedElapsedSec,
+          loggedMinutes: resolveTaskDuration(recorded).actualMinutes,
+          splits: recorded.focusSplits,
+        });
+      }
+      showToast(
+        `${deltaMinutes > 0 ? 'Added' : 'Adjusted'} ${Math.abs(deltaMinutes)} min ${
+          deltaMinutes > 0 ? 'to' : 'on'
+        } focus time.`
+      );
+    }
     if (nextActual !== undefined && nextActual !== prevActual) {
       updateNextFocusState((prev) =>
         noteStudyTaskActivity(prev, id, nextTasks, dailyState.dateKey)
@@ -650,13 +690,36 @@ function MizanWorkspace() {
 
   const handleResetTaskTimer = (id: string, mode: 'watch' | 'time' | 'all' = 'time') => {
     if (mode === 'watch') {
-      const nextTasks = resetAllWatchTimers(dailyState.studyTasks);
+      const now = getEventTimestampMs();
+      const sharedBefore = computeSharedStudySessionStats(dailyState.studyTasks, now);
+      // Save a safety snapshot log for every task that has watch time so Reset Watch
+      // never erases today's total or focus graph—even if Save & Stop wasn't clicked first.
+      for (const task of dailyState.studyTasks) {
+        const snap = computeStudyTaskTimings(task, now);
+        if (snap.focusedSec > 0 || (task.focusSplits?.length ?? 0) > 0) {
+          const stopped =
+            task.timerStartedAt !== undefined && task.timerFinishedAt === undefined
+              ? stopAndSaveStudyTaskTimer(task, now)
+              : task;
+          const elapsedForLog = Math.max(snap.focusedSec, sharedBefore.sharedElapsedSec);
+          recordStopwatchLog({
+            action: 'save-stop',
+            task: stopped,
+            recordedAtMs: now,
+            focusedSec: snap.focusedSec,
+            elapsedSec: elapsedForLog,
+            loggedMinutes: resolveTaskDuration(stopped).actualMinutes,
+            splits: stopped.focusSplits,
+          });
+        }
+      }
+      const nextTasks = resetAllWatchTimers(dailyState.studyTasks, now);
       persistState({
         ...dailyState,
         studyTasks: nextTasks,
       });
       showToast(
-        'Reset Elapsed & Focused watch clocks to 00:00 while keeping all logged minutes and completed steps.'
+        'Watch reset to 00:00. All saved focus time, logs, and graph totals were kept safely.'
       );
       return;
     }
@@ -1070,32 +1133,73 @@ function MizanWorkspace() {
     subtaskId: string,
     timing: { plannedMinutes?: number; actualMinutes?: number }
   ) => {
+    const now = getEventTimestampMs();
     const prevSub = dailyState.studyTasks
       .find((t) => t.id === taskId)
       ?.subtasks?.find((s) => s.id === subtaskId);
-    const prevActual = prevSub?.actualMinutes;
+    const prevActual = sanitizeMinutes(prevSub?.actualMinutes);
+    const nextActual = sanitizeMinutes(timing.actualMinutes);
+    const deltaMinutes =
+      nextActual !== undefined
+        ? Number(((nextActual ?? 0) - (prevActual ?? 0)).toFixed(2))
+        : 0;
+    let adjustedTask: StudyTask | null = null;
+    let appliedToFocus = false;
+
     const nextTasks = dailyState.studyTasks.map((t) => {
       if (t.id !== taskId) return t;
-      return {
+      let nextTask: StudyTask = {
         ...t,
         subtasks: (t.subtasks ?? []).map((s) => {
           if (s.id !== subtaskId) return s;
           const next: StudySubtask = { ...s };
           const p = sanitizeMinutes(timing.plannedMinutes);
-          const a = sanitizeMinutes(timing.actualMinutes);
           if (p !== undefined) next.plannedMinutes = p;
           else delete next.plannedMinutes;
-          if (a !== undefined) next.actualMinutes = a;
+          if (nextActual !== undefined) next.actualMinutes = nextActual;
           else delete next.actualMinutes;
           return next;
         }),
       };
+      if (deltaMinutes !== 0 && nextTask.timerStartedAt !== undefined) {
+        const synced = adjustTaskFocusForManualMinutesDelta(nextTask, deltaMinutes, now);
+        if (synced !== nextTask) {
+          nextTask = synced;
+          appliedToFocus = true;
+          adjustedTask = synced;
+        }
+      }
+      return nextTask;
     });
     persistState({
       ...dailyState,
       studyTasks: nextTasks,
     });
-    const nextActual = sanitizeMinutes(timing.actualMinutes);
+    if (appliedToFocus && adjustedTask) {
+      const recorded = adjustedTask as StudyTask;
+      if (recorded.timerFinishedAt !== undefined) {
+        const snap = computeStudyTaskTimings(recorded, now);
+        const sharedElapsedSec = Math.max(
+          snap.focusedSec,
+          computeSharedStudySessionStats(nextTasks, now).sharedElapsedSec
+        );
+        recordStopwatchLog({
+          action: 'save-stop',
+          task: recorded,
+          recordedAtMs: now,
+          focusedSec: snap.focusedSec,
+          elapsedSec: sharedElapsedSec,
+          subtaskTitle: prevSub?.title,
+          loggedMinutes: resolveTaskDuration(recorded).actualMinutes,
+          splits: recorded.focusSplits,
+        });
+      }
+      showToast(
+        `${deltaMinutes > 0 ? 'Added' : 'Adjusted'} ${Math.abs(deltaMinutes)} min ${
+          deltaMinutes > 0 ? 'to' : 'on'
+        } focus time.`
+      );
+    }
     if (nextActual !== undefined && nextActual !== prevActual) {
       updateNextFocusState((prev) =>
         noteStudyTaskActivity(prev, taskId, nextTasks, dailyState.dateKey)
@@ -2823,6 +2927,7 @@ function MizanWorkspace() {
                   dailyState={dailyState}
                   otherStuff={otherStuff}
                   missionHistory={missionHistory}
+                  stopwatchLogs={stopwatchLogs}
                 />
               )}
 

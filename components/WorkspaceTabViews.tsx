@@ -8,6 +8,7 @@ import type {
   DailyRecord,
   DailyState,
   OtherStuffItem,
+  StopwatchLogEntry,
   StudyTemplate,
   TrendAnalysis,
 } from '@/lib/daily-tracker';
@@ -27,6 +28,7 @@ interface WorkspaceProgressViewProps {
   dailyState: DailyState;
   otherStuff?: OtherStuffItem[];
   missionHistory?: DailyMissionHistoryEntry[];
+  stopwatchLogs?: StopwatchLogEntry[];
 }
 
 export function WorkspaceProgressView({
@@ -35,6 +37,7 @@ export function WorkspaceProgressView({
   dailyState,
   otherStuff = [],
   missionHistory = [],
+  stopwatchLogs = [],
 }: WorkspaceProgressViewProps) {
   const [insightsSection, setInsightsSection] = useState<'overview' | 'missions'>('overview');
 
@@ -128,7 +131,11 @@ export function WorkspaceProgressView({
             </div>
           </section>
 
-          <FocusTimeInsightsCard records={records} dailyState={dailyState} />
+          <FocusTimeInsightsCard
+            records={records}
+            dailyState={dailyState}
+            stopwatchLogs={stopwatchLogs}
+          />
 
           <ProgressChart records={records} todayState={dailyState} />
 

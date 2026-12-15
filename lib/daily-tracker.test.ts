@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  adjustTaskFocusForManualMinutesDelta,
   appendTemplateSubtasks,
   archiveAndResetDay,
   buildSubtasksFromTemplate,
@@ -72,6 +73,7 @@ import {
   computeSharedStudySessionStats,
   computeSubjectTimeStats,
   computeTaskTotalFocusedSec,
+  computeDayFocusFromLogs,
   sanitizeMinutes,
   splitSecondsToLoggedMinutes,
   MISTAKE_CATEGORIES,
@@ -2655,6 +2657,202 @@ test('Multi-day prior logged minutes do not inflate session focus ratio above li
   assert.deepEqual(midSplit.task.focusSplits, [180]);
   plainTask = finishStudyTaskTimer(midSplit.task, t0 + 5 * 60_000);
   assert.equal(plainTask.actualMinutes, 5);
+});
+
+test('Start New Day resets carried-over watches, Reset Watch auto-flushes active time, and logs recover graph totals', () => {
+  const t0 = Date.parse('2026-12-14T10:00:00Z');
+  const activeTask = startStudyTaskTimer(
+    {
+      id: 't_chem',
+      title: 'Organic L1',
+      completed: false,
+      subject: 'Chemistry',
+    },
+    t0
+  );
+
+  // 1) Reset Watch on a running task auto-commits its unsaved focus minutes before zeroing the dial
+  const afterReset = resetAllWatchTimers([activeTask], t0 + 15 * 60_000);
+  assert.equal(afterReset[0].actualMinutes, 15);
+  assert.equal(afterReset[0].timerStartedAt, undefined);
+  assert.equal(afterReset[0].focusAccumulatedSec, undefined);
+  assert.equal(computeSharedStudySessionStats(afterReset, t0 + 20 * 60_000).totalFocusedSec, 0);
+
+  // 2) archiveAndResetDay archives full watch history while carried-over tasks start fresh at 00:00
+  const stoppedTask = stopAndSaveStudyTaskTimer(activeTask, t0 + 25 * 60_000);
+  const state = createInitialDailyState(new Date('2026-12-14T12:00:00Z'));
+  state.studyTasks = [stoppedTask];
+  const { archivedRecord, nextDayState } = archiveAndResetDay(state, {
+    carryOverUnfinishedStudy: true,
+    nextDayMode: 'manual',
+    now: new Date('2026-12-14T22:00:00Z'),
+  });
+  assert.equal(archivedRecord.studyTasks[0].timerStartedAt, t0);
+  assert.equal(archivedRecord.studyTasks[0].focusAccumulatedSec, 1500);
+  assert.equal(nextDayState.studyTasks.length, 1);
+  assert.equal(nextDayState.studyTasks[0].timerStartedAt, undefined);
+  assert.equal(nextDayState.studyTasks[0].focusAccumulatedSec, undefined);
+  assert.equal(nextDayState.studyTasks[0].focusResumedAt, undefined);
+  assert.equal(nextDayState.studyTasks[0].timerFinishedAt, undefined);
+  assert.equal(nextDayState.studyTasks[0].actualMinutes, 25);
+
+  // 3) computeDayFocusFromLogs recovers saved focus & elapsed totals without double-counting repeated saves for the same task
+  const logStats = computeDayFocusFromLogs(
+    [
+      {
+        id: 'log_1',
+        dateKey: '2026-12-14',
+        recordedAtMs: t0 + 10 * 60_000,
+        action: 'save-stop',
+        taskId: 't_chem',
+        taskTitle: 'Organic L1',
+        subject: 'Chemistry',
+        focusedSec: 600,
+        elapsedSec: 900,
+      },
+      {
+        id: 'log_2',
+        dateKey: '2026-12-14',
+        recordedAtMs: t0 + 30 * 60_000,
+        action: 'save-stop',
+        taskId: 't_chem',
+        taskTitle: 'Organic L1',
+        subject: 'Chemistry',
+        focusedSec: 1500,
+        elapsedSec: 1800,
+      },
+      {
+        id: 'log_3',
+        dateKey: '2026-12-14',
+        recordedAtMs: t0 + 40 * 60_000,
+        action: 'finish',
+        taskId: 't_math',
+        taskTitle: 'Calculus Ch1',
+        subject: 'Mathematics',
+        focusedSec: 900,
+        elapsedSec: 2400,
+      },
+      {
+        id: 'log_other_day',
+        dateKey: '2026-12-13',
+        recordedAtMs: t0 - 86_400_000,
+        action: 'finish',
+        taskId: 't_old',
+        taskTitle: 'Old Task',
+        subject: 'Physics',
+        focusedSec: 3600,
+        elapsedSec: 3600,
+      },
+    ],
+    '2026-12-14'
+  );
+  assert.equal(logStats.focusedSec, 2400); // max(600, 1500) + 900
+  assert.equal(logStats.elapsedSec, 2400); // max(900, 1800, 2400)
+
+  // 4) Reset between two sessions on the same task sums BOTH focused waves while keeping elapsed as max
+  const resetWaveStats = computeDayFocusFromLogs(
+    [
+      // Passed intentionally out of order to verify chronological sorting
+      {
+        id: 'w2_shorter',
+        dateKey: '2026-12-14',
+        recordedAtMs: t0 + 180 * 60_000,
+        action: 'save-stop',
+        taskId: 't_chem',
+        taskTitle: 'Organic L1',
+        subject: 'Chemistry',
+        focusedSec: 1800,
+        elapsedSec: 2100,
+      },
+      {
+        id: 'w1_peak',
+        dateKey: '2026-12-14',
+        recordedAtMs: t0 + 60 * 60_000,
+        action: 'save-stop',
+        taskId: 't_chem',
+        taskTitle: 'Organic L1',
+        subject: 'Chemistry',
+        focusedSec: 3600,
+        elapsedSec: 4200,
+      },
+      {
+        id: 'w1_mid',
+        dateKey: '2026-12-14',
+        recordedAtMs: t0 + 30 * 60_000,
+        action: 'save-stop',
+        taskId: 't_chem',
+        taskTitle: 'Organic L1',
+        subject: 'Chemistry',
+        focusedSec: 1200,
+        elapsedSec: 1500,
+      },
+      // Task where Session 2 has higher focusedSec (2400 > 1800) but LOWER elapsedSec (2500 < 3600)
+      {
+        id: 'm1',
+        dateKey: '2026-12-14',
+        recordedAtMs: t0 + 90 * 60_000,
+        action: 'save-stop',
+        taskId: 't_math',
+        taskTitle: 'Calculus',
+        subject: 'Mathematics',
+        focusedSec: 1800,
+        elapsedSec: 3600,
+      },
+      {
+        id: 'm2',
+        dateKey: '2026-12-14',
+        recordedAtMs: t0 + 240 * 60_000,
+        action: 'save-stop',
+        taskId: 't_math',
+        taskTitle: 'Calculus',
+        subject: 'Mathematics',
+        focusedSec: 2400,
+        elapsedSec: 2500,
+      },
+    ],
+    '2026-12-14'
+  );
+  // Chemistry: 3600 (wave 1 peak) + 1800 (wave 2) = 5400
+  // Math:      1800 (wave 1)      + 2400 (wave 2) = 4200
+  // Total focused = 9600s; elapsed = max(4200, 2100, 3600, 2500, 9600) = 9600s (never summed)
+  assert.equal(resetWaveStats.focusedSec, 9600);
+  assert.equal(resetWaveStats.elapsedSec, 9600);
+});
+
+test('adjustTaskFocusForManualMinutesDelta adds forgotten minutes to live/finished watch without double-counting', () => {
+  const t0 = Date.parse('2026-12-14T10:20:00Z');
+  const now1030 = t0 + 10 * 60_000;
+
+  // 1) Idle task (no watch started) is untouched
+  const idleTask = { id: 't_idle', title: 'Old task', completed: false, subject: 'Chemistry' };
+  assert.equal(adjustTaskFocusForManualMinutesDelta(idleTask, 20, now1030).timerStartedAt, undefined);
+
+  // 2) Active watch: forgot to start for 20m, started at 10:20, now 10:30 (10m live), user logs +20m
+  const running = startStudyTaskTimer({ id: 't_live', title: 'Organic L2', completed: false, subject: 'Chemistry' }, t0);
+  const adjusted = adjustTaskFocusForManualMinutesDelta({ ...running, actualMinutes: 20 }, 20, now1030);
+  const liveSnap = computeStudyTaskTimings(adjusted, now1030);
+  assert.equal(liveSnap.focusedSec, 1800); // 20m manual + 10m live = 30m
+  assert.equal(liveSnap.elapsedSec, 1800); // startedAt shifted 20m earlier so elapsed >= focused
+  assert.equal(adjusted.focusCheckpointSec, 1200);
+
+  // Pressing Save & Stop immediately at 10:30 must NOT double-count the +20m manual addition
+  const stopped = stopAndSaveStudyTaskTimer(adjusted, now1030);
+  assert.equal(stopped.actualMinutes, 30);
+  assert.equal(computeStudyTaskTimings(stopped, now1030).focusedSec, 1800);
+
+  // 3) Typo revert (-20m) cleanly brings focused time & startedAt back to 10m
+  const reverted = adjustTaskFocusForManualMinutesDelta({ ...adjusted, actualMinutes: 0 }, -20, now1030);
+  const revertedSnap = computeStudyTaskTimings(reverted, now1030);
+  assert.equal(revertedSnap.focusedSec, 600);
+  assert.equal(revertedSnap.elapsedSec, 600);
+
+  // 4) Already-finished watch edited +20m updates focusedSec and keeps elapsed >= focused
+  const finished = stopAndSaveStudyTaskTimer(running, t0 + 40 * 60_000);
+  assert.equal(computeStudyTaskTimings(finished, t0 + 40 * 60_000).focusedSec, 2400);
+  const finishedEdited = adjustTaskFocusForManualMinutesDelta(finished, 20, t0 + 40 * 60_000);
+  const finSnap = computeStudyTaskTimings(finishedEdited, t0 + 40 * 60_000);
+  assert.equal(finSnap.focusedSec, 3600);
+  assert.ok(finSnap.elapsedSec >= finSnap.focusedSec);
 });
 
 

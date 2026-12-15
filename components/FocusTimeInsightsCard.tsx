@@ -3,10 +3,12 @@
 import React, { useMemo, useState } from 'react';
 import { Clock, Flame, Target, Timer, TrendingUp } from 'lucide-react';
 import {
+  computeDayFocusFromLogs,
   computeSharedStudySessionStats,
   formatSavedStudyDuration,
   type DailyRecord,
   type DailyState,
+  type StopwatchLogEntry,
 } from '@/lib/daily-tracker';
 
 type RangeMode = '7' | '14' | '30' | 'all';
@@ -41,6 +43,7 @@ interface DailyFocusPoint {
 interface FocusTimeInsightsCardProps {
   records: DailyRecord[];
   dailyState: DailyState;
+  stopwatchLogs?: StopwatchLogEntry[];
 }
 
 function getFocusTone(pct: number | null): {
@@ -103,6 +106,7 @@ function formatCompactDuration(sec: number): string {
 export function FocusTimeInsightsCard({
   records,
   dailyState,
+  stopwatchLogs = [],
 }: FocusTimeInsightsCardProps) {
   const [range, setRange] = useState<RangeMode>('7');
   const [includeToday, setIncludeToday] = useState(true);
@@ -140,8 +144,12 @@ export function FocusTimeInsightsCard({
     const mapped: DailyFocusPoint[] = sorted.map((rec) => {
       const refNowMs = rec.archivedAtMs > 0 ? rec.archivedAtMs : undefined;
       const stats = computeSharedStudySessionStats(rec.studyTasks ?? [], refNowMs);
-      const focusedSec = Math.min(MAX_DAY_SEC, Math.max(0, stats.totalFocusedSec));
-      const elapsedSec = Math.min(MAX_DAY_SEC, Math.max(stats.sharedElapsedSec, focusedSec));
+      const fromLogs = computeDayFocusFromLogs(stopwatchLogs, rec.dateKey);
+      const focusedSec = Math.min(MAX_DAY_SEC, Math.max(0, stats.totalFocusedSec, fromLogs.focusedSec));
+      const elapsedSec = Math.min(
+        MAX_DAY_SEC,
+        Math.max(stats.sharedElapsedSec, fromLogs.elapsedSec, focusedSec)
+      );
       const gapSec = Math.max(0, elapsedSec - focusedSec);
       const focusPct =
         elapsedSec > 0
@@ -161,9 +169,12 @@ export function FocusTimeInsightsCard({
 
     if (includeToday) {
       const todayStats = computeSharedStudySessionStats(dailyState.studyTasks ?? []);
-      if (todayStats.totalFocusedSec > 0 || todayStats.sharedElapsedSec > 0 || mapped.length > 0) {
-        const focusedSec = Math.min(MAX_DAY_SEC, Math.max(0, todayStats.totalFocusedSec));
-        const elapsedSec = Math.min(MAX_DAY_SEC, Math.max(todayStats.sharedElapsedSec, focusedSec));
+      const todayFromLogs = computeDayFocusFromLogs(stopwatchLogs, dailyState.dateKey);
+      const rawFocused = Math.max(todayStats.totalFocusedSec, todayFromLogs.focusedSec);
+      const rawElapsed = Math.max(todayStats.sharedElapsedSec, todayFromLogs.elapsedSec, rawFocused);
+      if (rawFocused > 0 || rawElapsed > 0 || mapped.length > 0) {
+        const focusedSec = Math.min(MAX_DAY_SEC, Math.max(0, rawFocused));
+        const elapsedSec = Math.min(MAX_DAY_SEC, Math.max(rawElapsed, focusedSec));
         const gapSec = Math.max(0, elapsedSec - focusedSec);
         const focusPct =
           elapsedSec > 0
@@ -183,7 +194,7 @@ export function FocusTimeInsightsCard({
     }
 
     return mapped;
-  }, [records, dailyState, includeToday]);
+  }, [records, dailyState, stopwatchLogs, includeToday]);
 
   const visiblePoints = useMemo(() => {
     if (range === 'all') return allPoints;

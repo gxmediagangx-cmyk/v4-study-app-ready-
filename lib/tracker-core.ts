@@ -17,6 +17,7 @@ import {
   type DaySummary,
   type PrayersMap,
   type SocialConnectionsMap,
+  type StopwatchLogEntry,
   type StudyBreakdown,
   type StudySubtask,
   type StudyTask,
@@ -1035,23 +1036,8 @@ function buildCarriedOverTasks(tasks: StudyTask[], stamp: number): StudyTask[] {
           ...(s.actualMinutes !== undefined ? { actualMinutes: s.actualMinutes } : {}),
         })),
       };
-      const startedAt = sanitizeTimerEpochMs(t.timerStartedAt);
-      if (startedAt !== undefined) {
-        carried.timerStartedAt = startedAt;
-        const acc = sanitizeFocusSeconds(t.focusAccumulatedSec);
-        if (acc !== undefined) carried.focusAccumulatedSec = acc;
-        const checkpoint = sanitizeFocusSeconds(t.focusCheckpointSec);
-        if (checkpoint !== undefined) carried.focusCheckpointSec = checkpoint;
-        const splits = sanitizeFocusSplits(t.focusSplits);
-        if (splits.length > 0) carried.focusSplits = splits;
-        const finishedAt = sanitizeTimerEpochMs(t.timerFinishedAt);
-        if (finishedAt !== undefined) {
-          carried.timerFinishedAt = Math.max(startedAt, finishedAt);
-        } else {
-          const resumedAt = sanitizeTimerEpochMs(t.focusResumedAt);
-          if (resumedAt !== undefined) carried.focusResumedAt = Math.max(startedAt, resumedAt);
-        }
-      }
+      // Reset the live watch dial cleanly on Start New Day: yesterday's timer history
+      // stays preserved inside archivedRecord, while carried-over tasks start fresh at 00:00.
       return carried;
     });
 }
@@ -1421,13 +1407,24 @@ export function resetStudyTaskTimer(
   return next;
 }
 
-export function resetAllWatchTimers(tasks: StudyTask[]): StudyTask[] {
-  return tasks.map((task) =>
-    resetStudyTaskTimer(task, {
+export function resetAllWatchTimers(
+  tasks: StudyTask[],
+  nowMs: number = Date.now()
+): StudyTask[] {
+  return tasks.map((task) => {
+    // Auto-commit any active/paused unsaved focus minutes before resetting the watch dial
+    // so accidental Reset Watch clicks never erase studied time.
+    const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+    const finishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
+    const committed =
+      startedAt !== undefined && finishedAt === undefined
+        ? stopAndSaveStudyTaskTimer(task, nowMs)
+        : task;
+    return resetStudyTaskTimer(committed, {
       clearLoggedTime: false,
       resetCompletion: false,
-    })
-  );
+    });
+  });
 }
 
 export function clearSubtaskLoggedTime(task: StudyTask, subtaskId: string): StudyTask {
@@ -1445,6 +1442,87 @@ export function clearSubtaskLoggedTime(task: StudyTask, subtaskId: string): Stud
     ...task,
     subtasks: nextSubtasks,
   };
+}
+
+/**
+ * Adjusts a task's existing watch timer (active, paused, or finished) when the user
+ * manually adds or corrects logged minutes (e.g., forgot to start the focus timer
+ * for 20 minutes, started it later, and added +20 min to the task/subtask).
+ *
+ * - Leaves completely idle tasks (no watch started) untouched so old/carried-over
+ *   tasks never spawn fake running timers.
+ * - Advances focusCheckpointSec by the same delta so later Save & Stop / Finish / Split
+ *   actions do NOT double-count the manually added minutes.
+ * - Shifts timerStartedAt earlier by the delta (when adding) so elapsedSec >= focusedSec
+ *   always remains mathematically valid.
+ */
+export function adjustTaskFocusForManualMinutesDelta(
+  task: StudyTask,
+  deltaMinutes: number,
+  nowMs: number = Date.now()
+): StudyTask {
+  if (!Number.isFinite(deltaMinutes) || deltaMinutes === 0) return task;
+  const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+  if (startedAt === undefined) return task;
+
+  const deltaSec = Math.round(deltaMinutes * 60);
+  if (deltaSec === 0) return task;
+
+  const baseAcc = sanitizeFocusSeconds(task.focusAccumulatedSec) ?? 0;
+  const prevCheckpoint = sanitizeFocusSeconds(task.focusCheckpointSec) ?? 0;
+  const finishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
+  const resumedAt = sanitizeTimerEpochMs(task.focusResumedAt);
+  const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+
+  const nextAcc = Math.min(
+    LIMITS.MAX_FOCUS_ACCUMULATED_SEC,
+    Math.max(0, baseAcc + deltaSec)
+  );
+  const actualAppliedSec = nextAcc - baseAcc;
+  if (actualAppliedSec === 0) return task;
+
+  const nextCheckpoint = Math.min(
+    nextAcc,
+    Math.max(0, prevCheckpoint + actualAppliedSec)
+  );
+
+  // Compute reference end epoch for elapsed bounds
+  const endEpoch =
+    finishedAt !== undefined
+      ? Math.max(startedAt, finishedAt)
+      : resumedAt !== undefined
+      ? Math.max(startedAt, resumedAt, epoch)
+      : Math.max(startedAt, epoch);
+
+  const liveSegSec =
+    finishedAt === undefined && resumedAt !== undefined
+      ? Math.max(0, Math.floor((endEpoch - resumedAt) / 1000))
+      : 0;
+  const nextTotalFocusedSec = nextAcc + liveSegSec;
+
+  let nextStartedAt = startedAt - actualAppliedSec * 1000;
+  // Never shift startedAt past the earliest valid timestamp or so late that elapsed < focused
+  const latestAllowedStartedAt = endEpoch - nextTotalFocusedSec * 1000;
+  if (nextStartedAt > latestAllowedStartedAt) {
+    nextStartedAt = latestAllowedStartedAt;
+  }
+  if (nextStartedAt < 1_000_000_000_000) {
+    nextStartedAt = startedAt;
+  }
+  // Ensure elapsed never exceeds the max focus cap or goes negative
+  const maxElapsedMs = LIMITS.MAX_FOCUS_ACCUMULATED_SEC * 1000;
+  if (endEpoch - nextStartedAt > maxElapsedMs) {
+    nextStartedAt = endEpoch - maxElapsedMs;
+  }
+
+  const next: StudyTask = {
+    ...task,
+    timerStartedAt: Math.round(nextStartedAt),
+    focusAccumulatedSec: nextAcc,
+    focusCheckpointSec: nextCheckpoint,
+  };
+
+  return next;
 }
 
 function addLoggedMinutes(
@@ -1715,6 +1793,78 @@ export function computeSubjectTimeStats(
     }
   }
   return out;
+}
+
+export function computeDayFocusFromLogs(
+  logs: StopwatchLogEntry[],
+  dateKey: string
+): { focusedSec: number; elapsedSec: number } {
+  if (!logs || logs.length === 0 || !dateKey) {
+    return { focusedSec: 0, elapsedSec: 0 };
+  }
+
+  const dayEntries = logs
+    .filter((entry) => Boolean(entry) && entry.dateKey === dateKey)
+    .sort((a, b) => (a.recordedAtMs || 0) - (b.recordedAtMs || 0));
+
+  if (dayEntries.length === 0) {
+    return { focusedSec: 0, elapsedSec: 0 };
+  }
+
+  // Group chronologically per task into "session waves":
+  // - If focusedSec or elapsedSec drops below the current wave's peak, the watch was reset,
+  //   so we bank the previous wave's peak focusedSec and start a fresh wave.
+  // - If focusedSec and elapsedSec keep growing (Save & Stop -> Continue Focus, splits, duplicates),
+  //   it's the same wave, so we only take its peak (never double-counting).
+  interface TaskWaveState {
+    bankedFocusedSec: number;
+    waveMaxFocusedSec: number;
+    waveMaxElapsedSec: number;
+  }
+
+  const perTask = new Map<string, TaskWaveState>();
+  let maxElapsedSec = 0;
+
+  for (const entry of dayEntries) {
+    const fSec = sanitizeFocusSeconds(entry.focusedSec) ?? 0;
+    const eSec = sanitizeFocusSeconds(entry.elapsedSec) ?? 0;
+    if (eSec > maxElapsedSec) maxElapsedSec = eSec;
+    if (fSec <= 0 && eSec <= 0) continue;
+
+    const key = entry.taskId || entry.taskTitle || entry.id;
+    const state = perTask.get(key);
+    if (!state) {
+      perTask.set(key, {
+        bankedFocusedSec: 0,
+        waveMaxFocusedSec: fSec,
+        waveMaxElapsedSec: eSec,
+      });
+      continue;
+    }
+
+    const watchResetDetected =
+      fSec < state.waveMaxFocusedSec || eSec < state.waveMaxElapsedSec;
+    if (watchResetDetected) {
+      state.bankedFocusedSec += state.waveMaxFocusedSec;
+      state.waveMaxFocusedSec = fSec;
+      state.waveMaxElapsedSec = eSec;
+    } else {
+      state.waveMaxFocusedSec = Math.max(state.waveMaxFocusedSec, fSec);
+      state.waveMaxElapsedSec = Math.max(state.waveMaxElapsedSec, eSec);
+    }
+  }
+
+  let focusedSec = 0;
+  for (const state of perTask.values()) {
+    focusedSec += state.bankedFocusedSec + state.waveMaxFocusedSec;
+  }
+
+  return {
+    focusedSec: Math.min(86_400, focusedSec),
+    // Elapsed time is NEVER summed across tasks/waves — take the daily maximum,
+    // and ensure elapsed >= focused so focus ratio stays logically within 0-100%.
+    elapsedSec: Math.min(86_400, Math.max(maxElapsedSec, focusedSec)),
+  };
 }
 
 export function formatSavedStudyDuration(totalSeconds: number): string {
