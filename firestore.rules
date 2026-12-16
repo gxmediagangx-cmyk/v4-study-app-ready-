@@ -164,7 +164,8 @@ service cloud.firestore {
         && (!('unlinkBacklogOnTaskDelete' in bp) || bp.unlinkBacklogOnTaskDelete is bool)
         && (!('paceTargetDateKey' in bp) || (bp.paceTargetDateKey is string && (bp.paceTargetDateKey == '' || bp.paceTargetDateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
         && (!('paceIncludeBonus' in bp) || bp.paceIncludeBonus is bool)
-        && (!('customWorkKinds' in bp) || (bp.customWorkKinds is list && bp.customWorkKinds.size() <= 40));
+        && (!('customWorkKinds' in bp) || (bp.customWorkKinds is list && bp.customWorkKinds.size() <= 40))
+        && (!('dismissedScheduleJobIds' in bp) || (bp.dismissedScheduleJobIds is list && bp.dismissedScheduleJobIds.size() <= 200));
     }
 
     function isValidBacklogSubjectsMap(bs) {
@@ -192,7 +193,11 @@ service cloud.firestore {
           'sahara-sand', 'tactical-olive', 'nordic-slate',
           'velvet-ruby', 'antique-bronze', 'imperial-jade', 'astral-lilac',
           'cloud-white', 'warm-paper', 'porcelain-blue', 'sage-linen',
-          'rose-blush', 'lilac-haze', 'apricot-cream', 'soft-lemon'
+          'rose-blush', 'lilac-haze', 'apricot-cream', 'soft-lemon',
+          'slate-ivory', 'charcoal-sage', 'cocoa-linen', 'nord-dusk',
+          'matcha-slate', 'mist-cobalt', 'plum-dusk', 'moss-stone',
+          'sandstone-night', 'harbor-teal', 'alabaster-ink', 'oatmeal-serif',
+          'mist-eucalyptus', 'horizon-paper', 'chalk-lavender'
         ]
         && isValidNextFocusMap(data.nextFocus)
         && (!('backlogPrefs' in data) || isValidBacklogPrefsMap(data.backlogPrefs))

@@ -13,6 +13,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  History,
   Layers,
   ListChecks,
   Plus,
@@ -56,6 +57,7 @@ import {
   type BacklogWorkKind,
   type ForecastedBatch,
   type StudyTask,
+  type StudyTemplate,
   type WeeklyScheduleEvent,
 } from '@/lib/daily-tracker';
 import { BacklogCreatePanel } from './BacklogCreatePanel';
@@ -102,6 +104,7 @@ interface BacklogWorkspaceProps {
   onChangePaceIncludeBonus?: (next: boolean) => void;
   onAddCustomWorkKind?: (label: string) => void;
   onStartScheduledBatchEarly?: (batch: ForecastedBatch) => void;
+  templates?: StudyTemplate[];
   onOpenCalendar?: () => void;
 }
 
@@ -159,6 +162,7 @@ export function BacklogWorkspace({
   onChangePaceIncludeBonus,
   onAddCustomWorkKind,
   onStartScheduledBatchEarly,
+  templates = [],
   onOpenCalendar,
 }: BacklogWorkspaceProps) {
   const [subjectFilter, setSubjectFilter] = useState<string>('All');
@@ -1097,6 +1101,25 @@ export function BacklogWorkspace({
             <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Subjects</span>
           </button>
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter((prev) => (prev === 'done' ? 'active' : 'done'))
+            }
+            data-testid="backlog-history-toggle"
+            title="Show completed Backlog jobs (kept safe, never deleted)"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-sans text-xs font-medium transition-colors ${
+              statusFilter === 'done'
+                ? 'bg-emerald-600 text-white border-emerald-500'
+                : 'border-slate-200 dark:border-[#1E243B] bg-white dark:bg-[#0D111E] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#151B30]'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>History</span>
+            <span className="font-mono text-[11px] tabular-nums opacity-85">
+              {subjectCounts.doneTotal}
+            </span>
+          </button>
           <span className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-[#1E243B] bg-white dark:bg-[#0D111E] text-slate-700 dark:text-slate-200">
             {subjectCounts.openTotal} open
           </span>
@@ -1112,7 +1135,7 @@ export function BacklogWorkspace({
               setMobileDetailsOpen(true);
             }}
             data-testid="backlog-open-create"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white font-sans text-xs font-semibold shadow-sm transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-sans text-xs font-semibold shadow-sm transition-colors"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Add Task</span>
@@ -1222,8 +1245,8 @@ export function BacklogWorkspace({
         </section>
       )}
 
-      {/* Main 3-Column Desktop Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-[200px_minmax(0,1fr)_340px] gap-4 items-start">
+      {/* Main 2-Column Layout (Details & Add Task open in a roomy slide-over drawer) */}
+      <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-4 items-start">
         {/* Left Subject Rail (Desktop) */}
         <aside className="hidden lg:flex flex-col gap-1 bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-2.5">
           <button
@@ -1238,7 +1261,10 @@ export function BacklogWorkspace({
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#151B30]'
             }`}
           >
-            <span>All Open</span>
+            <span className="flex flex-col items-start leading-tight">
+              <span>All Open</span>
+              <span className="text-[10px] font-normal opacity-75">Not done yet</span>
+            </span>
             <span className="font-mono text-[11px] tabular-nums opacity-85">
               {subjectCounts.openTotal}
             </span>
@@ -1247,19 +1273,26 @@ export function BacklogWorkspace({
           <button
             type="button"
             onClick={() => setStatusFilter('overdue')}
+            title="Open jobs whose due date has already passed"
             className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
               statusFilter === 'overdue'
                 ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30'
                 : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#151B30]'
             }`}
           >
-            <span>Overdue</span>
+            <span className="flex flex-col items-start leading-tight">
+              <span>Overdue</span>
+              <span className="text-[10px] font-normal opacity-75">Past due date</span>
+            </span>
             <span className="font-mono text-[11px] tabular-nums">
               {subjectCounts.overdueTotal}
             </span>
           </button>
 
           <div className="my-1 border-t border-slate-100 dark:border-[#1A2036]" />
+          <p className="px-2.5 pt-0.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            Subjects
+          </p>
 
           {availableSubjects.map((subj) => {
             const count = subjectCounts.map.get(subj) ?? 0;
@@ -1292,6 +1325,9 @@ export function BacklogWorkspace({
           })}
 
           <div className="my-1 border-t border-slate-100 dark:border-[#1A2036]" />
+          <p className="px-2.5 pt-0.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            History
+          </p>
 
           <button
             type="button"
@@ -1360,7 +1396,7 @@ export function BacklogWorkspace({
                 aria-label="Filter by status"
                 className="px-2 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#13182B] border border-slate-200 dark:border-[#242B45] text-slate-700 dark:text-slate-200"
               >
-                <option value="active">Active (open)</option>
+                <option value="active">Open</option>
                 <option value="overdue">Overdue</option>
                 <option value="backlog">Backlog</option>
                 <option value="in-progress">In progress</option>
@@ -1376,7 +1412,7 @@ export function BacklogWorkspace({
                 className="px-2 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#13182B] border border-slate-200 dark:border-[#242B45] text-slate-700 dark:text-slate-200"
               >
                 <option value="all">Any priority</option>
-                {BACKLOG_PRIORITY_OPTIONS.map((o) => (
+                {BACKLOG_PRIORITY_OPTIONS.filter((o) => o.value !== 'bonus').map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>
@@ -1389,9 +1425,9 @@ export function BacklogWorkspace({
                 aria-label="Filter by scheduled state"
                 className="px-2 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#13182B] border border-slate-200 dark:border-[#242B45] text-slate-700 dark:text-slate-200"
               >
-                <option value="all">Scheduled: Any</option>
-                <option value="scheduled">Scheduled</option>
-                <option value="unscheduled">Unscheduled</option>
+                <option value="all">Any date</option>
+                <option value="scheduled">Has date</option>
+                <option value="unscheduled">No date</option>
               </select>
             </div>
           </div>
@@ -1404,7 +1440,7 @@ export function BacklogWorkspace({
                 No matching backlog jobs
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                Click <span className="font-semibold text-pink-500">+ Add Task</span> to add lessons like Chemistry L3/L4a, Organic L1–2 revision, Arabic lesson segments, or Maths Ch1 revision bundles.
+                Click <span className="font-semibold text-violet-500">+ Add Task</span> to add lessons like Chemistry L3/L4a, Organic L1–2 revision, Arabic lesson segments, or Maths Ch1 revision bundles.
               </p>
             </div>
           ) : (
@@ -1629,68 +1665,28 @@ export function BacklogWorkspace({
             </div>
           )}
         </section>
-
-        {/* Right Details / Add New Task Panel (Desktop) */}
-        <aside className="hidden lg:block bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4 sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto">
-          {rightPanelMode === 'create' ? (
-            <BacklogCreatePanel
-              subjects={availableSubjects}
-              initialSubject={subjectFilter !== 'All' ? subjectFilter : availableSubjects[0] || 'Chemistry'}
-              customWorkKinds={activeCustomWorkKinds}
-              onAddCustomWorkKind={handleAddCustomKind}
-              onSubmit={(payload) => {
-                const created = onCreateJob({
-                  subject: payload.subject,
-                  lessonNumber: '',
-                  title: payload.title,
-                  workKind: payload.workKind,
-                  customWorkKind: payload.customWorkKind,
-                  priority: payload.priority,
-                  isBonus: payload.isBonus,
-                  estimatedMinutes: payload.estimatedMinutes,
-                  targetDateKey: payload.targetDateKey,
-                  notes: payload.notes,
-                  steps: payload.steps,
-                });
-                setSelectedJobId(created.id);
-                setRightPanelMode('details');
-              }}
-              onCancel={() => setRightPanelMode('details')}
-            />
-          ) : selectedJob ? (
-            renderDetailsPanel(selectedJob, false)
-          ) : (
-            <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400 space-y-3">
-              <p>
-                Select a backlog job to edit its details, deadline, source range, or checklist steps.
-              </p>
-              <button
-                type="button"
-                onClick={() => setRightPanelMode('create')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white text-xs font-semibold transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Add New Task</span>
-              </button>
-            </div>
-          )}
-        </aside>
       </div>
 
-      {/* Mobile Details / Create Drawer */}
+      {/* Responsive Slide-Over Drawer (Bottom sheet on mobile, spacious right panel on desktop) */}
       {mobileDetailsOpen && (rightPanelMode === 'create' || selectedJob) && (
         <div
-          className="fixed inset-0 z-50 lg:hidden flex items-end justify-center bg-slate-950/60"
+          className="fixed inset-0 z-50 flex items-end justify-center lg:items-stretch lg:justify-end bg-slate-950/55 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           aria-label={rightPanelMode === 'create' ? 'Add new backlog task' : 'Backlog job details'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setMobileDetailsOpen(false);
+            }
+          }}
         >
-          <div className="w-full max-h-[85vh] bg-white dark:bg-[#0D111E] border-t border-slate-200 dark:border-[#1E243B] rounded-t-2xl p-4 overflow-y-auto">
+          <div className="w-full max-h-[88vh] lg:max-h-none lg:h-full lg:w-[460px] lg:max-w-[92vw] bg-white dark:bg-[#0D111E] border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-[#1E243B] rounded-t-2xl lg:rounded-none lg:rounded-l-2xl shadow-2xl p-4 sm:p-5 overflow-y-auto">
             {rightPanelMode === 'create' ? (
               <BacklogCreatePanel
                 subjects={availableSubjects}
                 initialSubject={subjectFilter !== 'All' ? subjectFilter : availableSubjects[0] || 'Chemistry'}
                 customWorkKinds={activeCustomWorkKinds}
+                studyTemplates={templates}
                 onAddCustomWorkKind={handleAddCustomKind}
                 onSubmit={(payload) => {
                   const created = onCreateJob({

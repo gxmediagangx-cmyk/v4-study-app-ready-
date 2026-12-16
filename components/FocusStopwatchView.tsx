@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   Save,
+  SlidersHorizontal,
   Split,
   Square,
   Target,
@@ -37,6 +38,63 @@ import {
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { StopwatchHistorySection } from './StopwatchHistorySection';
 import { getSubjectIcon } from './subject-icons';
+
+type StopwatchButtonKey =
+  | 'finishSubtask'
+  | 'markSplit'
+  | 'saveStop'
+  | 'finishTask'
+  | 'startFresh'
+  | 'reopenTask'
+  | 'resetWatch'
+  | 'deleteTime'
+  | 'resetEverything'
+  | 'buttonGuide';
+
+const STOPWATCH_BUTTONS_KEY = 'ruvo_stopwatch_visible_buttons_v1';
+
+const DEFAULT_VISIBLE_BUTTONS: Record<StopwatchButtonKey, boolean> = {
+  finishSubtask: true,
+  markSplit: true,
+  saveStop: true,
+  finishTask: true,
+  startFresh: true,
+  reopenTask: true,
+  resetWatch: true,
+  deleteTime: true,
+  resetEverything: true,
+  buttonGuide: true,
+};
+
+const STOPWATCH_BUTTON_META: ReadonlyArray<{ key: StopwatchButtonKey; label: string }> = [
+  { key: 'finishSubtask', label: 'Finish Subtask' },
+  { key: 'markSplit', label: 'Mark Split' },
+  { key: 'saveStop', label: 'Save & Stop' },
+  { key: 'finishTask', label: 'Finish Task' },
+  { key: 'startFresh', label: 'Start Fresh' },
+  { key: 'reopenTask', label: 'Reopen Task' },
+  { key: 'resetWatch', label: 'Reset Watch' },
+  { key: 'deleteTime', label: 'Delete Time' },
+  { key: 'resetEverything', label: 'Reset Everything' },
+  { key: 'buttonGuide', label: 'Button Guide' },
+];
+
+function loadVisibleStopwatchButtons(): Record<StopwatchButtonKey, boolean> {
+  if (typeof window === 'undefined') return { ...DEFAULT_VISIBLE_BUTTONS };
+  try {
+    const raw = window.localStorage.getItem(STOPWATCH_BUTTONS_KEY);
+    if (!raw) return { ...DEFAULT_VISIBLE_BUTTONS };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_VISIBLE_BUTTONS };
+    const next = { ...DEFAULT_VISIBLE_BUTTONS };
+    for (const key of Object.keys(DEFAULT_VISIBLE_BUTTONS) as StopwatchButtonKey[]) {
+      if (typeof parsed[key] === 'boolean') next[key] = parsed[key];
+    }
+    return next;
+  } catch {
+    return { ...DEFAULT_VISIBLE_BUTTONS };
+  }
+}
 
 interface FocusStopwatchViewProps {
   tasks: StudyTask[];
@@ -124,6 +182,32 @@ export function FocusStopwatchView({
     }
   };
   const [showButtonGuide, setShowButtonGuide] = useState(false);
+  const [showButtonSettings, setShowButtonSettings] = useState(false);
+  const [visibleButtons, setVisibleButtons] = useState<Record<StopwatchButtonKey, boolean>>(() =>
+    loadVisibleStopwatchButtons()
+  );
+
+  const toggleButtonVisibility = (key: StopwatchButtonKey) => {
+    setVisibleButtons((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        window.localStorage.setItem(STOPWATCH_BUTTONS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota issues.
+      }
+      return next;
+    });
+  };
+
+  const resetVisibleButtons = () => {
+    const next = { ...DEFAULT_VISIBLE_BUTTONS };
+    setVisibleButtons(next);
+    try {
+      window.localStorage.setItem(STOPWATCH_BUTTONS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota issues.
+    }
+  };
   const [pendingSwitchTaskId, setPendingSwitchTaskId] = useState<string | null>(null);
 
   const hasActiveTimer = useMemo(
@@ -965,7 +1049,7 @@ export function FocusStopwatchView({
                   <Pause className="w-4 h-4" aria-hidden="true" />
                   <span>Pause Focus</span>
                 </button>
-                {currentSub && !currentSub.completed && (
+                {visibleButtons.finishSubtask && currentSub && !currentSub.completed && (
                   <button
                     type="button"
                     onClick={() => handleFinishSubtask(currentSub.id)}
@@ -976,7 +1060,7 @@ export function FocusStopwatchView({
                     <span>Finish Subtask</span>
                   </button>
                 )}
-                {currentSplitSec > 0 && (
+                {visibleButtons.markSplit && currentSplitSec > 0 && (
                   <button
                     type="button"
                     data-testid="stopwatch-mark-split"
@@ -988,7 +1072,7 @@ export function FocusStopwatchView({
                     <span>Mark Split</span>
                   </button>
                 )}
-                {onStopAndSaveTaskTimer && (
+                {visibleButtons.saveStop && onStopAndSaveTaskTimer && (
                   <button
                     type="button"
                     data-testid="stopwatch-save-stop"
@@ -1000,14 +1084,16 @@ export function FocusStopwatchView({
                     <span>Save &amp; Stop</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => onFinishTaskTimer(currentTask.id, currentSub?.id)}
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                  <span>Finish Task</span>
-                </button>
+                {visibleButtons.finishTask && (
+                  <button
+                    type="button"
+                    onClick={() => onFinishTaskTimer(currentTask.id, currentSub?.id)}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    <span>Finish Task</span>
+                  </button>
+                )}
               </>
             )}
 
@@ -1021,7 +1107,7 @@ export function FocusStopwatchView({
                   <Play className="w-4 h-4 text-current" aria-hidden="true" />
                   <span>Resume Focus</span>
                 </button>
-                {currentSub && !currentSub.completed && (
+                {visibleButtons.finishSubtask && currentSub && !currentSub.completed && (
                   <button
                     type="button"
                     onClick={() => handleFinishSubtask(currentSub.id)}
@@ -1032,7 +1118,7 @@ export function FocusStopwatchView({
                     <span>Finish Subtask</span>
                   </button>
                 )}
-                {currentSplitSec > 0 && (
+                {visibleButtons.markSplit && currentSplitSec > 0 && (
                   <button
                     type="button"
                     data-testid="stopwatch-mark-split"
@@ -1044,7 +1130,7 @@ export function FocusStopwatchView({
                     <span>Mark Split</span>
                   </button>
                 )}
-                {onStopAndSaveTaskTimer && (
+                {visibleButtons.saveStop && onStopAndSaveTaskTimer && (
                   <button
                     type="button"
                     data-testid="stopwatch-save-stop"
@@ -1056,14 +1142,16 @@ export function FocusStopwatchView({
                     <span>Save &amp; Stop</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => onFinishTaskTimer(currentTask.id, currentSub?.id)}
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                  <span>Finish Task</span>
-                </button>
+                {visibleButtons.finishTask && (
+                  <button
+                    type="button"
+                    onClick={() => onFinishTaskTimer(currentTask.id, currentSub?.id)}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    <span>Finish Task</span>
+                  </button>
+                )}
               </>
             )}
 
@@ -1079,23 +1167,27 @@ export function FocusStopwatchView({
                   <Play className="w-4 h-4 text-current" aria-hidden="true" />
                   <span>Continue Focus</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onFinishTaskTimer(currentTask.id, currentSub?.id)}
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                  <span>Finish Task</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onStartTaskTimer(currentTask.id)}
-                  title="Start a brand new focus clock from 00:00 on this task while keeping logged minutes"
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-violet-700 dark:text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Play className="w-4 h-4" aria-hidden="true" />
-                  <span>Start Fresh</span>
-                </button>
+                {visibleButtons.finishTask && (
+                  <button
+                    type="button"
+                    onClick={() => onFinishTaskTimer(currentTask.id, currentSub?.id)}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    <span>Finish Task</span>
+                  </button>
+                )}
+                {visibleButtons.startFresh && (
+                  <button
+                    type="button"
+                    onClick={() => onStartTaskTimer(currentTask.id)}
+                    title="Start a brand new focus clock from 00:00 on this task while keeping logged minutes"
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-violet-700 dark:text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Play className="w-4 h-4" aria-hidden="true" />
+                    <span>Start Fresh</span>
+                  </button>
+                )}
               </>
             )}
 
@@ -1109,21 +1201,25 @@ export function FocusStopwatchView({
                   <Play className="w-4 h-4" aria-hidden="true" />
                   <span>Start Again</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleTask(currentTask.id)}
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#151B30] hover:bg-slate-200/70 dark:hover:bg-[#1B223B] border border-slate-200 dark:border-[#242B45] rounded-xl transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Check className="w-4 h-4" aria-hidden="true" />
-                  <span>Reopen Task</span>
-                </button>
+                {visibleButtons.reopenTask && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleTask(currentTask.id)}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#151B30] hover:bg-slate-200/70 dark:hover:bg-[#1B223B] border border-slate-200 dark:border-[#242B45] rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Check className="w-4 h-4" aria-hidden="true" />
+                    <span>Reopen Task</span>
+                  </button>
+                )}
               </>
             )}
           </div>
 
-          {(hasWatchToReset || hasAnyLoggedTime || hasAnyProgressToReset) && (
+          {((hasWatchToReset && visibleButtons.resetWatch) ||
+            (hasAnyLoggedTime && visibleButtons.deleteTime) ||
+            (hasAnyProgressToReset && visibleButtons.resetEverything)) && (
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {hasWatchToReset && (
+              {hasWatchToReset && visibleButtons.resetWatch && (
                 <ConfirmDeleteButton
                   key={`reset-watch-${timing.status}-${currentTask.id}`}
                   testId="stopwatch-reset-watch"
@@ -1141,7 +1237,7 @@ export function FocusStopwatchView({
                   cancelClassName="inline-flex items-center justify-center min-h-[42px] px-3 py-2 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
                 />
               )}
-              {hasAnyLoggedTime && (
+              {hasAnyLoggedTime && visibleButtons.deleteTime && (
                 <ConfirmDeleteButton
                   key={`del-time-${timing.status}-${currentTask.id}`}
                   testId="stopwatch-delete-time"
@@ -1159,7 +1255,7 @@ export function FocusStopwatchView({
                   cancelClassName="inline-flex items-center justify-center min-h-[42px] px-3 py-2 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#171E36] hover:bg-slate-200 dark:hover:bg-[#1E2644] rounded-xl transition-colors shrink-0"
                 />
               )}
-              {hasAnyProgressToReset && (
+              {hasAnyProgressToReset && visibleButtons.resetEverything && (
                 <ConfirmDeleteButton
                   key={`reset-all-${timing.status}-${currentTask.id}`}
                   testId="stopwatch-reset-all"
@@ -1180,18 +1276,69 @@ export function FocusStopwatchView({
             </div>
           )}
 
-          <button
-            type="button"
-            data-testid="stopwatch-button-guide-toggle"
-            aria-expanded={showButtonGuide}
-            onClick={() => setShowButtonGuide((prev) => !prev)}
-            className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-violet-600 dark:hover:text-violet-400 transition-colors"
-          >
-            <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{showButtonGuide ? 'Hide button guide' : 'When do I press each button?'}</span>
-          </button>
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-4">
+            {visibleButtons.buttonGuide && (
+              <button
+                type="button"
+                data-testid="stopwatch-button-guide-toggle"
+                aria-expanded={showButtonGuide}
+                onClick={() => setShowButtonGuide((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-violet-600 dark:hover:text-violet-400 transition-colors"
+              >
+                <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{showButtonGuide ? 'Hide button guide' : 'When do I press each button?'}</span>
+              </button>
+            )}
 
-          {showButtonGuide && (
+            <button
+              type="button"
+              data-testid="stopwatch-button-settings-toggle"
+              aria-expanded={showButtonSettings}
+              onClick={() => setShowButtonSettings((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-violet-600 dark:hover:text-violet-400 transition-colors"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Customize buttons</span>
+            </button>
+          </div>
+
+          {showButtonSettings && (
+            <div
+              data-testid="stopwatch-button-settings"
+              className="mt-1.5 w-full max-w-[560px] rounded-xl border border-violet-500/25 bg-slate-50/90 dark:bg-[#12172A]/90 px-4 py-3 text-left text-xs text-slate-700 dark:text-slate-200"
+            >
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                  Show / Hide Stopwatch Buttons
+                </p>
+                <button
+                  type="button"
+                  onClick={resetVisibleButtons}
+                  className="text-[11px] font-medium text-violet-600 dark:text-violet-300 hover:underline"
+                >
+                  Show all
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {STOPWATCH_BUTTON_META.map((item) => (
+                  <label
+                    key={item.key}
+                    className="flex items-center gap-2 text-[11px] font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={visibleButtons[item.key]}
+                      onChange={() => toggleButtonVisibility(item.key)}
+                      className="w-3.5 h-3.5 rounded accent-violet-600 cursor-pointer"
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {visibleButtons.buttonGuide && showButtonGuide && (
             <div
               data-testid="stopwatch-button-guide"
               className="mt-1.5 w-full max-w-[560px] rounded-xl border border-slate-200 dark:border-[#1E243B] bg-slate-50/80 dark:bg-[#12172A]/80 px-4 py-3 text-left text-xs text-slate-600 dark:text-slate-300"

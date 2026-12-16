@@ -13,7 +13,9 @@ import {
   GripVertical,
   Layers,
   LayoutTemplate,
+  Link2,
   ListChecks,
+  MoreVertical,
   Pause,
   Pencil,
   Play,
@@ -25,6 +27,7 @@ import {
   Star,
   Target,
   Timer,
+  Trash2,
   X,
 } from 'lucide-react';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
@@ -57,6 +60,7 @@ import {
 } from '@/lib/daily-tracker';
 import { DecimalMinutesInput } from './DecimalMinutesInput';
 import { TemplateBoardModal, type TemplateDraftSeed } from './TemplateBoardModal';
+import { getBacklogJobDisplayTitle, type BacklogJob } from '@/lib/backlog-domain';
 
 interface StudyChecklistProps {
   tasks: StudyTask[];
@@ -120,6 +124,8 @@ interface StudyChecklistProps {
   onOpenTemplatesInSettings?: () => void;
   onOpenStopwatch?: (taskId: string) => void;
   onOpenBacklogJob?: (backlogJobId: string) => void;
+  backlogJobs?: BacklogJob[];
+  onLinkBacklogJob?: (taskId: string, backlogJobId: string | null) => void;
   expandedView?: boolean;
 }
 
@@ -159,9 +165,45 @@ export function StudyChecklist({
   onOpenTemplatesInSettings,
   onOpenStopwatch,
   onOpenBacklogJob,
+  backlogJobs,
+  onLinkBacklogJob,
   expandedView = false,
 }: StudyChecklistProps) {
   const [composerOpen, setComposerOpen] = useState(tasks.length === 0 || expandedView);
+  const [linkingTaskId, setLinkingTaskId] = useState<string | null>(null);
+  const [openMenuTaskId, setOpenMenuTaskId] = useState<string | null>(null);
+  const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
+  const [openTimerResetTaskId, setOpenTimerResetTaskId] = useState<string | null>(null);
+  const openBacklogJobs = useMemo(
+    () =>
+      (backlogJobs ?? []).filter((job) => job.status !== 'archived' && job.status !== 'done'),
+    [backlogJobs]
+  );
+
+  useEffect(() => {
+    if (!openMenuTaskId) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest('[data-task-menu-root]')) return;
+      setOpenMenuTaskId(null);
+      setLinkingTaskId(null);
+      setConfirmDeleteTaskId(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenMenuTaskId(null);
+        setLinkingTaskId(null);
+        setConfirmDeleteTaskId(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuTaskId]);
+
   const isComposerVisible = composerOpen || tasks.length === 0 || expandedView;
   const [newTitle, setNewTitle] = useState('');
   const [newPlannedMin, setNewPlannedMin] = useState('');
@@ -744,15 +786,28 @@ export function StudyChecklist({
                                     hasSubtasks) && (
                                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-snug">
                                       {task.backlogJobId && (
-                                        <button
-                                          type="button"
-                                          onClick={() => onOpenBacklogJob?.(task.backlogJobId!)}
-                                          title="Open linked Backlog job"
-                                          className="inline-flex items-center gap-1 text-violet-700 dark:text-violet-300 hover:underline text-[10px] font-semibold uppercase tracking-wide transition-colors whitespace-nowrap"
-                                        >
-                                          <Layers className="w-2.5 h-2.5" aria-hidden="true" />
-                                          <span>Backlog</span>
-                                        </button>
+                                        <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                          <button
+                                            type="button"
+                                            onClick={() => onOpenBacklogJob?.(task.backlogJobId!)}
+                                            title="Open linked Backlog job"
+                                            className="inline-flex items-center gap-1 text-violet-700 dark:text-violet-300 hover:underline text-[10px] font-semibold uppercase tracking-wide transition-colors whitespace-nowrap"
+                                          >
+                                            <Layers className="w-2.5 h-2.5" aria-hidden="true" />
+                                            <span>Backlog</span>
+                                          </button>
+                                          {onLinkBacklogJob && (
+                                            <button
+                                              type="button"
+                                              onClick={() => onLinkBacklogJob(task.id, null)}
+                                              title="Unlink from Backlog job"
+                                              aria-label={`Unlink '${task.title}' from Backlog job`}
+                                              className="text-slate-400 hover:text-rose-500 transition-colors"
+                                            >
+                                              <X className="w-2.5 h-2.5" aria-hidden="true" />
+                                            </button>
+                                          )}
+                                        </span>
                                       )}
                                       {task.isBonus && (
                                         <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400 whitespace-nowrap">
@@ -835,107 +890,10 @@ export function StudyChecklist({
                                 </div>
                               </div>
 
-                              <div className="flex items-center justify-end gap-0.5 shrink-0 pt-1 border-t border-slate-100/80 dark:border-[#192038]/80 sm:border-0 sm:pt-0">
-                                {!task.completed && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      isNext
-                                        ? onDismissNextTask?.(task.id)
-                                        : onSetNextTask?.(task.id)
-                                    }
-                                    aria-pressed={isNext}
-                                    aria-label={
-                                      isNext
-                                        ? `Clear Next on '${task.title}'`
-                                        : `Set '${task.title}' as Next`
-                                    }
-                                    title={
-                                      isNext
-                                        ? 'Clear Next (changed my mind)'
-                                        : 'Mark as Next task to work on'
-                                    }
-                                    className={`p-1.5 rounded-md transition-colors ${
-                                      isNext
-                                        ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 ring-1 ring-violet-500/30 hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 hover:ring-rose-500/30'
-                                        : 'text-slate-400 hover:text-violet-600 dark:hover:text-violet-400 hover:bg-violet-500/10'
-                                    }`}
-                                  >
-                                    <Target className="w-3.5 h-3.5" aria-hidden="true" />
-                                  </button>
-                                )}
-                                {canReorderTask && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => onReorderTask(task.id, 'up')}
-                                      disabled={taskIdx === 0}
-                                      aria-label={`Move '${task.title}' up`}
-                                      title="Move task up"
-                                      className="p-1 text-slate-400 hover:text-violet-600 dark:hover:text-violet-400 hover:bg-violet-500/10 disabled:opacity-30 disabled:pointer-events-none rounded-md transition-colors"
-                                    >
-                                      <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => onReorderTask(task.id, 'down')}
-                                      disabled={taskIdx === subjectTasks.length - 1}
-                                      aria-label={`Move '${task.title}' down`}
-                                      title="Move task down"
-                                      className="p-1 text-slate-400 hover:text-violet-600 dark:hover:text-violet-400 hover:bg-violet-500/10 disabled:opacity-30 disabled:pointer-events-none rounded-md transition-colors"
-                                    >
-                                      <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
-                                    </button>
-                                  </>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setOpenTimingTaskId((prev) => (prev === task.id ? null : task.id))
-                                  }
-                                  aria-expanded={isTimingOpen}
-                                  aria-label={
-                                    isTimingOpen
-                                      ? `Close time duration for '${task.title}'`
-                                      : `Set time duration for '${task.title}'`
-                                  }
-                                  title={
-                                    isTimingOpen
-                                      ? 'Close timing editor'
-                                      : 'Optional target & actual time (minutes)'
-                                  }
-                                  className={`p-1.5 rounded-md transition-colors ${
-                                    isTimingOpen
-                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/30'
-                                      : resolvedDur.plannedMinutes || resolvedDur.actualMinutes
-                                      ? 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
-                                      : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-[#1B223B]'
-                                  }`}
-                                >
-                                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onToggleTaskBonus(task.id)}
-                                  aria-pressed={Boolean(task.isBonus)}
-                                  aria-label={
-                                    task.isBonus
-                                      ? `Remove bonus mark on '${task.title}'`
-                                      : `Mark '${task.title}' as bonus task`
-                                  }
-                                  title={task.isBonus ? 'Bonus task (click to make required)' : 'Mark as bonus task'}
-                                  className={`p-1.5 rounded-md transition-colors ${
-                                    task.isBonus
-                                      ? 'text-amber-500 hover:bg-amber-500/15'
-                                      : 'text-slate-400 hover:text-amber-500 hover:bg-amber-500/10'
-                                  }`}
-                                >
-                                  <Star
-                                    className="w-3.5 h-3.5"
-                                    fill={task.isBonus ? 'currentColor' : 'none'}
-                                    aria-hidden="true"
-                                  />
-                                </button>
+                              <div
+                                className="relative flex items-center justify-end gap-1 shrink-0 pt-1 border-t border-slate-100/80 dark:border-[#192038]/80 sm:border-0 sm:pt-0"
+                                data-task-menu-root
+                              >
                                 <button
                                   type="button"
                                   onClick={() => toggleTaskSubtasks(task.id)}
@@ -943,9 +901,9 @@ export function StudyChecklist({
                                   aria-label={
                                     isSubtasksOpen
                                       ? `Close subtasks for '${task.title}'`
-                                      : `Manage subtasks for '${task.title}'`
+                                      : `Show subtasks for '${task.title}'`
                                   }
-                                  title={isSubtasksOpen ? 'Close subtasks menu' : 'Open subtasks menu'}
+                                  title={isSubtasksOpen ? 'Hide subtasks' : 'Show subtasks'}
                                   className={`p-1.5 rounded-md transition-colors ${
                                     isSubtasksOpen
                                       ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 ring-1 ring-violet-500/30'
@@ -954,21 +912,293 @@ export function StudyChecklist({
                                       : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-[#1B223B]'
                                   }`}
                                 >
-                                  <ListChecks className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <ListChecks className="w-4 h-4" aria-hidden="true" />
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => startEdit(task)}
                                   aria-label={`Edit '${task.title}'`}
+                                  title="Quick edit task title"
                                   className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-[#1B223B] rounded-md transition-colors"
                                 >
-                                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <Pencil className="w-4 h-4" aria-hidden="true" />
                                 </button>
-                                <ConfirmDeleteButton
-                                  onConfirm={() => onDeleteTask(task.id)}
-                                  ariaLabel={`Delete '${task.title}'`}
-                                  compact
-                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuTaskId((prev) => {
+                                      const next = prev === task.id ? null : task.id;
+                                      if (next !== prev) {
+                                        setLinkingTaskId(null);
+                                        setConfirmDeleteTaskId(null);
+                                      }
+                                      return next;
+                                    });
+                                  }}
+                                  aria-expanded={openMenuTaskId === task.id}
+                                  aria-haspopup="menu"
+                                  aria-label={`More actions for '${task.title}'`}
+                                  title="More actions (Same as, Next, Time, Bonus, Subtasks, Delete)"
+                                  className={`p-1.5 rounded-md transition-colors ${
+                                    openMenuTaskId === task.id
+                                      ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 ring-1 ring-violet-500/30'
+                                      : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-[#1B223B]'
+                                  }`}
+                                >
+                                  <MoreVertical className="w-4 h-4" aria-hidden="true" />
+                                </button>
+
+                                {openMenuTaskId === task.id && (
+                                  <div
+                                    role="menu"
+                                    aria-label={`Actions for '${task.title}'`}
+                                    className="absolute right-0 top-full mt-1.5 z-40 w-64 rounded-xl border border-slate-200 dark:border-[#242B45] bg-white dark:bg-[#0E1324] shadow-xl p-1.5 space-y-0.5 text-xs"
+                                  >
+                                    {!task.completed && (
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          if (isNext) {
+                                            onDismissNextTask?.(task.id);
+                                          } else {
+                                            onSetNextTask?.(task.id);
+                                          }
+                                          setOpenMenuTaskId(null);
+                                        }}
+                                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                                          isNext
+                                            ? 'bg-violet-500/10 text-violet-700 dark:text-violet-300 font-medium'
+                                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A2138]'
+                                        }`}
+                                      >
+                                        <Target className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                        <span>{isNext ? 'Clear Next mark' : 'Set as Next task'}</span>
+                                      </button>
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        onToggleTaskBonus(task.id);
+                                        setOpenMenuTaskId(null);
+                                      }}
+                                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                                        task.isBonus
+                                          ? 'text-amber-600 dark:text-amber-400 font-medium hover:bg-amber-500/10'
+                                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A2138]'
+                                      }`}
+                                    >
+                                      <Star
+                                        className="w-4 h-4 shrink-0"
+                                        fill={task.isBonus ? 'currentColor' : 'none'}
+                                        aria-hidden="true"
+                                      />
+                                      <span>{task.isBonus ? 'Remove Bonus mark' : 'Mark as Bonus'}</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenTimingTaskId((prev) => (prev === task.id ? null : task.id));
+                                        setOpenMenuTaskId(null);
+                                      }}
+                                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A2138] transition-colors"
+                                    >
+                                      <Clock className="w-4 h-4 shrink-0 text-emerald-500" aria-hidden="true" />
+                                      <span>{isTimingOpen ? 'Close Time & Goal' : 'Time & Goal'}</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        toggleTaskSubtasks(task.id);
+                                        setOpenMenuTaskId(null);
+                                      }}
+                                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A2138] transition-colors"
+                                    >
+                                      <ListChecks className="w-4 h-4 shrink-0 text-violet-500" aria-hidden="true" />
+                                      <span>{isSubtasksOpen ? 'Hide subtasks' : 'Subtasks'}</span>
+                                    </button>
+
+                                    {(task.backlogJobId || (onLinkBacklogJob && openBacklogJobs.length > 0)) && (
+                                      <div className="pt-1 mt-1 border-t border-slate-100 dark:border-[#1F2640]">
+                                        {task.backlogJobId ? (
+                                          <>
+                                            <button
+                                              type="button"
+                                              role="menuitem"
+                                              onClick={() => {
+                                                onOpenBacklogJob?.(task.backlogJobId!);
+                                                setOpenMenuTaskId(null);
+                                              }}
+                                              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-violet-700 dark:text-violet-300 hover:bg-violet-500/10 transition-colors"
+                                            >
+                                              <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                              <span>Open linked Backlog job</span>
+                                            </button>
+                                            {onLinkBacklogJob && (
+                                              <button
+                                                type="button"
+                                                role="menuitem"
+                                                onClick={() => {
+                                                  onLinkBacklogJob(task.id, null);
+                                                  setOpenMenuTaskId(null);
+                                                }}
+                                                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A2138] transition-colors"
+                                              >
+                                                <X className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                                <span>Unlink from Backlog</span>
+                                              </button>
+                                            )}
+                                          </>
+                                        ) : linkingTaskId === task.id ? (
+                                          <div className="px-2 py-1.5 space-y-1.5">
+                                            <div className="flex items-center justify-between text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                              <span>Same as Backlog job</span>
+                                              <button
+                                                type="button"
+                                                onClick={() => setLinkingTaskId(null)}
+                                                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                                                aria-label="Close Backlog picker"
+                                              >
+                                                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                                              </button>
+                                            </div>
+                                            <select
+                                              autoFocus
+                                              defaultValue=""
+                                              onChange={(e) => {
+                                                const picked = e.target.value;
+                                                if (picked && onLinkBacklogJob) {
+                                                  onLinkBacklogJob(task.id, picked);
+                                                }
+                                                setLinkingTaskId(null);
+                                                setOpenMenuTaskId(null);
+                                              }}
+                                              aria-label={`Link '${task.title}' to a Backlog job`}
+                                              className="w-full px-2 py-1.5 rounded-lg border border-violet-400/60 bg-slate-50 dark:bg-[#141A30] text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                                            >
+                                              <option value="">Choose matching job…</option>
+                                              {(() => {
+                                                const normSubj = normalizeSubject(task.subject);
+                                                const sameSubject = openBacklogJobs.filter(
+                                                  (j) => normalizeSubject(j.subject) === normSubj
+                                                );
+                                                const otherSubject = openBacklogJobs.filter(
+                                                  (j) => normalizeSubject(j.subject) !== normSubj
+                                                );
+                                                return (
+                                                  <>
+                                                    {sameSubject.length > 0 && (
+                                                      <optgroup label={`Same subject (${normSubj})`}>
+                                                        {sameSubject.map((j) => (
+                                                          <option key={j.id} value={j.id}>
+                                                            {getBacklogJobDisplayTitle(j)}
+                                                          </option>
+                                                        ))}
+                                                      </optgroup>
+                                                    )}
+                                                    {otherSubject.length > 0 && (
+                                                      <optgroup label="Other subjects">
+                                                        {otherSubject.map((j) => (
+                                                          <option key={j.id} value={j.id}>
+                                                            {j.subject} · {getBacklogJobDisplayTitle(j)}
+                                                          </option>
+                                                        ))}
+                                                      </optgroup>
+                                                    )}
+                                                  </>
+                                                );
+                                              })()}
+                                            </select>
+                                          </div>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => setLinkingTaskId(task.id)}
+                                            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-violet-700 dark:text-violet-300 hover:bg-violet-500/10 transition-colors"
+                                          >
+                                            <Link2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                            <span>Same as Backlog job…</span>
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {canReorderTask && (
+                                      <div className="pt-1 mt-1 border-t border-slate-100 dark:border-[#1F2640] flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            onReorderTask(task.id, 'up');
+                                            setOpenMenuTaskId(null);
+                                          }}
+                                          disabled={taskIdx === 0}
+                                          className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A2138] disabled:opacity-35 disabled:pointer-events-none transition-colors"
+                                        >
+                                          <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                                          <span>Move up</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            onReorderTask(task.id, 'down');
+                                            setOpenMenuTaskId(null);
+                                          }}
+                                          disabled={taskIdx === subjectTasks.length - 1}
+                                          className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A2138] disabled:opacity-35 disabled:pointer-events-none transition-colors"
+                                        >
+                                          <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                          <span>Move down</span>
+                                        </button>
+                                      </div>
+                                    )}
+
+                                    <div className="pt-1 mt-1 border-t border-slate-100 dark:border-[#1F2640]">
+                                      {confirmDeleteTaskId === task.id ? (
+                                        <div className="flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => {
+                                              onDeleteTask(task.id);
+                                              setConfirmDeleteTaskId(null);
+                                              setOpenMenuTaskId(null);
+                                            }}
+                                            className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-500 transition-colors"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                            <span>Confirm delete</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteTaskId(null)}
+                                            className="px-2.5 py-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-[#1A2138]"
+                                          >
+                                            Cancel
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => setConfirmDeleteTaskId(task.id)}
+                                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                                        >
+                                          <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                          <span>Delete task</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             </div>
                           )}
@@ -1099,10 +1329,10 @@ export function StudyChecklist({
                                   )}
 
                                   {isTimerActive && (
-                                    <>
-                                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums">
+                                    <div className="w-full space-y-2">
+                                      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 pb-2 border-b border-slate-200/70 dark:border-white/[0.06] font-mono text-[11px] tabular-nums">
                                         <span
-                                          className={`inline-flex items-center gap-1.5 font-semibold ${
+                                          className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
                                             timing.status === 'running'
                                               ? 'text-emerald-700 dark:text-emerald-400'
                                               : 'text-amber-700 dark:text-amber-300'
@@ -1121,131 +1351,159 @@ export function StudyChecklist({
                                             {timing.status === 'paused' ? ' (paused)' : ''}
                                           </span>
                                         </span>
-                                        <span className="text-sky-700 dark:text-sky-400 font-medium">
-                                          Elapsed: {formatLiveTimerClock(sharedSession.sharedElapsedSec)}
-                                        </span>
-                                        {(focusSplits.length > 0 || hasSubtasks) && (
-                                          <span
-                                            data-testid={`task-step-split-${task.id}`}
-                                            className="text-slate-500 dark:text-slate-400"
-                                            title="Focused time since start or last checkmark"
-                                          >
-                                            Step: {formatLiveTimerClock(currentSplitSec)}
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-slate-500 dark:text-slate-400">
+                                          <span className="text-sky-700/90 dark:text-sky-400/90">
+                                            Elapsed: {formatLiveTimerClock(sharedSession.sharedElapsedSec)}
                                           </span>
-                                        )}
+                                          {(focusSplits.length > 0 || hasSubtasks) && (
+                                            <span
+                                              data-testid={`task-step-split-${task.id}`}
+                                              title="Focused time since start or last checkmark"
+                                            >
+                                              Step: {formatLiveTimerClock(currentSplitSec)}
+                                            </span>
+                                          )}
+                                        </div>
                                       </div>
-                                      <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-                                        <button
-                                          type="button"
-                                          onClick={() => onRecordTaskFocusSplit(task.id)}
-                                          disabled={currentSplitSec <= 0}
-                                          aria-label={`Mark focus checkpoint on '${task.title}'`}
-                                          title="Mark a focused time checkpoint without stopping the timer"
-                                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 disabled:opacity-45 disabled:pointer-events-none border border-violet-500/30 rounded-md transition-colors whitespace-nowrap"
-                                        >
-                                          <Check className="w-3 h-3 stroke-[2.5]" aria-hidden="true" />
-                                          <span>Mark split</span>
-                                        </button>
-                                        {timing.status === 'running' ? (
+
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          {timing.status === 'running' ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => onPauseTaskFocus(task.id)}
+                                              aria-label={`Pause focus on '${task.title}'`}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 rounded-md transition-colors whitespace-nowrap"
+                                            >
+                                              <Pause className="w-3 h-3" aria-hidden="true" />
+                                              <span>Pause focus</span>
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() => onResumeTaskFocus(task.id)}
+                                              aria-label={`Resume focus on '${task.title}'`}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded-md transition-colors whitespace-nowrap"
+                                            >
+                                              <Play className="w-3 h-3 text-current" aria-hidden="true" />
+                                              <span>Resume</span>
+                                            </button>
+                                          )}
                                           <button
                                             type="button"
-                                            onClick={() => onPauseTaskFocus(task.id)}
-                                            aria-label={`Pause focus on '${task.title}'`}
-                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 rounded-md transition-colors whitespace-nowrap"
+                                            onClick={() => onRecordTaskFocusSplit(task.id)}
+                                            disabled={currentSplitSec <= 0}
+                                            aria-label={`Mark focus checkpoint on '${task.title}'`}
+                                            title="Mark a focused time checkpoint without stopping the timer"
+                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#151C32] hover:bg-violet-500/15 hover:text-violet-700 dark:hover:text-violet-300 disabled:opacity-45 disabled:pointer-events-none border border-slate-200 dark:border-[#252E4A] rounded-md transition-colors whitespace-nowrap"
                                           >
-                                            <Pause className="w-3 h-3" aria-hidden="true" />
-                                            <span>Pause focus</span>
+                                            <Check className="w-3 h-3 stroke-[2.5]" aria-hidden="true" />
+                                            <span>Mark split</span>
                                           </button>
-                                        ) : (
-                                          <button
-                                            type="button"
-                                            onClick={() => onResumeTaskFocus(task.id)}
-                                            aria-label={`Resume focus on '${task.title}'`}
-                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded-md transition-colors whitespace-nowrap"
-                                          >
-                                            <Play className="w-3 h-3 text-current" aria-hidden="true" />
-                                            <span>Resume</span>
-                                          </button>
-                                        )}
-                                        {onStopAndSaveTaskTimer && (
-                                          <button
-                                            type="button"
-                                            onClick={() => onStopAndSaveTaskTimer(task.id)}
-                                            aria-label={`Save and stop timer for '${task.title}'`}
-                                            title="Stop timer and save time without finishing task"
-                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 rounded-md transition-colors whitespace-nowrap"
-                                          >
-                                            <Save className="w-3 h-3" aria-hidden="true" />
-                                            <span>Save &amp; Stop</span>
-                                          </button>
-                                        )}
-                                        <button
-                                          type="button"
-                                          onClick={() => onFinishTaskTimer(task.id)}
-                                          aria-label={`Finish task '${task.title}'`}
-                                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 rounded-md transition-colors whitespace-nowrap"
-                                        >
-                                          <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
-                                          <span>Finish</span>
-                                        </button>
-                                        {onResetTaskTimer && (
-                                          <>
-                                            <ConfirmDeleteButton
-                                              key={`sc-reset-watch-active-${task.id}`}
-                                              onConfirm={() => onResetTaskTimer(task.id, 'watch')}
-                                              label="Reset Watch"
-                                              confirmLabel="Confirm Watch Reset"
-                                              ariaLabel={`Reset watch clocks to 00:00 while keeping logged minutes for '${task.title}'`}
-                                              confirmAriaLabel={`Confirm reset watch clocks while keeping logged minutes for '${task.title}'`}
-                                              title="Reset Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
-                                              icon="timer"
-                                              iconClassName="w-3 h-3"
-                                              compact
+                                          {onStopAndSaveTaskTimer && (
+                                            <button
+                                              type="button"
+                                              onClick={() => onStopAndSaveTaskTimer(task.id)}
+                                              aria-label={`Save and stop timer for '${task.title}'`}
+                                              title="Stop timer and save time without finishing task"
                                               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 rounded-md transition-colors whitespace-nowrap"
-                                              confirmClassName="inline-flex items-center font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-md transition-colors whitespace-nowrap shrink-0 px-1.5 py-0.5 text-[10px]"
-                                            />
-                                            <ConfirmDeleteButton
-                                              key={`sc-del-active-${task.id}`}
-                                              onConfirm={() => onResetTaskTimer(task.id, 'time')}
-                                              label="Delete Time"
-                                              confirmLabel="Confirm Delete"
-                                              ariaLabel={`Delete timer and logged time for '${task.title}'`}
-                                              confirmAriaLabel={`Confirm delete timer and logged time for '${task.title}'`}
-                                              title="Delete Focused, Elapsed, splits, and logged minutes"
-                                              icon="trash"
-                                              iconClassName="w-3 h-3"
-                                              compact
-                                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 rounded-md transition-colors whitespace-nowrap"
-                                            />
-                                            <ConfirmDeleteButton
-                                              key={`sc-reset-active-${task.id}`}
-                                              onConfirm={() => onResetTaskTimer(task.id, 'all')}
-                                              label="Reset All"
-                                              confirmLabel="Confirm Reset"
-                                              ariaLabel={`Reset everything for '${task.title}'`}
-                                              confirmAriaLabel={`Confirm reset everything for '${task.title}'`}
-                                              title="Reset time, splits, and completion checkboxes"
-                                              icon="rotate"
-                                              iconClassName="w-3 h-3"
-                                              compact
-                                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#13192D] hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300 border border-slate-200 dark:border-[#242B45] rounded-md transition-colors whitespace-nowrap"
-                                            />
-                                          </>
-                                        )}
-                                        {onOpenStopwatch && (
+                                            >
+                                              <Save className="w-3 h-3" aria-hidden="true" />
+                                              <span>Save &amp; Stop</span>
+                                            </button>
+                                          )}
                                           <button
                                             type="button"
-                                            onClick={() => onOpenStopwatch(task.id)}
-                                            aria-label={`Open circular stopwatch for '${task.title}'`}
-                                            title="Open circular stopwatch tab"
-                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#13192D] hover:text-violet-600 dark:hover:text-violet-300 border border-slate-200 dark:border-[#242B45] rounded-md transition-colors whitespace-nowrap"
+                                            onClick={() => onFinishTaskTimer(task.id)}
+                                            aria-label={`Finish task '${task.title}'`}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 rounded-md transition-colors whitespace-nowrap"
                                           >
-                                            <Timer className="w-3 h-3" aria-hidden="true" />
-                                            <span>Watch</span>
+                                            <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                                            <span>Finish</span>
                                           </button>
-                                        )}
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          {onResetTaskTimer && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setOpenTimerResetTaskId((prev) =>
+                                                  prev === task.id ? null : task.id
+                                                )
+                                              }
+                                              aria-expanded={openTimerResetTaskId === task.id}
+                                              title="Show reset & delete time options"
+                                              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium border rounded-md transition-colors whitespace-nowrap ${
+                                                openTimerResetTaskId === task.id
+                                                  ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30'
+                                                  : 'text-slate-500 dark:text-slate-400 bg-slate-100/80 dark:bg-[#13192D] hover:text-slate-800 dark:hover:text-slate-200 border-slate-200 dark:border-[#242B45]'
+                                              }`}
+                                            >
+                                              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                                              <span>Reset</span>
+                                            </button>
+                                          )}
+                                          {onOpenStopwatch && (
+                                            <button
+                                              type="button"
+                                              onClick={() => onOpenStopwatch(task.id)}
+                                              aria-label={`Open circular stopwatch for '${task.title}'`}
+                                              title="Open circular stopwatch tab"
+                                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-[#13192D] hover:text-violet-600 dark:hover:text-violet-300 border border-slate-200 dark:border-[#242B45] rounded-md transition-colors whitespace-nowrap"
+                                            >
+                                              <Timer className="w-3 h-3" aria-hidden="true" />
+                                              <span>Watch</span>
+                                            </button>
+                                          )}
+                                        </div>
                                       </div>
-                                    </>
+
+                                      {onResetTaskTimer && openTimerResetTaskId === task.id && (
+                                        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+                                          <ConfirmDeleteButton
+                                            key={`sc-reset-watch-active-${task.id}`}
+                                            onConfirm={() => onResetTaskTimer(task.id, 'watch')}
+                                            label="Reset Watch"
+                                            confirmLabel="Confirm Watch Reset"
+                                            ariaLabel={`Reset watch clocks to 00:00 while keeping logged minutes for '${task.title}'`}
+                                            confirmAriaLabel={`Confirm reset watch clocks while keeping logged minutes for '${task.title}'`}
+                                            title="Reset Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
+                                            icon="timer"
+                                            iconClassName="w-3 h-3"
+                                            compact
+                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 rounded-md transition-colors whitespace-nowrap"
+                                            confirmClassName="inline-flex items-center font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-md transition-colors whitespace-nowrap shrink-0 px-1.5 py-0.5 text-[10px]"
+                                          />
+                                          <ConfirmDeleteButton
+                                            key={`sc-del-active-${task.id}`}
+                                            onConfirm={() => onResetTaskTimer(task.id, 'time')}
+                                            label="Delete Time"
+                                            confirmLabel="Confirm Delete"
+                                            ariaLabel={`Delete timer and logged time for '${task.title}'`}
+                                            confirmAriaLabel={`Confirm delete timer and logged time for '${task.title}'`}
+                                            title="Delete Focused, Elapsed, splits, and logged minutes"
+                                            icon="trash"
+                                            iconClassName="w-3 h-3"
+                                            compact
+                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 rounded-md transition-colors whitespace-nowrap"
+                                          />
+                                          <ConfirmDeleteButton
+                                            key={`sc-reset-active-${task.id}`}
+                                            onConfirm={() => onResetTaskTimer(task.id, 'all')}
+                                            label="Reset All"
+                                            confirmLabel="Confirm Reset"
+                                            ariaLabel={`Reset everything for '${task.title}'`}
+                                            confirmAriaLabel={`Confirm reset everything for '${task.title}'`}
+                                            title="Reset time, splits, and completion checkboxes"
+                                            icon="rotate"
+                                            iconClassName="w-3 h-3"
+                                            compact
+                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#13192D] hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300 border border-slate-200 dark:border-[#242B45] rounded-md transition-colors whitespace-nowrap"
+                                          />
+                                        </div>
+                                      )}
+                                    </div>
                                   )}
 
                                   {timing.status === 'finished' && (

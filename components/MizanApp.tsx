@@ -76,6 +76,8 @@ import {
   computeDailyMissionsStats,
   sanitizeDailyMissionHistory,
   sanitizeOtherStuffList,
+  addDismissedScheduleJobId,
+  loadDismissedScheduleJobIds,
   materializeDueScheduledBacklogJobs,
   syncBacklogJobFromStudyTask,
   syncStudyTaskFromBacklogJob,
@@ -1588,6 +1590,7 @@ function MizanWorkspace() {
     description?: string;
     priority: OtherStuffPriority;
     dateKey: string;
+    subject?: string;
   }) => {
     const now = getEventTimestampMs();
     const id = `oth_${now}_${getRandomIdSuffix()}`;
@@ -1598,6 +1601,7 @@ function MizanWorkspace() {
         description: payload.description,
         priority: payload.priority,
         dateKey: payload.dateKey,
+        subject: payload.subject,
         completed: false,
         createdAtMs: now,
         updatedAtMs: now,
@@ -1647,7 +1651,7 @@ function MizanWorkspace() {
 
   const handleUpdateOtherStuff = async (
     id: string,
-    patch: { title: string; description?: string; priority: OtherStuffPriority }
+    patch: { title: string; description?: string; priority: OtherStuffPriority; subject?: string }
   ) => {
     const existing = otherStuff.find((item) => item.id === id);
     if (!existing) return;
@@ -1657,6 +1661,7 @@ function MizanWorkspace() {
         title: patch.title,
         description: patch.description,
         priority: patch.priority,
+        subject: patch.subject !== undefined ? patch.subject : existing.subject,
         updatedAtMs: Math.max(existing.createdAtMs, Date.now()),
       },
       existing.id,
@@ -1716,6 +1721,47 @@ function MizanWorkspace() {
     const nextList = sortBacklogJobs(
       backlogJobs.map((j) => (j.id === synced.id ? synced : j))
     );
+    setBacklogJobs(nextList);
+    saveLocalBacklogJobs(nextList);
+    void persistBacklogJob(synced, false);
+  };
+
+  const handleLinkStudyTaskToBacklogJob = (taskId: string, backlogJobId: string | null) => {
+    const target = dailyState.studyTasks.find((t) => t.id === taskId);
+    if (!target) return;
+
+    const updatedTask: StudyTask = backlogJobId
+      ? { ...target, backlogJobId }
+      : (() => {
+          const rest = { ...target };
+          delete rest.backlogJobId;
+          return rest;
+        })();
+
+    const nextTasks = dailyState.studyTasks.map((t) => (t.id === taskId ? updatedTask : t));
+    persistState({
+      ...dailyState,
+      studyTasks: nextTasks,
+    });
+
+    if (!backlogJobId) return;
+    const existing = backlogJobs.find((j) => j.id === backlogJobId);
+    if (!existing) return;
+
+    const now = getEventTimestampMs();
+    const linkedStudyDates = existing.linkedStudyDates.includes(dailyState.dateKey)
+      ? existing.linkedStudyDates
+      : [...existing.linkedStudyDates, dailyState.dateKey];
+    const withLink: BacklogJob = {
+      ...existing,
+      linkedStudyDates,
+      updatedAtMs: now,
+    };
+    const synced = updatedTask.completed
+      ? syncBacklogJobFromStudyTask(withLink, updatedTask, dailyState.dateKey, now)
+      : withLink;
+
+    const nextList = sortBacklogJobs(backlogJobs.map((j) => (j.id === synced.id ? synced : j)));
     setBacklogJobs(nextList);
     saveLocalBacklogJobs(nextList);
     void persistBacklogJob(synced, false);
@@ -1788,6 +1834,17 @@ function MizanWorkspace() {
   };
 
   const handleDeleteBacklogJob = (jobId: string) => {
+    const existing = backlogJobs.find((j) => j.id === jobId);
+    if (existing && (existing.sourceScheduleEventId || existing.id.startsWith('bjs_'))) {
+      addDismissedScheduleJobId(existing.id);
+      const mergedDismissed = Array.from(
+        new Set([...(backlogPrefs.dismissedScheduleJobIds ?? []), existing.id])
+      ).slice(-200);
+      const nextPrefs = { ...backlogPrefs, dismissedScheduleJobIds: mergedDismissed };
+      setBacklogPrefs(nextPrefs);
+      saveLocalBacklogPreferences(nextPrefs);
+      syncUserPreferences({ backlogPrefs: nextPrefs });
+    }
     const nextList = backlogJobs.filter((j) => j.id !== jobId);
     setBacklogJobs(nextList);
     saveLocalBacklogJobs(nextList);
@@ -1973,10 +2030,16 @@ function MizanWorkspace() {
   // Duplicate-safe auto-generation of Backlog jobs when a configured recurring Calendar lesson arrives.
   useEffect(() => {
     if (!hydrated || scheduleEvents.length === 0) return;
+    const dismissed = new Set<string>([
+      ...loadDismissedScheduleJobIds(),
+      ...(backlogPrefs.dismissedScheduleJobIds ?? []),
+    ]);
     const generated = materializeDueScheduledBacklogJobs(
       scheduleEvents,
       backlogJobs,
-      dailyState.dateKey
+      dailyState.dateKey,
+      Date.now(),
+      dismissed
     );
     if (generated.length === 0) return;
     let cancelled = false;
@@ -1995,7 +2058,7 @@ function MizanWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, scheduleEvents, backlogJobs, dailyState.dateKey, persistBacklogJob, showToast, setBacklogJobs]);
+  }, [hydrated, scheduleEvents, backlogJobs, backlogPrefs.dismissedScheduleJobIds, dailyState.dateKey, persistBacklogJob, showToast, setBacklogJobs]);
 
   // Auto-load open Backlog jobs scheduled for today's Study Plan date once per day.
   useEffect(() => {
@@ -2089,6 +2152,7 @@ function MizanWorkspace() {
         id: `oth_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
         title: step.title,
         description: step.description,
+        subject: template.name.trim().slice(0, 48),
         completed: false,
         priority: step.priority,
         dateKey: dailyState.dateKey,
@@ -2852,7 +2916,7 @@ function MizanWorkspace() {
                 <>
                   <ScoreStrip summary={summary} prayerStreak={trend.currentPrayerStreak} />
 
-                  <div className="grid grid-cols-1 xl:grid-cols-[1.35fr_0.98fr_1.15fr] gap-5 items-start">
+                  <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-5 items-start">
                     <div>
                       <StudyChecklist
                         tasks={dailyState.studyTasks}
@@ -2888,18 +2952,19 @@ function MizanWorkspace() {
                         onDeleteTemplate={handleDeleteTemplate}
                         onOpenTemplatesInSettings={openTemplatesInSettings}
                         onOpenStopwatch={openStopwatchForTask}
+                        onOpenBacklogJob={handleOpenBacklogJobFromStudy}
+                        backlogJobs={backlogJobs}
+                        onLinkBacklogJob={handleLinkStudyTaskToBacklogJob}
                       />
                     </div>
 
-                    <div>
+                    <div className="space-y-5">
                       <PrayerChecklist
                         prayers={dailyState.prayers}
                         onTogglePrayer={handleTogglePrayer}
                         onViewSchedule={() => setActiveTab('prayers')}
                       />
-                    </div>
 
-                    <div>
                       <ProgressChart
                         records={records}
                         todayState={dailyState}
@@ -2936,6 +3001,7 @@ function MizanWorkspace() {
                     onSendToStudyPlan={handleSendScheduleEventToStudyPlan}
                     onSendToOtherStuff={handleSendScheduleEventToOtherStuff}
                     onOpenFullCalendar={() => setActiveTab('history')}
+                    studyTemplates={templates}
                   />
 
                   <OtherStuffCard
@@ -3013,6 +3079,8 @@ function MizanWorkspace() {
                     onOpenTemplatesInSettings={openTemplatesInSettings}
                     onOpenStopwatch={openStopwatchForTask}
                     onOpenBacklogJob={handleOpenBacklogJobFromStudy}
+                    backlogJobs={backlogJobs}
+                    onLinkBacklogJob={handleLinkStudyTaskToBacklogJob}
                     expandedView
                   />
                 </div>
@@ -3040,6 +3108,7 @@ function MizanWorkspace() {
                   onChangePaceIncludeBonus={handleChangePaceIncludeBonus}
                   onAddCustomWorkKind={handleAddCustomWorkKind}
                   onStartScheduledBatchEarly={handleStartScheduledBatchEarly}
+                  templates={templates}
                   onOpenCalendar={() => setActiveTab('history')}
                 />
               )}
@@ -3138,6 +3207,7 @@ function MizanWorkspace() {
                     onSendToOtherStuff={handleSendScheduleEventToOtherStuff}
                     customWorkKinds={backlogPrefs.customWorkKinds ?? []}
                     onAddCustomWorkKind={handleAddCustomWorkKind}
+                    studyTemplates={templates}
                   />
                   <StreakCalendarCard
                     currentStreak={trend.currentPrayerStreak}

@@ -22,6 +22,7 @@ import {
   getFridayToThursdayWeekBounds,
   getLocalDateKey,
   groupForecastsIntoBatches,
+  loadDismissedScheduleJobIds,
   type BacklogJob,
   type ForecastedBatch,
   type WeeklyScheduleEvent,
@@ -132,7 +133,8 @@ export function BacklogPaceSection({
       scheduleEvents,
       jobs,
       tomorrow,
-      endDateKey
+      endDateKey,
+      loadDismissedScheduleJobIds()
     ).filter((f) => includeBonus || !f.isBonus);
     return groupForecastsIntoBatches(forecasts);
   }, [scheduleEvents, jobs, activeDateKey, includeBonus]);
@@ -153,8 +155,8 @@ export function BacklogPaceSection({
         <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#13111E] p-4 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-pink-500/15 border border-pink-500/25 flex items-center justify-center shrink-0">
-                <Calculator className="w-4 h-4 text-pink-500" />
+              <div className="w-7 h-7 rounded-lg bg-violet-500/15 border border-violet-500/25 flex items-center justify-center shrink-0">
+                <Calculator className="w-4 h-4 text-violet-500" />
               </div>
               <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                 Backlog Pace Calculator
@@ -190,7 +192,7 @@ export function BacklogPaceSection({
                       onClick={() =>
                         setInputMode((m) => (m === 'date' ? 'days' : 'date'))
                       }
-                      className="text-[10px] font-medium text-pink-500 hover:text-pink-400"
+                      className="text-[10px] font-medium text-violet-500 hover:text-violet-400"
                     >
                       {inputMode === 'date' ? 'Use days' : 'Use date'}
                     </button>
@@ -203,7 +205,7 @@ export function BacklogPaceSection({
                       onChange={(e) => {
                         if (e.target.value) onChangeTargetDateKey(e.target.value);
                       }}
-                      className="w-full px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#1B1829] border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-pink-500 tabular-nums"
+                      className="w-full px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#1B1829] border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-violet-500 tabular-nums"
                     />
                   ) : (
                     <div className="flex items-center gap-1.5">
@@ -213,7 +215,7 @@ export function BacklogPaceSection({
                         max={365}
                         value={daysCount}
                         onChange={(e) => handleDaysChange(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#1B1829] border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-pink-500 tabular-nums"
+                        className="w-full px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#1B1829] border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-violet-500 tabular-nums"
                       />
                       <span className="text-[11px] text-slate-400 shrink-0">days</span>
                     </div>
@@ -235,7 +237,7 @@ export function BacklogPaceSection({
                   onClick={() => onChangeIncludeBonus(!includeBonus)}
                   className={`relative w-8 h-4.5 rounded-full transition-colors shrink-0 ${
                     includeBonus
-                      ? 'bg-pink-500'
+                      ? 'bg-violet-600'
                       : 'bg-slate-300 dark:bg-white/[0.16]'
                   }`}
                 >
@@ -264,7 +266,7 @@ export function BacklogPaceSection({
               </div>
 
               <div className="text-center border-x border-slate-200 dark:border-white/[0.08] px-1">
-                <Zap className="w-4 h-4 mx-auto mb-1 text-pink-500" />
+                <Zap className="w-4 h-4 mx-auto mb-1 text-violet-500" />
                 <div className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tabular-nums leading-tight">
                   ≈ {pacePlan.jobsPerDay} / day
                 </div>
@@ -305,7 +307,7 @@ export function BacklogPaceSection({
                 value={dailyCapMinutes}
                 onChange={(e) => handleDailyCapChange(Number(e.target.value))}
                 aria-label="Daily study cap"
-                className="px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#1B1829] border border-slate-200 dark:border-white/[0.1] rounded-md focus:outline-none focus:border-pink-500"
+                className="px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#1B1829] border border-slate-200 dark:border-white/[0.1] rounded-md focus:outline-none focus:border-violet-500"
               >
                 {DAILY_CAP_OPTIONS.map((opt) => (
                   <option key={opt.minutes} value={opt.minutes}>
@@ -335,7 +337,7 @@ export function BacklogPaceSection({
         <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#13111E] p-4 shadow-sm flex flex-col">
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2 min-w-0">
-              <CalendarClock className="w-4 h-4 text-pink-500 shrink-0" />
+              <CalendarClock className="w-4 h-4 text-violet-500 shrink-0" />
               <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                 Coming This Week
               </span>
@@ -363,7 +365,7 @@ export function BacklogPaceSection({
                 <button
                   type="button"
                   onClick={onOpenCalendar}
-                  className="mt-1.5 text-[11px] font-medium text-pink-500 hover:text-pink-400"
+                  className="mt-1.5 text-[11px] font-medium text-violet-500 hover:text-violet-400"
                 >
                   Configure lesson rules in Calendar →
                 </button>
@@ -397,7 +399,7 @@ export function BacklogPaceSection({
                         type="button"
                         onClick={() => onStartScheduledBatchEarly(batch)}
                         title="Add these upcoming jobs to Backlog now (won't duplicate later)"
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-pink-500/12 hover:bg-pink-500/22 border border-pink-500/25 text-[10px] font-semibold text-pink-600 dark:text-pink-300 transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-500/12 hover:bg-violet-500/22 border border-violet-500/25 text-[10px] font-semibold text-violet-600 dark:text-violet-300 transition-colors cursor-pointer"
                       >
                         <FastForward className="w-2.5 h-2.5" aria-hidden="true" />
                         <span>Start Early</span>
@@ -447,7 +449,7 @@ export function BacklogPaceSection({
                 key={`${ms.dateKey}_${ms.label}`}
                 className={`rounded-xl p-2.5 border ${
                   ms.isFinal
-                    ? 'border-pink-500/35 bg-pink-500/[0.08]'
+                    ? 'border-violet-500/40 bg-violet-500/[0.08]'
                     : 'border-dashed border-violet-500/25 bg-violet-500/[0.04]'
                 }`}
               >
@@ -460,7 +462,7 @@ export function BacklogPaceSection({
                   <span
                     className={`text-[10px] font-semibold px-1.5 py-0.5 rounded tabular-nums ${
                       ms.isFinal
-                        ? 'bg-pink-500/20 text-pink-600 dark:text-pink-300'
+                        ? 'bg-violet-500/20 text-violet-600 dark:text-violet-300'
                         : 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
                     }`}
                   >

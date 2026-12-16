@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { MessageCircle, PhoneCall, Users, Flame } from 'lucide-react';
+import { BarChart3, Flame, MessageCircle, PhoneCall, TrendingUp, Users } from 'lucide-react';
 import type { DailyRecord, DailyState } from '@/lib/daily-tracker';
 
 type RangeMode = '7' | '14' | '30' | 'all';
+type ChartStyle = 'bar' | 'line';
 
 interface SocialDayPoint {
   id: string;
@@ -43,6 +44,7 @@ export function SocialConnectionsInsightsCard({
   dailyState,
 }: SocialConnectionsInsightsCardProps) {
   const [range, setRange] = useState<RangeMode>('14');
+  const [chartStyle, setChartStyle] = useState<ChartStyle>('bar');
   const [includeToday, setIncludeToday] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -183,15 +185,50 @@ export function SocialConnectionsInsightsCard({
               id="social-insights-heading"
               className="font-display text-xs sm:text-sm font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100"
             >
-              Friends Talking &amp; Calling
+              Friends Connections
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Daily social consistency · Messaged count (target 5+) &amp; voice calls
+              Calling &amp; messaging consistency · Messaged count (target 5+) &amp; voice calls
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            role="group"
+            aria-label="Chart shape"
+            className="inline-flex items-center p-0.5 rounded-md border border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#13182B]"
+          >
+            <button
+              type="button"
+              onClick={() => setChartStyle('bar')}
+              aria-pressed={chartStyle === 'bar'}
+              title="Show as bars"
+              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                chartStyle === 'bar'
+                  ? 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+              }`}
+            >
+              <BarChart3 className="w-3 h-3" aria-hidden="true" />
+              <span>Bars</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartStyle('line')}
+              aria-pressed={chartStyle === 'line'}
+              title="Show as points"
+              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                chartStyle === 'line'
+                  ? 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+              }`}
+            >
+              <TrendingUp className="w-3 h-3" aria-hidden="true" />
+              <span>Points</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setIncludeToday((prev) => !prev)}
@@ -314,6 +351,10 @@ export function SocialConnectionsInsightsCard({
                   <stop offset="0%" stopColor="#34D399" stopOpacity="1" />
                   <stop offset="100%" stopColor="#059669" stopOpacity="0.72" />
                 </linearGradient>
+                <linearGradient id="ruvoSocialAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.02" />
+                </linearGradient>
               </defs>
 
               {/* Baseline & 5+ target line */}
@@ -352,6 +393,31 @@ export function SocialConnectionsInsightsCard({
                 0
               </text>
 
+              {chartStyle === 'line' && visiblePoints.length >= 2 && (() => {
+                const slotW = plotW / Math.max(1, visiblePoints.length);
+                const coords = visiblePoints.map((pt, idx) => ({
+                  x: padLeft + (idx + 0.5) * slotW,
+                  y: baseLineY - (pt.talkedCount / maxCount) * plotH,
+                }));
+                const linePath = coords
+                  .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+                  .join(' ');
+                const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${baseLineY.toFixed(1)} L ${coords[0].x.toFixed(1)} ${baseLineY.toFixed(1)} Z`;
+                return (
+                  <g aria-hidden="true">
+                    <path d={areaPath} fill="url(#ruvoSocialAreaGrad)" />
+                    <path
+                      d={linePath}
+                      fill="none"
+                      stroke="#38BDF8"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                );
+              })()}
+
               {visiblePoints.map((pt, idx) => {
                 const slotW = plotW / Math.max(1, visiblePoints.length);
                 const cx = padLeft + (idx + 0.5) * slotW;
@@ -359,6 +425,7 @@ export function SocialConnectionsInsightsCard({
                 const barH = pt.talkedCount > 0 ? Math.max(4, (pt.talkedCount / maxCount) * plotH) : 0;
                 const barX = cx - barW / 2;
                 const barY = baseLineY - barH;
+                const pointY = baseLineY - (pt.talkedCount / maxCount) * plotH;
                 const isSelected = selectedPoint?.id === pt.id;
                 const showDate =
                   visiblePoints.length <= 10 ||
@@ -374,11 +441,27 @@ export function SocialConnectionsInsightsCard({
                     onMouseEnter={() => setSelectedId(pt.id)}
                     onClick={() => setSelectedId(pt.id)}
                   >
-                    {/* Track rail */}
-                    <path
-                      d={topRoundedBarPath(barX, padTop, barW, plotH, Math.min(6, barW / 2.5))}
-                      className="fill-slate-200/40 dark:fill-white/[0.03]"
-                    />
+                    {/* Track rail (bar mode only) */}
+                    {chartStyle === 'bar' && (
+                      <path
+                        d={topRoundedBarPath(barX, padTop, barW, plotH, Math.min(6, barW / 2.5))}
+                        className="fill-slate-200/40 dark:fill-white/[0.03]"
+                      />
+                    )}
+
+                    {/* Subtle vertical guide in points mode for selected day */}
+                    {chartStyle === 'line' && isSelected && (
+                      <line
+                        x1={cx}
+                        y1={padTop}
+                        x2={cx}
+                        y2={baseLineY}
+                        stroke="#38BDF8"
+                        strokeOpacity="0.25"
+                        strokeDasharray="3 3"
+                        strokeWidth="1"
+                      />
+                    )}
 
                     {/* Invisible hit area */}
                     <rect
@@ -389,25 +472,47 @@ export function SocialConnectionsInsightsCard({
                       fill="transparent"
                     />
 
-                    {/* Friends Messaged bar */}
-                    {barH > 0 && (
-                      <path
-                        d={topRoundedBarPath(
-                          barX,
-                          barY,
-                          barW,
-                          barH,
-                          Math.min(6, barW / 2.5, barH / 2)
+                    {/* Friends Messaged bar or point */}
+                    {chartStyle === 'bar' ? (
+                      barH > 0 && (
+                        <path
+                          d={topRoundedBarPath(
+                            barX,
+                            barY,
+                            barW,
+                            barH,
+                            Math.min(6, barW / 2.5, barH / 2)
+                          )}
+                          fill={
+                            pt.talkedDone
+                              ? 'url(#ruvoSocialTalkMetGrad)'
+                              : 'url(#ruvoSocialTalkGrad)'
+                          }
+                          fillOpacity={isSelected ? 1 : 0.85}
+                          stroke={isSelected ? '#BAE6FD' : 'rgba(255,255,255,0.08)'}
+                          strokeWidth={isSelected ? 1.5 : 0.6}
+                        />
+                      )
+                    ) : (
+                      <g>
+                        {isSelected && (
+                          <circle
+                            cx={cx}
+                            cy={pointY}
+                            r={10}
+                            fill={pt.talkedDone ? '#34D399' : '#38BDF8'}
+                            fillOpacity="0.18"
+                          />
                         )}
-                        fill={
-                          pt.talkedDone
-                            ? 'url(#ruvoSocialTalkMetGrad)'
-                            : 'url(#ruvoSocialTalkGrad)'
-                        }
-                        fillOpacity={isSelected ? 1 : 0.85}
-                        stroke={isSelected ? '#BAE6FD' : 'rgba(255,255,255,0.08)'}
-                        strokeWidth={isSelected ? 1.5 : 0.6}
-                      />
+                        <circle
+                          cx={cx}
+                          cy={pointY}
+                          r={isSelected ? 6 : 4.6}
+                          fill={pt.talkedDone ? '#10B981' : '#38BDF8'}
+                          className="stroke-white dark:stroke-[#0D111E]"
+                          strokeWidth={isSelected ? 2 : 1.5}
+                        />
+                      </g>
                     )}
 
                     {/* Voice call indicator dot above track */}

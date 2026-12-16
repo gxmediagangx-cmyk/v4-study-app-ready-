@@ -55,6 +55,7 @@ import {
   type ScheduleBacklogJobRule,
   type ScheduleRecurrence,
   type StudyTask,
+  type StudyTemplate,
   type WeeklyScheduleDateOverride,
   type WeeklyScheduleEvent,
 } from '@/lib/daily-tracker';
@@ -82,6 +83,7 @@ interface WeeklyCalendarProps {
   onOpenFullCalendar?: () => void;
   customWorkKinds?: string[];
   onAddCustomWorkKind?: (label: string) => void;
+  studyTemplates?: StudyTemplate[];
 }
 
 type CalendarViewMode = 'week' | 'month';
@@ -223,6 +225,7 @@ export function WeeklyCalendar({
   onOpenFullCalendar,
   customWorkKinds = [],
   onAddCustomWorkKind,
+  studyTemplates = [],
 }: WeeklyCalendarProps) {
   const [calendarLayer, setCalendarLayer] = useState<ScheduleCalendarLayer>(() => readStoredLayer());
   const [priorityFilter, setPriorityFilter] = useState<SchedulePriorityFilter>('all');
@@ -1223,6 +1226,8 @@ export function WeeklyCalendar({
                   onChange={setBacklogRules}
                   customWorkKinds={customWorkKinds}
                   onAddCustomWorkKind={onAddCustomWorkKind}
+                  studyTemplates={studyTemplates}
+                  subject={subject}
                 />
               )}
 

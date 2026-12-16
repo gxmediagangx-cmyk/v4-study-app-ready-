@@ -715,11 +715,46 @@ export interface ForecastedBatch {
   totalMinutes: number;
 }
 
+export const DISMISSED_SCHEDULE_JOB_IDS_KEY = 'ruvo_dismissed_sched_jobs_v1';
+
+export function loadDismissedScheduleJobIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_SCHEDULE_JOB_IDS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((v): v is string => typeof v === 'string' && v.length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+export function addDismissedScheduleJobId(jobId: string): Set<string> {
+  const next = loadDismissedScheduleJobIds();
+  if (!jobId) return next;
+  next.add(jobId);
+  const capped = Array.from(next).slice(-400);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(DISMISSED_SCHEDULE_JOB_IDS_KEY, JSON.stringify(capped));
+    } catch {
+      // Ignore storage quota issues.
+    }
+  }
+  return new Set(capped);
+}
+
+function normalizeJobTitleKey(subject: string, title: string): string {
+  return `${normalizeSubject(subject).toLowerCase()}::${title.trim().replace(/\s+/g, ' ').toLowerCase()}`;
+}
+
 export function forecastScheduledBacklogJobs(
   events: WeeklyScheduleEvent[],
   existingJobs: BacklogJob[],
   fromDateKey: string,
-  toDateKey: string
+  toDateKey: string,
+  dismissedJobIds?: ReadonlySet<string>
 ): ForecastedBacklogJob[] {
   if (
     !LIMITS.DATE_KEY_REGEX.test(fromDateKey) ||
@@ -735,18 +770,37 @@ export function forecastScheduledBacklogJobs(
   if (eventsWithRules.length === 0) return [];
 
   const existingIds = new Set(existingJobs.map((j) => j.id));
+  const existingSameDayTitleKeysByDate = new Map<string, Set<string>>();
+  for (const j of existingJobs) {
+    if (j.status === 'archived') continue;
+    const key = normalizeJobTitleKey(j.subject, j.title);
+    for (const dkCandidate of [j.sourceScheduleDateKey, j.targetDateKey]) {
+      if (!dkCandidate || !LIMITS.DATE_KEY_REGEX.test(dkCandidate)) continue;
+      let bucket = existingSameDayTitleKeysByDate.get(dkCandidate);
+      if (!bucket) {
+        bucket = new Set<string>();
+        existingSameDayTitleKeysByDate.set(dkCandidate, bucket);
+      }
+      bucket.add(key);
+    }
+  }
   const totalDays = Math.min(365, Math.max(0, diffDateKeysInDays(fromDateKey, toDateKey)));
   const out: ForecastedBacklogJob[] = [];
 
   for (let offset = 0; offset <= totalDays; offset++) {
     const dk = getLocalDateKey(addDaysToDateKey(fromDateKey, offset));
     const weekday = getWeekdayIndexFromDateKey(dk);
+    const sameDayKeys = existingSameDayTitleKeysByDate.get(dk);
     for (const evt of eventsWithRules) {
       if (evt.dayOfWeek !== weekday) continue;
       if (evt.overrides?.[dk]?.cancelled) continue;
       for (const rule of evt.backlogRules ?? []) {
+        if (!rule.title || !rule.title.trim()) continue;
         const detId = buildDeterministicScheduleJobId(evt.id, dk, rule.id);
-        if (existingIds.has(detId)) continue;
+        const titleKey = normalizeJobTitleKey(evt.subject, rule.title);
+        if (existingIds.has(detId) || dismissedJobIds?.has(detId) || sameDayKeys?.has(titleKey)) {
+          continue;
+        }
         const dueDateKey =
           typeof rule.dueOffsetDays === 'number' && rule.dueOffsetDays >= 0
             ? getLocalDateKey(addDaysToDateKey(dk, rule.dueOffsetDays))
@@ -821,7 +875,8 @@ export function materializeDueScheduledBacklogJobs(
   events: WeeklyScheduleEvent[],
   existingJobs: BacklogJob[],
   activeDateKey: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  dismissedJobIds?: ReadonlySet<string>
 ): BacklogJob[] {
   if (!LIMITS.DATE_KEY_REGEX.test(activeDateKey)) return [];
   const eventsWithRules = events.filter(
@@ -830,6 +885,16 @@ export function materializeDueScheduledBacklogJobs(
   if (eventsWithRules.length === 0) return [];
 
   const existingIds = new Set(existingJobs.map((j) => j.id));
+  // Guard against manual duplicates for the same lesson/day (same subject + normalized title + date)
+  const existingSameDayTitleKeys = new Set(
+    existingJobs
+      .filter(
+        (j) =>
+          j.status !== 'archived' &&
+          (j.sourceScheduleDateKey === activeDateKey || j.targetDateKey === activeDateKey)
+      )
+      .map((j) => normalizeJobTitleKey(j.subject, j.title))
+  );
   const weekday = getWeekdayIndexFromDateKey(activeDateKey);
   let nextOrder = existingJobs.reduce((m, j) => Math.max(m, j.order), -1) + 1;
   const created: BacklogJob[] = [];
@@ -838,9 +903,18 @@ export function materializeDueScheduledBacklogJobs(
     if (evt.dayOfWeek !== weekday) continue;
     if (evt.overrides?.[activeDateKey]?.cancelled) continue;
     for (const rule of evt.backlogRules ?? []) {
+      if (!rule.title || !rule.title.trim()) continue;
       const detId = buildDeterministicScheduleJobId(evt.id, activeDateKey, rule.id);
-      if (existingIds.has(detId)) continue;
+      const titleKey = normalizeJobTitleKey(evt.subject, rule.title);
+      if (
+        existingIds.has(detId) ||
+        dismissedJobIds?.has(detId) ||
+        existingSameDayTitleKeys.has(titleKey)
+      ) {
+        continue;
+      }
       existingIds.add(detId);
+      existingSameDayTitleKeys.add(titleKey);
 
       const steps: BacklogStep[] = (rule.steps ?? []).map((s, idx) => {
         const st: BacklogStep = {
@@ -1044,6 +1118,7 @@ export function syncStudyTaskFromBacklogJob(
     ...task,
     title: getBacklogJobDisplayTitle(job),
     subject: normalizeSubject(job.subject),
+    completed: job.status === 'done' ? true : job.status === 'archived' ? task.completed : false,
   };
 
   if (isBacklogJobBonus(job)) {
@@ -1069,6 +1144,7 @@ export function syncStudyTaskFromBacklogJob(
       const updatedSub: StudySubtask = {
         ...prev,
         title: step.title,
+        completed: step.completed,
       };
       if (step.isBonus) updatedSub.isBonus = true;
       else delete updatedSub.isBonus;

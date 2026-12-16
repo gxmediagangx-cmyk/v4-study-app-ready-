@@ -14,6 +14,7 @@ import {
   type BacklogWorkKind,
   type ScheduleBacklogJobRule,
   type ScheduleBacklogJobRuleStep,
+  type StudyTemplate,
 } from '@/lib/daily-tracker';
 
 interface ScheduleBacklogRulesEditorProps {
@@ -21,6 +22,8 @@ interface ScheduleBacklogRulesEditorProps {
   onChange: (next: ScheduleBacklogJobRule[]) => void;
   customWorkKinds?: string[];
   onAddCustomWorkKind?: (label: string) => void;
+  studyTemplates?: StudyTemplate[];
+  subject?: string;
 }
 
 function makeRuleId(): string {
@@ -36,6 +39,8 @@ export function ScheduleBacklogRulesEditor({
   onChange,
   customWorkKinds = [],
   onAddCustomWorkKind,
+  studyTemplates = [],
+  subject = '',
 }: ScheduleBacklogRulesEditorProps) {
   const [expanded, setExpanded] = useState(() => rules.length > 0);
   const [draftSubtaskByRule, setDraftSubtaskByRule] = useState<Record<string, string>>({});
@@ -81,6 +86,25 @@ export function ScheduleBacklogRulesEditor({
     });
   };
 
+  const handleApplyTemplate = (rule: ScheduleBacklogJobRule, templateId: string) => {
+    if (!templateId) return;
+    const tpl = studyTemplates.find((t) => t.id === templateId);
+    if (!tpl) return;
+    const appended: ScheduleBacklogJobRuleStep[] = tpl.steps
+      .map((stTitle, idx) => {
+        const mins = tpl.stepPlannedMinutes?.[idx];
+        return {
+          id: `${makeStepId()}_${idx}`,
+          title: stTitle,
+          ...(typeof mins === 'number' && mins > 0 ? { plannedMinutes: mins } : {}),
+        };
+      })
+      .filter((item) => item.title.trim().length > 0);
+    if (appended.length > 0) {
+      handleUpdateRule(rule.id, { steps: [...(rule.steps ?? []), ...appended] });
+    }
+  };
+
   return (
     <div className="rounded-xl border border-slate-200 dark:border-[#242B45] bg-slate-50/70 dark:bg-[#12172B]/70 overflow-hidden">
       <button
@@ -89,12 +113,12 @@ export function ScheduleBacklogRulesEditor({
         className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left hover:bg-slate-100/70 dark:hover:bg-[#1A213A]/60 transition-colors"
       >
         <div className="flex items-center gap-2 min-w-0">
-          <Layers className="w-3.5 h-3.5 text-pink-500 shrink-0" />
+          <Layers className="w-3.5 h-3.5 text-violet-500 shrink-0" />
           <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
             Auto-Add to Backlog
           </span>
           {rules.length > 0 && (
-            <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-pink-500/15 text-pink-600 dark:text-pink-300 tabular-nums">
+            <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-600 dark:text-violet-300 tabular-nums">
               {rules.length} {rules.length === 1 ? 'job' : 'jobs'}
             </span>
           )}
@@ -142,7 +166,7 @@ export function ScheduleBacklogRulesEditor({
                   value={rule.title}
                   onChange={(e) => handleUpdateRule(rule.id, { title: e.target.value })}
                   placeholder="Job title (e.g., Watch & summarize lesson)"
-                  className="w-full px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-pink-500"
+                  className="w-full px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500"
                 />
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -162,7 +186,7 @@ export function ScheduleBacklogRulesEditor({
                         });
                       }
                     }}
-                    className="px-2 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-pink-500"
+                    className="px-2 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500"
                   >
                     {BACKLOG_WORK_KIND_OPTIONS.filter((o) => o.value !== 'custom').map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -194,7 +218,7 @@ export function ScheduleBacklogRulesEditor({
                       });
                     }}
                     placeholder="Est. mins"
-                    className="px-2 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-pink-500 tabular-nums"
+                    className="px-2 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500 tabular-nums"
                   />
 
                   <button
@@ -220,7 +244,7 @@ export function ScheduleBacklogRulesEditor({
                         setCustomKindDraft((prev) => ({ ...prev, [rule.id]: e.target.value }))
                       }
                       placeholder="New job type name (e.g., Lab)"
-                      className="flex-1 px-2 py-1 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-pink-500"
+                      className="flex-1 px-2 py-1 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500"
                     />
                     <button
                       type="button"
@@ -231,7 +255,7 @@ export function ScheduleBacklogRulesEditor({
                         handleUpdateRule(rule.id, { workKind: 'custom', customWorkKind: label });
                         setCustomKindDraft((prev) => ({ ...prev, [rule.id]: '' }));
                       }}
-                      className="px-2.5 py-1 text-[11px] font-medium text-white bg-pink-600 hover:bg-pink-500 rounded-md"
+                      className="px-2.5 py-1 text-[11px] font-medium text-white bg-violet-600 hover:bg-violet-500 rounded-md"
                     >
                       Save
                     </button>
@@ -253,7 +277,7 @@ export function ScheduleBacklogRulesEditor({
                       });
                     }}
                     placeholder="Due days after lesson (optional)"
-                    className="px-2 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-pink-500 tabular-nums"
+                    className="px-2 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500 tabular-nums"
                   />
                   <input
                     type="text"
@@ -262,12 +286,40 @@ export function ScheduleBacklogRulesEditor({
                       handleUpdateRule(rule.id, { notes: e.target.value || undefined })
                     }
                     placeholder="Notes (optional)"
-                    className="px-2 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-pink-500"
+                    className="px-2 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500"
                   />
                 </div>
 
                 {/* Subtasks */}
                 <div className="space-y-1.5 pt-1">
+                  {studyTemplates.length > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Subtasks
+                      </span>
+                      <select
+                        value=""
+                        onChange={(e) => handleApplyTemplate(rule, e.target.value)}
+                        aria-label={`Apply subtask template to Backlog job ${idx + 1}`}
+                        className="max-w-[180px] px-2 py-0.5 text-[11px] font-medium text-violet-600 dark:text-violet-300 bg-violet-500/10 border border-violet-500/25 rounded-md focus:outline-none focus:border-violet-500 cursor-pointer"
+                      >
+                        <option value="">+ Use template…</option>
+                        {studyTemplates
+                          .slice()
+                          .sort((a, b) => {
+                            const aMatch = subject && a.subject === subject ? 0 : 1;
+                            const bMatch = subject && b.subject === subject ? 0 : 1;
+                            if (aMatch !== bMatch) return aMatch - bMatch;
+                            return a.name.localeCompare(b.name);
+                          })
+                          .map((tpl) => (
+                            <option key={tpl.id} value={tpl.id}>
+                              {tpl.name} ({tpl.steps.length})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
                   {(rule.steps ?? []).length > 0 && (
                     <div className="space-y-1">
                       {(rule.steps ?? []).map((st) => (
@@ -275,7 +327,14 @@ export function ScheduleBacklogRulesEditor({
                           key={st.id}
                           className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-slate-50 dark:bg-[#141A30] text-[11px] text-slate-700 dark:text-slate-200"
                         >
-                          <span className="truncate">{st.title}</span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{st.title}</span>
+                            {typeof st.plannedMinutes === 'number' && st.plannedMinutes > 0 && (
+                              <span className="text-[10px] font-mono text-violet-500 dark:text-violet-300 shrink-0 tabular-nums">
+                                {st.plannedMinutes}m
+                              </span>
+                            )}
+                          </div>
                           <button
                             type="button"
                             onClick={() => handleRemoveStep(rule, st.id)}
@@ -304,7 +363,7 @@ export function ScheduleBacklogRulesEditor({
                         }
                       }}
                       placeholder="Add subtask (optional)..."
-                      className="flex-1 px-2 py-1 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-pink-500"
+                      className="flex-1 px-2 py-1 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500"
                     />
                     <button
                       type="button"
@@ -323,7 +382,7 @@ export function ScheduleBacklogRulesEditor({
           <button
             type="button"
             onClick={handleAddRule}
-            className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-pink-600 dark:text-pink-400 border border-dashed border-pink-500/40 hover:bg-pink-500/10 rounded-lg transition-colors"
+            className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-violet-600 dark:text-violet-400 border border-dashed border-violet-500/40 hover:bg-violet-500/10 rounded-lg transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Backlog Job for This Lesson</span>

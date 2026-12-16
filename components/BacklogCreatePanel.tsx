@@ -19,6 +19,7 @@ import {
   type BacklogPriority,
   type BacklogStep,
   type BacklogWorkKind,
+  type StudyTemplate,
 } from '@/lib/daily-tracker';
 import { FeatureGuideTip } from './FeatureGuideTip';
 
@@ -59,6 +60,7 @@ interface BacklogCreatePanelProps {
   subjects: string[];
   initialSubject: string;
   customWorkKinds: string[];
+  studyTemplates?: StudyTemplate[];
   onAddCustomWorkKind: (label: string) => void;
   onSubmit: (payload: {
     title: string;
@@ -79,6 +81,7 @@ export function BacklogCreatePanel({
   subjects,
   initialSubject,
   customWorkKinds,
+  studyTemplates = [],
   onAddCustomWorkKind,
   onSubmit,
   onCancel,
@@ -95,7 +98,9 @@ export function BacklogCreatePanel({
   // Always starts EMPTY unless the user explicitly chooses a due date.
   const [targetDateKey, setTargetDateKey] = useState('');
   const [subtaskDraft, setSubtaskDraft] = useState('');
-  const [steps, setSteps] = useState<Array<{ id: string; title: string }>>([]);
+  const [steps, setSteps] = useState<
+    Array<{ id: string; title: string; plannedMinutes?: number }>
+  >([]);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [savedTemplates, setSavedTemplates] = useState<SavedBacklogJobTemplate[]>(() =>
@@ -197,6 +202,9 @@ export function BacklogCreatePanel({
       source: 'custom',
       completed: false,
       isBonus: false,
+      ...(typeof st.plannedMinutes === 'number' && st.plannedMinutes > 0
+        ? { plannedMinutes: st.plannedMinutes }
+        : {}),
       order: idx,
     }));
 
@@ -218,8 +226,8 @@ export function BacklogCreatePanel({
     <form onSubmit={handleFormSubmit} className="flex flex-col h-full">
       <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-200 dark:border-white/[0.08]">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-pink-500/15 border border-pink-500/30 flex items-center justify-center shrink-0">
-            <Plus className="w-4 h-4 text-pink-500" />
+          <div className="w-7 h-7 rounded-lg bg-violet-500/15 border border-violet-500/30 flex items-center justify-center shrink-0">
+            <Plus className="w-4 h-4 text-violet-500" />
           </div>
           <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
             Add New Task
@@ -247,7 +255,7 @@ export function BacklogCreatePanel({
               if (error) setError('');
             }}
             placeholder="Task Title..."
-            className="w-full px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-pink-500"
+            className="w-full px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500"
           />
           {error && <p className="mt-1 text-xs text-rose-500">{error}</p>}
         </div>
@@ -260,7 +268,7 @@ export function BacklogCreatePanel({
           <select
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
-            className="w-full px-3 py-2 text-sm text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-pink-500"
+            className="w-full px-3 py-2 text-sm text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500"
           >
             {subjects.map((subj) => (
               <option key={subj} value={subj}>
@@ -323,7 +331,7 @@ export function BacklogCreatePanel({
         {/* Priority / Estimated Time / Bonus row */}
         <div className="grid grid-cols-3 gap-2">
           <label className="relative flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1]">
-            <Flag className="w-3.5 h-3.5 text-pink-500 shrink-0" />
+            <Flag className="w-3.5 h-3.5 text-violet-500 shrink-0" />
             <select
               value={priority}
               onChange={(e) => setPriority(e.target.value as BacklogPriority | '')}
@@ -377,7 +385,7 @@ export function BacklogCreatePanel({
           <select
             value={workKindSelect}
             onChange={(e) => setWorkKindSelect(e.target.value)}
-            className="w-full px-3 py-2 text-sm text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-pink-500"
+            className="w-full px-3 py-2 text-sm text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500"
           >
             {BACKLOG_WORK_KIND_OPTIONS.filter((o) => o.value !== 'custom').map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -399,7 +407,7 @@ export function BacklogCreatePanel({
                 value={newCustomKind}
                 onChange={(e) => setNewCustomKind(e.target.value)}
                 placeholder="Type custom name (e.g., Summary)"
-                className="flex-1 px-3 py-1.5 text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-pink-500"
+                className="flex-1 px-3 py-1.5 text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-violet-500"
               />
               <button
                 type="button"
@@ -433,15 +441,60 @@ export function BacklogCreatePanel({
             type="date"
             value={targetDateKey}
             onChange={(e) => setTargetDateKey(e.target.value)}
-            className="w-full px-3 py-2 text-sm text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-pink-500 tabular-nums"
+            className="w-full px-3 py-2 text-sm text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500 tabular-nums"
           />
         </div>
 
         {/* Subtasks (optional) */}
         <div className="space-y-2">
-          <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Subtasks (optional)
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Subtasks (optional)
+            </label>
+            {studyTemplates.length > 0 && (
+              <select
+                value=""
+                onChange={(e) => {
+                  const tplId = e.target.value;
+                  if (!tplId) return;
+                  const tpl = studyTemplates.find((t) => t.id === tplId);
+                  if (!tpl) return;
+                  const appended = tpl.steps
+                    .map((stTitle, idx) => {
+                      const mins = tpl.stepPlannedMinutes?.[idx];
+                      return {
+                        id: `stpl_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+                        title: stTitle,
+                        ...(typeof mins === 'number' && mins > 0
+                          ? { plannedMinutes: mins }
+                          : {}),
+                      };
+                    })
+                    .filter((item) => item.title.trim().length > 0);
+                  if (appended.length > 0) {
+                    setSteps((prev) => [...prev, ...appended]);
+                  }
+                }}
+                aria-label="Apply subtask template"
+                className="max-w-[175px] px-2 py-0.5 text-[11px] font-medium text-violet-600 dark:text-violet-300 bg-violet-500/10 border border-violet-500/25 rounded-md focus:outline-none focus:border-violet-500 cursor-pointer"
+              >
+                <option value="">+ Use template…</option>
+                {studyTemplates
+                  .slice()
+                  .sort((a, b) => {
+                    const aMatch = a.subject === subject ? 0 : 1;
+                    const bMatch = b.subject === subject ? 0 : 1;
+                    if (aMatch !== bMatch) return aMatch - bMatch;
+                    return a.name.localeCompare(b.name);
+                  })
+                  .map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name} ({tpl.steps.length})
+                    </option>
+                  ))}
+              </select>
+            )}
+          </div>
           {steps.length > 0 && (
             <div className="space-y-1">
               {steps.map((st) => (
@@ -449,7 +502,14 @@ export function BacklogCreatePanel({
                   key={st.id}
                   className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-800 dark:text-slate-100"
                 >
-                  <span className="truncate">{st.title}</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate">{st.title}</span>
+                    {typeof st.plannedMinutes === 'number' && st.plannedMinutes > 0 && (
+                      <span className="text-[10px] font-mono text-violet-500 dark:text-violet-300 shrink-0 tabular-nums">
+                        {st.plannedMinutes}m
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -475,7 +535,7 @@ export function BacklogCreatePanel({
                 }
               }}
               placeholder="+ Add a subtask..."
-              className="flex-1 px-3 py-2 text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-pink-500"
+              className="flex-1 px-3 py-2 text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500"
             />
             <button
               type="button"
@@ -497,7 +557,7 @@ export function BacklogCreatePanel({
             onChange={(e) => setNotes(e.target.value)}
             rows={4}
             placeholder="Add notes about this task..."
-            className="w-full px-3 py-2.5 text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-pink-500 resize-none"
+            className="w-full px-3 py-2.5 text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500 resize-none"
           />
         </div>
       </div>
@@ -506,7 +566,7 @@ export function BacklogCreatePanel({
       <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] flex items-center gap-2.5">
         <button
           type="submit"
-          className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-white bg-pink-600 hover:bg-pink-500 rounded-xl shadow-sm transition-colors"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-white bg-violet-600 hover:bg-violet-500 rounded-xl shadow-sm transition-colors"
         >
           <Check className="w-4 h-4" />
           <span>Add Task</span>

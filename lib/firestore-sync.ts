@@ -223,6 +223,7 @@ export interface CloudUserPreferences {
     paceTargetDateKey?: string;
     paceIncludeBonus?: boolean;
     customWorkKinds?: string[];
+    dismissedScheduleJobIds?: string[];
   };
   backlogSubjects?: {
     hiddenSubjects: string[];
@@ -346,6 +347,15 @@ export function subscribeToUserPreferences(
                   )
                 ).slice(0, 40)
               : [],
+            dismissedScheduleJobIds: Array.isArray(rawBacklogPrefs.dismissedScheduleJobIds)
+              ? Array.from(
+                  new Set(
+                    rawBacklogPrefs.dismissedScheduleJobIds
+                      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                      .map((id) => id.trim().slice(0, 128))
+                  )
+                ).slice(-200)
+              : [],
           }
         : undefined;
 
@@ -451,6 +461,15 @@ export async function saveUserPreferences(
                 .map((k) => k.trim().slice(0, 48))
             )
           ).slice(0, 40)
+        : [],
+      dismissedScheduleJobIds: Array.isArray(prefs.backlogPrefs.dismissedScheduleJobIds)
+        ? Array.from(
+            new Set(
+              prefs.backlogPrefs.dismissedScheduleJobIds
+                .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                .map((id) => id.trim().slice(0, 128))
+            )
+          ).slice(-200)
         : [],
     };
   }

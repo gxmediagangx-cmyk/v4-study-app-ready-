@@ -70,11 +70,11 @@ export function WorkspaceProgressView({
           onClick={() => setInsightsSection('friends')}
           className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
             insightsSection === 'friends'
-              ? 'bg-pink-600 text-white shadow-sm'
+              ? 'bg-violet-600 text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#151B30]'
           }`}
         >
-          Friends
+          Friends Connections
         </button>
         <button
           type="button"

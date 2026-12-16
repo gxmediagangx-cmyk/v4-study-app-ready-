@@ -477,6 +477,7 @@ export interface BacklogPreferences {
   paceTargetDateKey?: string;
   paceIncludeBonus?: boolean;
   customWorkKinds?: string[];
+  dismissedScheduleJobIds?: string[];
 }
 
 export const DEFAULT_BACKLOG_PREFERENCES: BacklogPreferences = {
@@ -485,6 +486,7 @@ export const DEFAULT_BACKLOG_PREFERENCES: BacklogPreferences = {
   paceTargetDateKey: '',
   paceIncludeBonus: false,
   customWorkKinds: [],
+  dismissedScheduleJobIds: [],
 };
 
 export function loadLocalBacklogPreferences(): BacklogPreferences {
@@ -524,6 +526,15 @@ export function loadLocalBacklogPreferences(): BacklogPreferences {
       paceTargetDateKey,
       paceIncludeBonus: Boolean(parsed.paceIncludeBonus),
       customWorkKinds,
+      dismissedScheduleJobIds: Array.isArray(parsed.dismissedScheduleJobIds)
+        ? Array.from(
+            new Set(
+              parsed.dismissedScheduleJobIds
+                .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                .map((id) => id.trim().slice(0, 128))
+            )
+          ).slice(-200)
+        : [],
     };
   } catch {
     return { ...DEFAULT_BACKLOG_PREFERENCES };
