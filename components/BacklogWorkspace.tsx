@@ -43,6 +43,7 @@ import {
   getBacklogStatusLabel,
   getBacklogStepSourceLabel,
   getBacklogWorkKindLabel,
+  isBacklogJobBonus,
   isBacklogJobOverdue,
   resolveBacklogJobEstimateMinutes,
   SENIOR_3_SUBJECTS,
@@ -53,10 +54,15 @@ import {
   type BacklogStep,
   type BacklogStepSource,
   type BacklogWorkKind,
+  type ForecastedBatch,
   type StudyTask,
+  type WeeklyScheduleEvent,
 } from '@/lib/daily-tracker';
+import { BacklogCreatePanel } from './BacklogCreatePanel';
+import { BacklogPaceSection } from './BacklogPaceSection';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { DecimalMinutesInput } from './DecimalMinutesInput';
+import { FeatureGuideTip } from './FeatureGuideTip';
 import { getSubjectIcon } from './subject-icons';
 
 interface BacklogWorkspaceProps {
@@ -67,6 +73,14 @@ interface BacklogWorkspaceProps {
     subject: string;
     lessonNumber: string;
     title: string;
+    workKind?: BacklogWorkKind;
+    customWorkKind?: string;
+    priority?: BacklogPriority;
+    isBonus?: boolean;
+    estimatedMinutes?: number;
+    targetDateKey?: string;
+    notes?: string;
+    steps?: BacklogStep[];
   }) => BacklogJob;
   onUpdateJob: (job: BacklogJob) => void;
   onDeleteJob: (jobId: string) => void;
@@ -80,6 +94,15 @@ interface BacklogWorkspaceProps {
   initialSelectedJobId?: string | null;
   subjectPrefs?: BacklogSubjectPreferences;
   onChangeSubjectPrefs?: (next: BacklogSubjectPreferences) => void;
+  scheduleEvents?: WeeklyScheduleEvent[];
+  paceTargetDateKey?: string;
+  paceIncludeBonus?: boolean;
+  customWorkKinds?: string[];
+  onChangePaceTargetDateKey?: (next: string) => void;
+  onChangePaceIncludeBonus?: (next: boolean) => void;
+  onAddCustomWorkKind?: (label: string) => void;
+  onStartScheduledBatchEarly?: (batch: ForecastedBatch) => void;
+  onOpenCalendar?: () => void;
 }
 
 type StatusFilter = 'active' | 'overdue' | BacklogStatus | 'all';
@@ -128,6 +151,15 @@ export function BacklogWorkspace({
   initialSelectedJobId = null,
   subjectPrefs: controlledSubjectPrefs,
   onChangeSubjectPrefs,
+  scheduleEvents = [],
+  paceTargetDateKey = '',
+  paceIncludeBonus = false,
+  customWorkKinds = [],
+  onChangePaceTargetDateKey,
+  onChangePaceIncludeBonus,
+  onAddCustomWorkKind,
+  onStartScheduledBatchEarly,
+  onOpenCalendar,
 }: BacklogWorkspaceProps) {
   const [subjectFilter, setSubjectFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
@@ -136,16 +168,50 @@ export function BacklogWorkspace({
   const [searchQuery, setSearchQuery] = useState('');
 
   const [selectedJobId, setSelectedJobId] = useState<string | null>(initialSelectedJobId);
+  const [inlineStepJobId, setInlineStepJobId] = useState<string | null>(null);
+  const [inlineStepDraft, setInlineStepDraft] = useState('');
+  const [rightPanelMode, setRightPanelMode] = useState<'details' | 'create'>('details');
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
+
+  const [localPaceTargetDateKey, setLocalPaceTargetDateKey] = useState(paceTargetDateKey);
+  const [localPaceIncludeBonus, setLocalPaceIncludeBonus] = useState(paceIncludeBonus);
+  const [localCustomWorkKinds, setLocalCustomWorkKinds] = useState<string[]>(customWorkKinds);
+
+  const activePaceTargetDateKey = onChangePaceTargetDateKey
+    ? paceTargetDateKey
+    : localPaceTargetDateKey;
+  const activePaceIncludeBonus = onChangePaceIncludeBonus
+    ? paceIncludeBonus
+    : localPaceIncludeBonus;
+  const activeCustomWorkKinds = onAddCustomWorkKind
+    ? customWorkKinds
+    : localCustomWorkKinds;
+
+  const handleSetPaceTargetDateKey = (next: string) => {
+    if (onChangePaceTargetDateKey) onChangePaceTargetDateKey(next);
+    else setLocalPaceTargetDateKey(next);
+  };
+  const handleSetPaceIncludeBonus = (next: boolean) => {
+    if (onChangePaceIncludeBonus) onChangePaceIncludeBonus(next);
+    else setLocalPaceIncludeBonus(next);
+  };
+  const handleAddCustomKind = (label: string) => {
+    const clean = label.trim();
+    if (!clean) return;
+    if (onAddCustomWorkKind) {
+      onAddCustomWorkKind(clean);
+    } else {
+      setLocalCustomWorkKinds((prev) =>
+        prev.some((k) => k.toLowerCase() === clean.toLowerCase())
+          ? prev
+          : [...prev, clean]
+      );
+    }
+  };
 
   const [checkedJobIds, setCheckedJobIds] = useState<string[]>([]);
   const [targetDateKey, setTargetDateKey] = useState(activeDateKey);
   const [selectedStepIdsByJob, setSelectedStepIdsByJob] = useState<Record<string, string[]>>({});
-
-  // Quick-add form
-  const [quickSubject, setQuickSubject] = useState<string>('Chemistry');
-  const [quickLabel, setQuickLabel] = useState('');
-  const [quickTitle, setQuickTitle] = useState('');
 
   // New step form inside details panel
   const [newStepTitle, setNewStepTitle] = useState('');
@@ -239,10 +305,6 @@ export function BacklogWorkspace({
     if (!isHidden && subjectFilter === subj) {
       setSubjectFilter('All');
     }
-    if (!isHidden && quickSubject === subj) {
-      const fallback = allKnownSubjects.find((s) => !nextHidden.includes(s));
-      if (fallback) setQuickSubject(fallback);
-    }
   };
 
   const handleAddCustomSubject = (e: React.FormEvent) => {
@@ -260,7 +322,6 @@ export function BacklogWorkspace({
           hiddenSubjects: subjectPrefs.hiddenSubjects.filter((s) => s !== matchExisting),
         });
       }
-      setQuickSubject(matchExisting);
       setNewCustomSubject('');
       return;
     }
@@ -268,7 +329,6 @@ export function BacklogWorkspace({
       hiddenSubjects: subjectPrefs.hiddenSubjects.filter((s) => s !== cleaned),
       customSubjects: [...subjectPrefs.customSubjects, cleaned],
     });
-    setQuickSubject(cleaned);
     setNewCustomSubject('');
   };
 
@@ -277,7 +337,6 @@ export function BacklogWorkspace({
     const nextHidden = subjectPrefs.hiddenSubjects.filter((s) => s !== subj);
     updateSubjectPrefs({ customSubjects: nextCustom, hiddenSubjects: nextHidden });
     if (subjectFilter === subj) setSubjectFilter('All');
-    if (quickSubject === subj) setQuickSubject(availableSubjects[0] ?? 'General');
   };
 
   const filteredJobs = useMemo(() => {
@@ -366,26 +425,6 @@ export function BacklogWorkspace({
     setCheckedJobIds((prev) =>
       prev.includes(jobId) ? prev.filter((id) => id !== jobId) : [...prev, jobId]
     );
-  };
-
-  const handleQuickAdd = (e: React.FormEvent) => {
-    e.preventDefault();
-    const title = quickTitle.trim();
-    if (!title) return;
-    const created = onCreateJob({
-      subject: quickSubject,
-      lessonNumber: quickLabel.trim(),
-      title,
-    });
-    setQuickLabel('');
-    setQuickTitle('');
-    setSelectedJobId(created.id);
-    if (subjectFilter !== 'All' && subjectFilter !== created.subject) {
-      setSubjectFilter(created.subject);
-    }
-    if (statusFilter === 'done' || statusFilter === 'archived') {
-      setStatusFilter('active');
-    }
   };
 
   const handleAddSelectedToPlan = () => {
@@ -634,7 +673,7 @@ export function BacklogWorkspace({
                 Priority label
               </span>
               <select
-                value={job.priority ?? ''}
+                value={job.priority === 'bonus' ? '' : job.priority ?? ''}
                 onChange={(e) => {
                   const val = e.target.value as BacklogPriority | '';
                   const next: BacklogJob = { ...job, updatedAtMs: Date.now() };
@@ -645,7 +684,7 @@ export function BacklogWorkspace({
                 className="mt-1 w-full px-2 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#13182B] border border-slate-200 dark:border-[#242B45] text-slate-900 dark:text-white focus:outline-none focus:border-violet-500"
               >
                 <option value="">No priority</option>
-                {BACKLOG_PRIORITY_OPTIONS.map((o) => (
+                {BACKLOG_PRIORITY_OPTIONS.filter((o) => o.value !== 'bonus').map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>
@@ -654,26 +693,67 @@ export function BacklogWorkspace({
             </label>
           </div>
 
+          <button
+            type="button"
+            onClick={() => {
+              const currentlyBonus = isBacklogJobBonus(job);
+              const next: BacklogJob = { ...job, updatedAtMs: Date.now() };
+              if (currentlyBonus) {
+                delete next.isBonus;
+                if (next.priority === 'bonus') delete next.priority;
+              } else {
+                next.isBonus = true;
+              }
+              onUpdateJob(next);
+            }}
+            aria-pressed={isBacklogJobBonus(job)}
+            className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+              isBacklogJobBonus(job)
+                ? 'bg-purple-500/15 border-purple-500/45 text-purple-600 dark:text-purple-200'
+                : 'bg-slate-50 dark:bg-[#13182B] border-slate-200 dark:border-[#242B45] text-slate-600 dark:text-slate-300 hover:border-purple-500/40'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{isBacklogJobBonus(job) ? 'Bonus Job (click to make regular)' : 'Mark as Bonus Job'}</span>
+          </button>
+
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Work kind
+                Job type
               </span>
               <select
-                value={job.workKind ?? ''}
+                value={
+                  job.workKind === 'custom' && job.customWorkKind
+                    ? `custom:${job.customWorkKind}`
+                    : job.workKind ?? ''
+                }
                 onChange={(e) => {
-                  const val = e.target.value as BacklogWorkKind | '';
+                  const val = e.target.value;
                   const next: BacklogJob = { ...job, updatedAtMs: Date.now() };
-                  if (val) next.workKind = val;
-                  else delete next.workKind;
+                  if (val.startsWith('custom:')) {
+                    next.workKind = 'custom';
+                    next.customWorkKind = val.slice(7);
+                  } else if (val) {
+                    next.workKind = val as BacklogWorkKind;
+                    delete next.customWorkKind;
+                  } else {
+                    delete next.workKind;
+                    delete next.customWorkKind;
+                  }
                   onUpdateJob(next);
                 }}
                 className="mt-1 w-full px-2 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#13182B] border border-slate-200 dark:border-[#242B45] text-slate-900 dark:text-white focus:outline-none focus:border-violet-500"
               >
                 <option value="">Optional</option>
-                {BACKLOG_WORK_KIND_OPTIONS.map((o) => (
+                {BACKLOG_WORK_KIND_OPTIONS.filter((o) => o.value !== 'custom').map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
+                  </option>
+                ))}
+                {activeCustomWorkKinds.map((ck) => (
+                  <option key={ck} value={`custom:${ck}`}>
+                    {ck}
                   </option>
                 ))}
               </select>
@@ -1025,8 +1105,33 @@ export function BacklogWorkspace({
               {subjectCounts.overdueTotal} overdue
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              setRightPanelMode('create');
+              setMobileDetailsOpen(true);
+            }}
+            data-testid="backlog-open-create"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white font-sans text-xs font-semibold shadow-sm transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Add Task</span>
+          </button>
         </div>
       </div>
+
+      {/* Backlog Pace Calculator + Coming This Week (Fri-Thu) */}
+      <BacklogPaceSection
+        jobs={jobs}
+        scheduleEvents={scheduleEvents}
+        activeDateKey={activeDateKey}
+        targetDateKey={activePaceTargetDateKey}
+        includeBonus={activePaceIncludeBonus}
+        onChangeTargetDateKey={handleSetPaceTargetDateKey}
+        onChangeIncludeBonus={handleSetPaceIncludeBonus}
+        onStartScheduledBatchEarly={onStartScheduledBatchEarly}
+        onOpenCalendar={onOpenCalendar}
+      />
 
       {/* Manage Visible & Custom Subjects Drawer */}
       {showManageSubjects && (
@@ -1166,7 +1271,6 @@ export function BacklogWorkspace({
                 type="button"
                 onClick={() => {
                   setSubjectFilter(subj);
-                  setQuickSubject(subj);
                   if (statusFilter === 'overdue') setStatusFilter('active');
                 }}
                 className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
@@ -1219,46 +1323,6 @@ export function BacklogWorkspace({
 
         {/* Center Searchable & Ordered List */}
         <section className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-3.5 sm:p-4 space-y-3 min-w-0">
-          {/* Quick Add Row (add a basic job in seconds without optional fields) */}
-          <form onSubmit={handleQuickAdd} className="flex flex-wrap sm:flex-nowrap gap-2">
-            <select
-              value={quickSubject}
-              onChange={(e) => setQuickSubject(e.target.value)}
-              aria-label="New job subject"
-              className="px-2.5 py-2 text-xs font-medium rounded-lg bg-slate-50 dark:bg-[#13182B] border border-slate-200 dark:border-[#242B45] text-slate-900 dark:text-white shrink-0"
-            >
-              {availableSubjects.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              value={quickLabel}
-              onChange={(e) => setQuickLabel(e.target.value)}
-              placeholder="# (e.g. L3, L4a)"
-              aria-label="Lesson or job label"
-              className="w-28 px-2.5 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#13182B] border border-slate-200 dark:border-[#242B45] text-slate-900 dark:text-white font-mono focus:outline-none focus:border-violet-500 shrink-0"
-            />
-            <input
-              type="text"
-              value={quickTitle}
-              onChange={(e) => setQuickTitle(e.target.value)}
-              placeholder="Add unfinished job (e.g. Organic L1–2 revision)..."
-              aria-label="Job title"
-              className="flex-1 min-w-[160px] px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#13182B] border border-slate-200 dark:border-[#242B45] text-slate-900 dark:text-white focus:outline-none focus:border-violet-500"
-            />
-            <button
-              type="submit"
-              data-testid="backlog-quick-add"
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-violet-600 text-white hover:bg-violet-500 transition-colors shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              Add
-            </button>
-          </form>
-
           {/* Search & Simple Filters */}
           <div className="space-y-2">
             <div className="relative">
@@ -1340,7 +1404,7 @@ export function BacklogWorkspace({
                 No matching backlog jobs
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                Use the bar above to add lessons like Chemistry L3/L4a, Organic L1–2 revision, Arabic lesson segments, or Maths Ch1 revision bundles.
+                Click <span className="font-semibold text-pink-500">+ Add Task</span> to add lessons like Chemistry L3/L4a, Organic L1–2 revision, Arabic lesson segments, or Maths Ch1 revision bundles.
               </p>
             </div>
           ) : (
@@ -1354,8 +1418,8 @@ export function BacklogWorkspace({
                 const stepCounts = getBacklogJobStepCounts(job);
 
                 return (
+                  <div key={job.id}>
                   <div
-                    key={job.id}
                     className={`group flex items-start sm:items-center gap-2.5 px-3 py-2.5 rounded-xl border transition-colors ${
                       isSelected
                         ? 'border-violet-500/60 bg-violet-500/[0.06]'
@@ -1374,6 +1438,7 @@ export function BacklogWorkspace({
                       type="button"
                       onClick={() => {
                         setSelectedJobId(job.id);
+                        setRightPanelMode('details');
                         setMobileDetailsOpen(true);
                       }}
                       className="flex-1 min-w-0 text-left"
@@ -1395,10 +1460,16 @@ export function BacklogWorkspace({
                         </span>
                         {job.workKind && (
                           <span className="text-[10px] font-medium text-slate-600 dark:text-slate-300">
-                            {getBacklogWorkKindLabel(job.workKind)}
+                            {getBacklogWorkKindLabel(job.workKind, job.customWorkKind)}
                           </span>
                         )}
-                        {job.priority && (
+                        {isBacklogJobBonus(job) && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-purple-500/35 bg-purple-500/10 text-purple-600 dark:text-purple-300 text-[10px] font-medium">
+                            <Sparkles className="w-2.5 h-2.5" aria-hidden="true" />
+                            Bonus
+                          </span>
+                        )}
+                        {job.priority && job.priority !== 'bonus' && (
                           <span className={`px-1.5 py-0.5 rounded border text-[10px] font-medium ${getPriorityTone(job.priority)}`}>
                             {getBacklogPriorityLabel(job.priority)}
                           </span>
@@ -1451,6 +1522,29 @@ export function BacklogWorkspace({
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
 
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (inlineStepJobId === job.id) {
+                            setInlineStepJobId(null);
+                            setInlineStepDraft('');
+                          } else {
+                            setInlineStepJobId(job.id);
+                            setInlineStepDraft('');
+                          }
+                        }}
+                        aria-label={`Quick add step to ${job.title}`}
+                        title="Add a quick subtask inline"
+                        className={`hidden sm:inline-flex items-center gap-0.5 px-1.5 py-1 text-[10px] font-medium rounded-md border transition-colors whitespace-nowrap ${
+                          inlineStepJobId === job.id
+                            ? 'bg-violet-500/20 border-violet-500/40 text-violet-700 dark:text-violet-200'
+                            : 'bg-slate-100/70 dark:bg-white/[0.04] border-slate-200/80 dark:border-white/[0.08] text-slate-600 dark:text-slate-300 hover:border-violet-500/40 hover:text-violet-600 dark:hover:text-violet-300'
+                        }`}
+                      >
+                        <Plus className="w-3 h-3" aria-hidden="true" />
+                        <span>Step</span>
+                      </button>
+
                       {isLinkedTarget ? (
                         <button
                           type="button"
@@ -1472,34 +1566,158 @@ export function BacklogWorkspace({
                       )}
                     </div>
                   </div>
+                  {inlineStepJobId === job.id && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const clean = inlineStepDraft.trim();
+                        if (!clean) return;
+                        const nextStep: BacklogStep = {
+                          id: `bstep_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                          title: clean,
+                          source: 'custom',
+                          completed: false,
+                          isBonus: false,
+                          order: job.steps.length,
+                        };
+                        onUpdateJob({
+                          ...job,
+                          steps: [...job.steps, nextStep],
+                          updatedAtMs: getNowMs(),
+                        });
+                        setInlineStepDraft('');
+                        setInlineStepJobId(null);
+                      }}
+                      className="mt-1 mb-1 ml-9 mr-2 flex items-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/[0.06] px-2.5 py-1.5"
+                    >
+                      <input
+                        type="text"
+                        autoFocus
+                        value={inlineStepDraft}
+                        onChange={(e) => setInlineStepDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setInlineStepJobId(null);
+                            setInlineStepDraft('');
+                          }
+                        }}
+                        placeholder="Quick subtask title (Enter to save)..."
+                        className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                      />
+                      <FeatureGuideTip guideId="inline-step" align="right" />
+                      <button
+                        type="submit"
+                        className="px-2 py-0.5 text-[11px] font-semibold rounded bg-violet-600 text-white hover:bg-violet-500 shrink-0"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInlineStepJobId(null);
+                          setInlineStepDraft('');
+                        }}
+                        className="px-1.5 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  )}
+                </div>
                 );
               })}
             </div>
           )}
         </section>
 
-        {/* Right Details Panel (Desktop) */}
+        {/* Right Details / Add New Task Panel (Desktop) */}
         <aside className="hidden lg:block bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4 sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto">
-          {selectedJob ? (
+          {rightPanelMode === 'create' ? (
+            <BacklogCreatePanel
+              subjects={availableSubjects}
+              initialSubject={subjectFilter !== 'All' ? subjectFilter : availableSubjects[0] || 'Chemistry'}
+              customWorkKinds={activeCustomWorkKinds}
+              onAddCustomWorkKind={handleAddCustomKind}
+              onSubmit={(payload) => {
+                const created = onCreateJob({
+                  subject: payload.subject,
+                  lessonNumber: '',
+                  title: payload.title,
+                  workKind: payload.workKind,
+                  customWorkKind: payload.customWorkKind,
+                  priority: payload.priority,
+                  isBonus: payload.isBonus,
+                  estimatedMinutes: payload.estimatedMinutes,
+                  targetDateKey: payload.targetDateKey,
+                  notes: payload.notes,
+                  steps: payload.steps,
+                });
+                setSelectedJobId(created.id);
+                setRightPanelMode('details');
+              }}
+              onCancel={() => setRightPanelMode('details')}
+            />
+          ) : selectedJob ? (
             renderDetailsPanel(selectedJob, false)
           ) : (
-            <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">
-              Select a backlog job to edit its details, deadline, source range, or checklist steps.
+            <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400 space-y-3">
+              <p>
+                Select a backlog job to edit its details, deadline, source range, or checklist steps.
+              </p>
+              <button
+                type="button"
+                onClick={() => setRightPanelMode('create')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white text-xs font-semibold transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Add New Task</span>
+              </button>
             </div>
           )}
         </aside>
       </div>
 
-      {/* Mobile Details Drawer */}
-      {mobileDetailsOpen && selectedJob && (
+      {/* Mobile Details / Create Drawer */}
+      {mobileDetailsOpen && (rightPanelMode === 'create' || selectedJob) && (
         <div
           className="fixed inset-0 z-50 lg:hidden flex items-end justify-center bg-slate-950/60"
           role="dialog"
           aria-modal="true"
-          aria-label="Backlog job details"
+          aria-label={rightPanelMode === 'create' ? 'Add new backlog task' : 'Backlog job details'}
         >
           <div className="w-full max-h-[85vh] bg-white dark:bg-[#0D111E] border-t border-slate-200 dark:border-[#1E243B] rounded-t-2xl p-4 overflow-y-auto">
-            {renderDetailsPanel(selectedJob, true)}
+            {rightPanelMode === 'create' ? (
+              <BacklogCreatePanel
+                subjects={availableSubjects}
+                initialSubject={subjectFilter !== 'All' ? subjectFilter : availableSubjects[0] || 'Chemistry'}
+                customWorkKinds={activeCustomWorkKinds}
+                onAddCustomWorkKind={handleAddCustomKind}
+                onSubmit={(payload) => {
+                  const created = onCreateJob({
+                    subject: payload.subject,
+                    lessonNumber: '',
+                    title: payload.title,
+                    workKind: payload.workKind,
+                    customWorkKind: payload.customWorkKind,
+                    priority: payload.priority,
+                    isBonus: payload.isBonus,
+                    estimatedMinutes: payload.estimatedMinutes,
+                    targetDateKey: payload.targetDateKey,
+                    notes: payload.notes,
+                    steps: payload.steps,
+                  });
+                  setSelectedJobId(created.id);
+                  setRightPanelMode('details');
+                  setMobileDetailsOpen(false);
+                }}
+                onCancel={() => {
+                  setRightPanelMode('details');
+                  setMobileDetailsOpen(false);
+                }}
+              />
+            ) : selectedJob ? (
+              renderDetailsPanel(selectedJob, true)
+            ) : null}
           </div>
         </div>
       )}

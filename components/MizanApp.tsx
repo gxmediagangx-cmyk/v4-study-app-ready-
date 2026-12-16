@@ -76,9 +76,15 @@ import {
   computeDailyMissionsStats,
   sanitizeDailyMissionHistory,
   sanitizeOtherStuffList,
+  materializeDueScheduledBacklogJobs,
   syncBacklogJobFromStudyTask,
+  syncStudyTaskFromBacklogJob,
   WEEKDAY_NAMES,
   type BacklogJob,
+  type BacklogPriority,
+  type BacklogStep,
+  type BacklogWorkKind,
+  type ForecastedBatch,
   type DailyMissionHistoryEntry,
   type MissionRoutineTemplate,
   type MistakeCategoryId,
@@ -165,7 +171,48 @@ function getTimeGreeting(): string {
 
 function MizanWorkspace() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
-  const [selectedStopwatchTaskId, setSelectedStopwatchTaskId] = useState<string | null>(null);
+  const [selectedStopwatchTaskId, setSelectedStopwatchTaskId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return window.localStorage.getItem('ruvo_stopwatch_selected_task_v1') || null;
+    } catch {
+      return null;
+    }
+  });
+  const [preferredSubtaskByTask, setPreferredSubtaskByTask] = useState<Record<string, string | null>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem('ruvo_stopwatch_subtask_prefs_v1');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, string | null>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const handleSelectStopwatchTask = (taskId: string | null) => {
+    setSelectedStopwatchTaskId(taskId);
+    try {
+      if (taskId) {
+        window.localStorage.setItem('ruvo_stopwatch_selected_task_v1', taskId);
+      } else {
+        window.localStorage.removeItem('ruvo_stopwatch_selected_task_v1');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
+  const handleChangePreferredSubtask = (taskId: string, subtaskId: string | null) => {
+    setPreferredSubtaskByTask((prev) => {
+      const next = { ...prev, [taskId]: subtaskId };
+      try {
+        window.localStorage.setItem('ruvo_stopwatch_subtask_prefs_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
   const [focusedBacklogJobId, setFocusedBacklogJobId] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
@@ -494,18 +541,41 @@ function MizanWorkspace() {
   };
 
   const handleToggleTaskBonus = (id: string) => {
+    const nextTasks = dailyState.studyTasks.map((t) => {
+      if (t.id !== id) return t;
+      if (t.isBonus) {
+        const rest = { ...t };
+        delete rest.isBonus;
+        return rest;
+      }
+      return { ...t, isBonus: true };
+    });
     persistState({
       ...dailyState,
-      studyTasks: dailyState.studyTasks.map((t) => {
-        if (t.id !== id) return t;
-        if (t.isBonus) {
-          const rest = { ...t };
-          delete rest.isBonus;
-          return rest;
-        }
-        return { ...t, isBonus: true };
-      }),
+      studyTasks: nextTasks,
     });
+    const toggled = nextTasks.find((t) => t.id === id);
+    if (toggled?.backlogJobId) {
+      const linkedJob = backlogJobs.find((j) => j.id === toggled.backlogJobId);
+      if (linkedJob) {
+        const updatedJob: BacklogJob = {
+          ...linkedJob,
+          updatedAtMs: getEventTimestampMs(),
+        };
+        if (toggled.isBonus) {
+          updatedJob.isBonus = true;
+        } else {
+          delete updatedJob.isBonus;
+          if (updatedJob.priority === 'bonus') delete updatedJob.priority;
+        }
+        const nextBacklog = sortBacklogJobs(
+          backlogJobs.map((j) => (j.id === updatedJob.id ? updatedJob : j))
+        );
+        setBacklogJobs(nextBacklog);
+        saveLocalBacklogJobs(nextBacklog);
+        void persistBacklogJob(updatedJob, false);
+      }
+    }
   };
 
   const handleUpdateTaskTiming = (
@@ -1655,6 +1725,14 @@ function MizanWorkspace() {
     subject: string;
     lessonNumber: string;
     title: string;
+    workKind?: BacklogWorkKind;
+    customWorkKind?: string;
+    priority?: BacklogPriority;
+    isBonus?: boolean;
+    estimatedMinutes?: number;
+    targetDateKey?: string;
+    notes?: string;
+    steps?: BacklogStep[];
   }): BacklogJob => {
     const now = Date.now();
     const maxOrder = backlogJobs.reduce((m, j) => Math.max(m, j.order), -1);
@@ -1664,12 +1742,24 @@ function MizanWorkspace() {
       lessonNumber: payload.lessonNumber.trim().slice(0, LIMITS.MAX_BACKLOG_LABEL_LEN),
       title: payload.title.trim().slice(0, LIMITS.MAX_TASK_TITLE_LEN),
       status: 'backlog',
-      steps: [],
+      steps: payload.steps ?? [],
       order: maxOrder + 1,
       linkedStudyDates: [],
       createdAtMs: now,
       updatedAtMs: now,
     };
+    if (payload.workKind) created.workKind = payload.workKind;
+    if (payload.customWorkKind?.trim()) created.customWorkKind = payload.customWorkKind.trim();
+    if (payload.priority) created.priority = payload.priority;
+    if (payload.isBonus) created.isBonus = true;
+    if (typeof payload.estimatedMinutes === 'number' && payload.estimatedMinutes > 0) {
+      created.estimatedMinutes = payload.estimatedMinutes;
+    }
+    if (payload.targetDateKey && LIMITS.DATE_KEY_REGEX.test(payload.targetDateKey)) {
+      created.targetDateKey = payload.targetDateKey;
+    }
+    if (payload.notes?.trim()) created.notes = payload.notes.trim();
+
     const nextList = sortBacklogJobs([...backlogJobs, created]);
     setBacklogJobs(nextList);
     saveLocalBacklogJobs(nextList);
@@ -1685,6 +1775,16 @@ function MizanWorkspace() {
     setBacklogJobs(nextList);
     saveLocalBacklogJobs(nextList);
     void persistBacklogJob(updated, false);
+
+    // Mirror late Backlog edits (title, subject, bonus, estimate, steps) onto any linked Today task
+    if (dailyState.studyTasks.some((t) => t.backlogJobId === updated.id)) {
+      persistState({
+        ...dailyState,
+        studyTasks: dailyState.studyTasks.map((t) =>
+          t.backlogJobId === updated.id ? syncStudyTaskFromBacklogJob(t, updated) : t
+        ),
+      });
+    }
   };
 
   const handleDeleteBacklogJob = (jobId: string) => {
@@ -1819,6 +1919,83 @@ function MizanWorkspace() {
     saveLocalBacklogSubjectPreferences(next);
     syncUserPreferences({ backlogSubjects: next });
   };
+
+  const handleChangePaceTargetDateKey = (nextDateKey: string) => {
+    const next = { ...backlogPrefs, paceTargetDateKey: nextDateKey };
+    setBacklogPrefs(next);
+    saveLocalBacklogPreferences(next);
+    syncUserPreferences({ backlogPrefs: next });
+  };
+
+  const handleChangePaceIncludeBonus = (include: boolean) => {
+    const next = { ...backlogPrefs, paceIncludeBonus: include };
+    setBacklogPrefs(next);
+    saveLocalBacklogPreferences(next);
+    syncUserPreferences({ backlogPrefs: next });
+  };
+
+  const handleAddCustomWorkKind = (label: string) => {
+    const clean = label.trim().slice(0, 48);
+    if (!clean) return;
+    const existing = backlogPrefs.customWorkKinds ?? [];
+    if (existing.some((k) => k.toLowerCase() === clean.toLowerCase())) return;
+    const next = {
+      ...backlogPrefs,
+      customWorkKinds: [...existing, clean].slice(0, 40),
+    };
+    setBacklogPrefs(next);
+    saveLocalBacklogPreferences(next);
+    syncUserPreferences({ backlogPrefs: next });
+  };
+
+  const handleStartScheduledBatchEarly = (batch: ForecastedBatch) => {
+    const targetEvents = scheduleEvents.filter((ev) => ev.id === batch.eventId);
+    const toCreate = materializeDueScheduledBacklogJobs(
+      targetEvents,
+      backlogJobs,
+      batch.dateKey
+    );
+    if (toCreate.length === 0) {
+      showToast('These scheduled jobs are already in Backlog.');
+      return;
+    }
+    const merged = sortBacklogJobs([...backlogJobs, ...toCreate]);
+    setBacklogJobs(merged);
+    saveLocalBacklogJobs(merged);
+    toCreate.forEach((job) => {
+      void persistBacklogJob(job, true);
+    });
+    showToast(
+      `Added ${toCreate.length} upcoming ${toCreate.length === 1 ? 'job' : 'jobs'} to Backlog early (won't duplicate later).`
+    );
+  };
+
+  // Duplicate-safe auto-generation of Backlog jobs when a configured recurring Calendar lesson arrives.
+  useEffect(() => {
+    if (!hydrated || scheduleEvents.length === 0) return;
+    const generated = materializeDueScheduledBacklogJobs(
+      scheduleEvents,
+      backlogJobs,
+      dailyState.dateKey
+    );
+    if (generated.length === 0) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const merged = sortBacklogJobs([...backlogJobs, ...generated]);
+      setBacklogJobs(merged);
+      saveLocalBacklogJobs(merged);
+      generated.forEach((job) => {
+        void persistBacklogJob(job, true);
+      });
+      showToast(
+        `Added ${generated.length} scheduled lesson ${generated.length === 1 ? 'job' : 'jobs'} to Backlog.`
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, scheduleEvents, backlogJobs, dailyState.dateKey, persistBacklogJob, showToast, setBacklogJobs]);
 
   // Auto-load open Backlog jobs scheduled for today's Study Plan date once per day.
   useEffect(() => {
@@ -2386,8 +2563,12 @@ function MizanWorkspace() {
   const summary = useMemo(() => computeDaySummary(dailyState), [dailyState]);
   const trend = useMemo(() => computeTrendAnalysis(records), [records]);
   const achievements = useMemo(
-    () => computeAchievements(records, dailyState),
-    [records, dailyState]
+    () =>
+      computeAchievements(records, dailyState, {
+        backlogJobs,
+        scheduleEvents,
+      }),
+    [records, dailyState, backlogJobs, scheduleEvents]
   );
 
   const unlockedPetsCount = useMemo(
@@ -2851,6 +3032,15 @@ function MizanWorkspace() {
                   initialSelectedJobId={focusedBacklogJobId}
                   subjectPrefs={backlogSubjects}
                   onChangeSubjectPrefs={handleChangeBacklogSubjects}
+                  scheduleEvents={scheduleEvents}
+                  paceTargetDateKey={backlogPrefs.paceTargetDateKey ?? ''}
+                  paceIncludeBonus={Boolean(backlogPrefs.paceIncludeBonus)}
+                  customWorkKinds={backlogPrefs.customWorkKinds ?? []}
+                  onChangePaceTargetDateKey={handleChangePaceTargetDateKey}
+                  onChangePaceIncludeBonus={handleChangePaceIncludeBonus}
+                  onAddCustomWorkKind={handleAddCustomWorkKind}
+                  onStartScheduledBatchEarly={handleStartScheduledBatchEarly}
+                  onOpenCalendar={() => setActiveTab('history')}
                 />
               )}
 
@@ -2858,7 +3048,9 @@ function MizanWorkspace() {
                 <FocusStopwatchView
                   tasks={dailyState.studyTasks}
                   selectedTaskId={selectedStopwatchTaskId}
-                  onSelectTask={setSelectedStopwatchTaskId}
+                  onSelectTask={handleSelectStopwatchTask}
+                  preferredSubtaskByTask={preferredSubtaskByTask}
+                  onChangePreferredSubtask={handleChangePreferredSubtask}
                   nextTaskId={activeNextTaskId}
                   onSetNextTask={handleSetNextTask}
                   onStartTaskTimer={handleStartTaskTimer}
@@ -2944,6 +3136,8 @@ function MizanWorkspace() {
                     onDeleteEvent={handleDeleteScheduleEvent}
                     onSendToStudyPlan={handleSendScheduleEventToStudyPlan}
                     onSendToOtherStuff={handleSendScheduleEventToOtherStuff}
+                    customWorkKinds={backlogPrefs.customWorkKinds ?? []}
+                    onAddCustomWorkKind={handleAddCustomWorkKind}
                   />
                   <StreakCalendarCard
                     currentStreak={trend.currentPrayerStreak}

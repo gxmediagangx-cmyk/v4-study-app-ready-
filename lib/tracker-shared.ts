@@ -84,6 +84,26 @@ export interface WeeklyScheduleDateOverride {
   endTime?: string; // 'HH:MM' 24h override for that specific dateKey only
 }
 
+export interface ScheduleBacklogJobRuleStep {
+  id: string;
+  title: string;
+  isBonus?: boolean;
+  plannedMinutes?: number;
+}
+
+export interface ScheduleBacklogJobRule {
+  id: string;
+  title: string;
+  workKind?: string;
+  customWorkKind?: string;
+  priority?: 'exam-bound' | 'current' | 'normal' | 'bonus';
+  isBonus?: boolean;
+  estimatedMinutes?: number;
+  notes?: string;
+  dueOffsetDays?: number; // optional offset from the occurrence dateKey (e.g. 2 = due 2 days after lesson)
+  steps?: ScheduleBacklogJobRuleStep[];
+}
+
 export interface WeeklyScheduleEvent {
   id: string;
   title: string;
@@ -97,6 +117,8 @@ export interface WeeklyScheduleEvent {
   note?: string;
   /** Per-date overrides for recurring weekly lessons, keyed by 'YYYY-MM-DD' */
   overrides?: Record<string, WeeklyScheduleDateOverride>;
+  /** Optional Backlog job templates auto-generated when this recurring lesson arrives */
+  backlogRules?: ScheduleBacklogJobRule[];
   updatedAtMs: number;
 }
 
@@ -318,6 +340,8 @@ export const LIMITS = {
   MAX_BACKLOG_LABEL_LEN: 40,
   MAX_BACKLOG_SOURCE_LEN: 200,
   MAX_BACKLOG_NOTES_LEN: 4000,
+  MAX_SCHEDULE_BACKLOG_RULES: 20,
+  MAX_CUSTOM_WORK_KINDS: 40,
   DATE_KEY_REGEX: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   TIME_24H_REGEX: /^([01][0-9]|2[0-3]):[0-5][0-9]$/,
   RECORD_ID_REGEX: /^[a-zA-Z0-9_\-]+$/,

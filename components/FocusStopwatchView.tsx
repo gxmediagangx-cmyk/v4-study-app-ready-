@@ -61,6 +61,8 @@ interface FocusStopwatchViewProps {
   stopwatchLogs?: StopwatchLogEntry[];
   onDeleteStopwatchLog?: (logId: string) => void;
   onClearStopwatchLogs?: () => void;
+  preferredSubtaskByTask?: Record<string, string | null>;
+  onChangePreferredSubtask?: (taskId: string, subtaskId: string | null) => void;
 }
 
 const DIAL_CENTER = 180;
@@ -107,11 +109,22 @@ export function FocusStopwatchView({
   stopwatchLogs = [],
   onDeleteStopwatchLog,
   onClearStopwatchLogs,
+  preferredSubtaskByTask: controlledPreferredSubtasks,
+  onChangePreferredSubtask,
 }: FocusStopwatchViewProps) {
-  const [preferredSubtaskByTask, setPreferredSubtaskByTask] = useState<
+  const [localPreferredSubtasks, setLocalPreferredSubtasks] = useState<
     Record<string, string | null>
   >({});
+  const preferredSubtaskByTask = controlledPreferredSubtasks ?? localPreferredSubtasks;
+  const setPreferredSubtask = (taskId: string, subtaskId: string | null) => {
+    if (onChangePreferredSubtask) {
+      onChangePreferredSubtask(taskId, subtaskId);
+    } else {
+      setLocalPreferredSubtasks((prev) => ({ ...prev, [taskId]: subtaskId }));
+    }
+  };
   const [showButtonGuide, setShowButtonGuide] = useState(false);
+  const [pendingSwitchTaskId, setPendingSwitchTaskId] = useState<string | null>(null);
 
   const hasActiveTimer = useMemo(
     () => tasks.some((t) => Boolean(t.timerStartedAt) && !t.timerFinishedAt),
@@ -356,13 +369,13 @@ export function FocusStopwatchView({
     const targetSub = subtasks.find((s) => s.id === subtaskId);
     const becomingDone = Boolean(targetSub && !targetSub.completed);
     if (becomingDone && preferredSubtaskByTask[currentTask.id] === subtaskId) {
-      setPreferredSubtaskByTask((prev) => ({ ...prev, [currentTask.id]: null }));
+      setPreferredSubtask(currentTask.id, null);
     }
     onToggleSubtask(currentTask.id, subtaskId);
   };
 
   const handleFinishSubtask = (subtaskId: string) => {
-    setPreferredSubtaskByTask((prev) => ({ ...prev, [currentTask.id]: null }));
+    setPreferredSubtask(currentTask.id, null);
     onFinishSubtaskTimer(currentTask.id, subtaskId);
   };
 
@@ -438,6 +451,72 @@ export function FocusStopwatchView({
           </button>
         </div>
 
+        {/* Pending Mid-Session Switch Prompt */}
+        {pendingSwitchTaskId && (() => {
+          const targetTask = tasks.find((t) => t.id === pendingSwitchTaskId);
+          const runningNow = currentTask && isRunning ? currentTask : runningOrPausedElsewhere;
+          if (!targetTask || !runningNow) return null;
+          const runningSplit = computeCurrentFocusSplitSec(runningNow, safeNowMs);
+          return (
+            <div
+              role="alertdialog"
+              aria-label="Timer still running"
+              data-testid="stopwatch-switch-prompt"
+              className="w-full mt-4 p-3.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-left space-y-2.5"
+            >
+              <p className="text-xs sm:text-sm text-amber-900 dark:text-amber-200 leading-snug">
+                Timer is still running on{' '}
+                <strong className="font-semibold">{runningNow.title}</strong>. Before switching to{' '}
+                <strong className="font-semibold">{targetTask.title}</strong>:
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {runningSplit > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRecordTaskFocusSplit(runningNow.id, currentTask.id === runningNow.id ? currentSub?.id : undefined);
+                      onPauseTaskFocus(runningNow.id);
+                      onSelectTask(targetTask.id);
+                      setPendingSwitchTaskId(null);
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 transition-colors"
+                  >
+                    Split, Pause &amp; Switch
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPauseTaskFocus(runningNow.id);
+                    onSelectTask(targetTask.id);
+                    setPendingSwitchTaskId(null);
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white/80 dark:bg-[#141A2E] text-slate-900 dark:text-white border border-amber-500/35 hover:border-amber-400 transition-colors"
+                >
+                  Pause &amp; Switch
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectTask(targetTask.id);
+                    setPendingSwitchTaskId(null);
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium rounded-lg text-amber-900 dark:text-amber-200 hover:bg-amber-500/15 transition-colors"
+                >
+                  Keep Running
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingSwitchTaskId(null)}
+                  className="px-2.5 py-1.5 text-xs font-medium rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Active/Paused Timer Banner When Viewing Another Task */}
         {runningOrPausedElsewhere && (() => {
           const isOtherRunning = Boolean(runningOrPausedElsewhere.focusResumedAt);
@@ -510,10 +589,7 @@ export function FocusStopwatchView({
                 value={currentSub?.id ?? ''}
                 onChange={(e) => {
                   const chosenId = e.target.value || null;
-                  setPreferredSubtaskByTask((prev) => ({
-                    ...prev,
-                    [currentTask.id]: chosenId,
-                  }));
+                  setPreferredSubtask(currentTask.id, chosenId);
                 }}
                 className="w-full sm:w-auto sm:min-w-[230px] max-w-full px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#111629] border border-slate-200 dark:border-[#242B45] rounded-lg focus:outline-none focus:border-violet-500"
               >
@@ -889,7 +965,7 @@ export function FocusStopwatchView({
                   <Pause className="w-4 h-4" aria-hidden="true" />
                   <span>Pause Focus</span>
                 </button>
-                {currentSub && !currentSub.completed ? (
+                {currentSub && !currentSub.completed && (
                   <button
                     type="button"
                     onClick={() => handleFinishSubtask(currentSub.id)}
@@ -899,18 +975,18 @@ export function FocusStopwatchView({
                     <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                     <span>Finish Subtask</span>
                   </button>
-                ) : (
-                  currentSplitSec > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onRecordTaskFocusSplit(currentTask.id)}
-                      title="Record a focused split checkpoint without stopping the watch"
-                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <Split className="w-4 h-4" aria-hidden="true" />
-                      <span>Mark Split</span>
-                    </button>
-                  )
+                )}
+                {currentSplitSec > 0 && (
+                  <button
+                    type="button"
+                    data-testid="stopwatch-mark-split"
+                    onClick={() => onRecordTaskFocusSplit(currentTask.id, currentSub?.id)}
+                    title="Record a focused split checkpoint without completing the subtask"
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Split className="w-4 h-4" aria-hidden="true" />
+                    <span>Mark Split</span>
+                  </button>
                 )}
                 {onStopAndSaveTaskTimer && (
                   <button
@@ -945,7 +1021,7 @@ export function FocusStopwatchView({
                   <Play className="w-4 h-4 text-current" aria-hidden="true" />
                   <span>Resume Focus</span>
                 </button>
-                {currentSub && !currentSub.completed ? (
+                {currentSub && !currentSub.completed && (
                   <button
                     type="button"
                     onClick={() => handleFinishSubtask(currentSub.id)}
@@ -955,18 +1031,18 @@ export function FocusStopwatchView({
                     <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                     <span>Finish Subtask</span>
                   </button>
-                ) : (
-                  currentSplitSec > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onRecordTaskFocusSplit(currentTask.id)}
-                      title="Record a focused split checkpoint"
-                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <Split className="w-4 h-4" aria-hidden="true" />
-                      <span>Mark Split</span>
-                    </button>
-                  )
+                )}
+                {currentSplitSec > 0 && (
+                  <button
+                    type="button"
+                    data-testid="stopwatch-mark-split"
+                    onClick={() => onRecordTaskFocusSplit(currentTask.id, currentSub?.id)}
+                    title="Record a focused split checkpoint without completing the subtask"
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Split className="w-4 h-4" aria-hidden="true" />
+                    <span>Mark Split</span>
+                  </button>
                 )}
                 {onStopAndSaveTaskTimer && (
                   <button
@@ -1348,12 +1424,7 @@ export function FocusStopwatchView({
                     <button
                       type="button"
                       disabled={isCancelled}
-                      onClick={() =>
-                        setPreferredSubtaskByTask((prev) => ({
-                          ...prev,
-                          [currentTask.id]: sub.id,
-                        }))
-                      }
+                      onClick={() => setPreferredSubtask(currentTask.id, sub.id)}
                       className="flex-1 min-w-0 text-left disabled:pointer-events-none"
                     >
                       <span
@@ -1416,12 +1487,7 @@ export function FocusStopwatchView({
                         )}
                         <button
                           type="button"
-                          onClick={() =>
-                            setPreferredSubtaskByTask((prev) => ({
-                              ...prev,
-                              [currentTask.id]: sub.id,
-                            }))
-                          }
+                          onClick={() => setPreferredSubtask(currentTask.id, sub.id)}
                           aria-pressed={isFocusedSub}
                           aria-label={
                             isFocusedSub
@@ -1556,7 +1622,14 @@ export function FocusStopwatchView({
                         <li key={t.id}>
                           <button
                             type="button"
-                            onClick={() => onSelectTask(t.id)}
+                            onClick={() => {
+                              if (isRunning && t.id !== currentTask.id) {
+                                setPendingSwitchTaskId(t.id);
+                              } else {
+                                setPendingSwitchTaskId(null);
+                                onSelectTask(t.id);
+                              }
+                            }}
                             aria-current={isSelected ? 'true' : undefined}
                             className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left transition-colors ${
                               isSelected

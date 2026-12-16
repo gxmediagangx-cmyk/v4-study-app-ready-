@@ -13,11 +13,23 @@ import {
   type DailyRecord,
   type DailyState,
   type PetAvatarReward,
+  type WeeklyScheduleEvent,
 } from './tracker-shared.ts';
+import {
+  getFridayToThursdayWeekBounds,
+  isBacklogJobBonus,
+  type BacklogJob,
+} from './backlog-domain.ts';
+
+export interface AchievementContext {
+  backlogJobs?: BacklogJob[];
+  scheduleEvents?: WeeklyScheduleEvent[];
+}
 
 export function computeAchievements(
   records: DailyRecord[],
-  todayState: DailyState
+  todayState: DailyState,
+  context?: AchievementContext
 ): Achievement[] {
   const trend = computeTrendAnalysis(records);
   const todaySummary = computeDaySummary(todayState);
@@ -137,6 +149,60 @@ export function computeAchievements(
     records.filter(
       (r) => r.physicalDone && r.videoDone && r.friendsTalkedDone && r.friendsCalledDone
     ).length + (todaySummary.habitsCompleted === 4 ? 1 : 0);
+
+  // --- Metrics for 6 new achievements ---
+  const backlogJobs = context?.backlogJobs ?? [];
+  const scheduleEvents = context?.scheduleEvents ?? [];
+  const doneBacklogJobsCount = backlogJobs.filter((j) => j.status === 'done').length;
+  const openCoreBacklogCount = backlogJobs.filter(
+    (j) =>
+      j.status !== 'done' &&
+      j.status !== 'archived' &&
+      !isBacklogJobBonus(j)
+  ).length;
+  const backlogZeroUnlocked = doneBacklogJobsCount >= 1 && openCoreBacklogCount === 0;
+
+  const studyActiveDays =
+    records.filter((r) => r.studyCompleted >= 1).length +
+    (todaySummary.studyCompleted >= 1 ? 1 : 0);
+
+  const automatedLessonsCount = scheduleEvents.filter(
+    (ev) => Array.isArray(ev.backlogRules) && ev.backlogRules.length > 0
+  ).length;
+
+  const socialCheckInDays =
+    records.filter((r) => r.friendsTalkedDone || r.friendsCalledDone).length +
+    (todaySummary.friendsTalkedDone || todaySummary.friendsCalledDone ? 1 : 0);
+
+  // Friday–Thursday week perfect study days count
+  const { startDateKey: weekStartKey, endDateKey: weekEndKey } =
+    getFridayToThursdayWeekBounds(todayState.dateKey);
+  const weekPerfectStudyDays =
+    records.filter((r) => {
+      if (r.dateKey < weekStartKey || r.dateKey > weekEndKey) return false;
+      if (Array.isArray(r.studyTasks) && r.studyTasks.length > 0) {
+        const b = computeStudyBreakdown(r.studyTasks);
+        return b.regularTotal >= 1 && b.basePct >= 100;
+      }
+      return r.studyTotal >= 1 && r.studyCompleted >= r.studyTotal;
+    }).length +
+    (todaySummary.studyBreakdown.regularTotal >= 1 &&
+    todaySummary.studyBreakdown.basePct >= 100
+      ? 1
+      : 0);
+
+  const maxMinutesInSingleDay = Math.max(
+    todayState.studyTasks.reduce(
+      (sum, t) => sum + (t.completed ? sanitizeMinutes(t.actualMinutes) ?? 0 : 0),
+      0
+    ),
+    ...records.map((r) =>
+      (r.studyTasks ?? []).reduce(
+        (sum, t) => sum + (t.completed ? sanitizeMinutes(t.actualMinutes) ?? 0 : 0),
+        0
+      )
+    )
+  );
 
   return [
     {
@@ -639,6 +705,96 @@ export function computeAchievements(
         name: 'Zenith Griffin',
         species: 'Cosmic Griffin',
         imageSrc: '/avatars/pet_griffin_zenith.jpg',
+      },
+    },
+    {
+      id: 'backlog_zero',
+      title: 'Backlog Zero',
+      description: 'Clear every open non-bonus Backlog job (after completing at least 1)',
+      unlocked: backlogZeroUnlocked,
+      progress: backlogZeroUnlocked ? 1 : doneBacklogJobsCount > 0 ? 0 : 0,
+      target: 1,
+      tone: 'emerald',
+      category: 'study',
+      rewardAvatar: {
+        id: 'zen_shiba',
+        name: 'Zen Shiba',
+        species: 'Calm Shiba',
+      },
+    },
+    {
+      id: 'pace_keeper_7',
+      title: 'Pace Keeper',
+      description: 'Complete at least 1 study task on 7 different days',
+      unlocked: studyActiveDays >= 7,
+      progress: Math.min(7, studyActiveDays),
+      target: 7,
+      tone: 'violet',
+      category: 'study',
+      rewardAvatar: {
+        id: 'tempo_rabbit',
+        name: 'Tempo Rabbit',
+        species: 'Swift Hare',
+      },
+    },
+    {
+      id: 'lesson_automator',
+      title: 'Lesson Automator',
+      description: 'Configure auto-add Backlog rules on 3+ weekly Calendar lessons',
+      unlocked: automatedLessonsCount >= 3,
+      progress: Math.min(3, automatedLessonsCount),
+      target: 3,
+      tone: 'blue',
+      category: 'mastery',
+      rewardAvatar: {
+        id: 'clockwork_owl',
+        name: 'Clockwork Owl',
+        species: 'Clockwork Owl',
+      },
+    },
+    {
+      id: 'social_consistency_7',
+      title: 'Social Consistency',
+      description: 'Message or call a friend on 7 total days',
+      unlocked: socialCheckInDays >= 7,
+      progress: Math.min(7, socialCheckInDays),
+      target: 7,
+      tone: 'fuchsia',
+      category: 'habits',
+      rewardAvatar: {
+        id: 'sunny_otter',
+        name: 'Sunny Otter',
+        species: 'Friendly Otter',
+      },
+    },
+    {
+      id: 'zero_skip_week',
+      title: 'Zero-Skip Week',
+      description: 'Finish 100% of planned regular tasks on 5 days in a Fri–Thu week',
+      unlocked: weekPerfectStudyDays >= 5,
+      progress: Math.min(5, weekPerfectStudyDays),
+      target: 5,
+      tone: 'emerald',
+      category: 'mastery',
+      rewardAvatar: {
+        id: 'shield_badger',
+        name: 'Atlas Badger',
+        species: 'Steady Badger',
+      },
+    },
+    {
+      id: 'deep_focus_marathon',
+      title: 'Deep Focus Marathon',
+      description: 'Log 180+ completed study minutes in a single day',
+      unlocked: maxMinutesInSingleDay >= 180,
+      progress: Math.min(180, Math.round(maxMinutesInSingleDay)),
+      target: 180,
+      tone: 'amber',
+      category: 'study',
+      rewardAvatar: {
+        id: 'solar_tiger',
+        name: 'Solar Tiger',
+        species: 'Focus Tiger',
       },
     },
   ];

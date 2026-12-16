@@ -327,6 +327,96 @@
     color: #252212;
   }
 
+  html.dark[data-surface="slate-ivory"],
+  html.dark[data-surface="slate-ivory"] body {
+    background-color: #14171b;
+    color: #e4e7ec;
+  }
+
+  html.dark[data-surface="charcoal-sage"],
+  html.dark[data-surface="charcoal-sage"] body {
+    background-color: #141816;
+    color: #e3e9e5;
+  }
+
+  html.dark[data-surface="cocoa-linen"],
+  html.dark[data-surface="cocoa-linen"] body {
+    background-color: #1a1614;
+    color: #efe9e3;
+  }
+
+  html.dark[data-surface="nord-dusk"],
+  html.dark[data-surface="nord-dusk"] body {
+    background-color: #1b1f27;
+    color: #e5e9f0;
+  }
+
+  html.dark[data-surface="matcha-slate"],
+  html.dark[data-surface="matcha-slate"] body {
+    background-color: #151916;
+    color: #e5ece4;
+  }
+
+  html.dark[data-surface="mist-cobalt"],
+  html.dark[data-surface="mist-cobalt"] body {
+    background-color: #121720;
+    color: #e2e8f2;
+  }
+
+  html.dark[data-surface="plum-dusk"],
+  html.dark[data-surface="plum-dusk"] body {
+    background-color: #19141c;
+    color: #ede7f0;
+  }
+
+  html.dark[data-surface="moss-stone"],
+  html.dark[data-surface="moss-stone"] body {
+    background-color: #161a17;
+    color: #e6eae6;
+  }
+
+  html.dark[data-surface="sandstone-night"],
+  html.dark[data-surface="sandstone-night"] body {
+    background-color: #191612;
+    color: #f0eae0;
+  }
+
+  html.dark[data-surface="harbor-teal"],
+  html.dark[data-surface="harbor-teal"] body {
+    background-color: #12191c;
+    color: #e2ecef;
+  }
+
+  html:not(.dark)[data-surface="alabaster-ink"],
+  html:not(.dark)[data-surface="alabaster-ink"] body {
+    background-color: #f3f4f6;
+    color: #1f2937;
+  }
+
+  html:not(.dark)[data-surface="oatmeal-serif"],
+  html:not(.dark)[data-surface="oatmeal-serif"] body {
+    background-color: #f2ece1;
+    color: #2e261e;
+  }
+
+  html:not(.dark)[data-surface="mist-eucalyptus"],
+  html:not(.dark)[data-surface="mist-eucalyptus"] body {
+    background-color: #ecf2ee;
+    color: #1f2d25;
+  }
+
+  html:not(.dark)[data-surface="horizon-paper"],
+  html:not(.dark)[data-surface="horizon-paper"] body {
+    background-color: #edf2f8;
+    color: #1c2736;
+  }
+
+  html:not(.dark)[data-surface="chalk-lavender"],
+  html:not(.dark)[data-surface="chalk-lavender"] body {
+    background-color: #f1eef6;
+    color: #262033;
+  }
+
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
@@ -1833,8 +1923,423 @@ html.dark[data-surface="astral-lilac"] {
   --color-indigo-700: #7c3aed;
 }
 
+/* 49. Slate Ivory (Eye Comfort Dark) */
+html.dark[data-surface="slate-ivory"] {
+  --ruvo-canvas: #14171b;
+  --ruvo-chrome: #181c21;
+  --ruvo-card: #1e2228;
+  --ruvo-inner: #252a32;
+  --ruvo-elevated: #2e343e;
+  --ruvo-border-subtle: #282e36;
+  --ruvo-border: #373f4a;
+  --ruvo-accent: #7aa8e8;
+  --ruvo-accent-hover: #8cb6ee;
+  --ruvo-accent-pressed: #6293d8;
+  --ruvo-on-accent: #11161d;
+
+  --color-violet-300: #c4daf7;
+  --color-violet-400: #90b9ee;
+  --color-violet-500: #82afea;
+  --color-violet-600: #7aa8e8;
+  --color-violet-700: #6293d8;
+  --color-violet-950: #14171b;
+  --color-indigo-400: #90b9ee;
+  --color-indigo-500: #7aa8e8;
+  --color-indigo-600: #6293d8;
+  --color-indigo-700: #4d7ec4;
+}
+
+/* 50. Charcoal Sage (Eye Comfort Dark) */
+html.dark[data-surface="charcoal-sage"] {
+  --ruvo-canvas: #141816;
+  --ruvo-chrome: #181d1a;
+  --ruvo-card: #1d2320;
+  --ruvo-inner: #242c28;
+  --ruvo-elevated: #2d3631;
+  --ruvo-border-subtle: #27302b;
+  --ruvo-border: #36423b;
+  --ruvo-accent: #82ba9b;
+  --ruvo-accent-hover: #93c6aa;
+  --ruvo-accent-pressed: #6ca687;
+  --ruvo-on-accent: #101814;
+
+  --color-violet-300: #c6e5d4;
+  --color-violet-400: #98cbb0;
+  --color-violet-500: #8ac2a3;
+  --color-violet-600: #82ba9b;
+  --color-violet-700: #6ca687;
+  --color-violet-950: #141816;
+  --color-indigo-400: #98cbb0;
+  --color-indigo-500: #82ba9b;
+  --color-indigo-600: #6ca687;
+  --color-indigo-700: #558c6f;
+}
+
+/* 51. Cocoa Linen (Eye Comfort Dark) */
+html.dark[data-surface="cocoa-linen"] {
+  --ruvo-canvas: #1a1614;
+  --ruvo-chrome: #1f1b18;
+  --ruvo-card: #25201d;
+  --ruvo-inner: #2e2824;
+  --ruvo-elevated: #38312c;
+  --ruvo-border-subtle: #322b27;
+  --ruvo-border: #423933;
+  --ruvo-accent: #c99e76;
+  --ruvo-accent-hover: #d4ae8a;
+  --ruvo-accent-pressed: #b4875e;
+  --ruvo-on-accent: #1a120b;
+
+  --color-violet-300: #edd8c4;
+  --color-violet-400: #d6b290;
+  --color-violet-500: #cfa680;
+  --color-violet-600: #c99e76;
+  --color-violet-700: #b4875e;
+  --color-violet-950: #1a1614;
+  --color-indigo-400: #d6b290;
+  --color-indigo-500: #c99e76;
+  --color-indigo-600: #b4875e;
+  --color-indigo-700: #976e49;
+}
+
+/* 52. Nord Dusk (Eye Comfort Dark) */
+html.dark[data-surface="nord-dusk"] {
+  --ruvo-canvas: #1b1f27;
+  --ruvo-chrome: #1f242d;
+  --ruvo-card: #242a35;
+  --ruvo-inner: #2c3340;
+  --ruvo-elevated: #353e4d;
+  --ruvo-border-subtle: #2f3746;
+  --ruvo-border: #3e485b;
+  --ruvo-accent: #81a1c1;
+  --ruvo-accent-hover: #93b0ce;
+  --ruvo-accent-pressed: #6a8cae;
+  --ruvo-on-accent: #141820;
+
+  --color-violet-300: #c5d6e6;
+  --color-violet-400: #96b4d0;
+  --color-violet-500: #89a9c8;
+  --color-violet-600: #81a1c1;
+  --color-violet-700: #6a8cae;
+  --color-violet-950: #1b1f27;
+  --color-indigo-400: #96b4d0;
+  --color-indigo-500: #81a1c1;
+  --color-indigo-600: #6a8cae;
+  --color-indigo-700: #547597;
+}
+
+/* 53. Matcha Slate (Eye Comfort Dark) */
+html.dark[data-surface="matcha-slate"] {
+  --ruvo-canvas: #151916;
+  --ruvo-chrome: #191e1a;
+  --ruvo-card: #1f2520;
+  --ruvo-inner: #262e28;
+  --ruvo-elevated: #2f3831;
+  --ruvo-border-subtle: #2a322b;
+  --ruvo-border: #39443b;
+  --ruvo-accent: #96b87a;
+  --ruvo-accent-hover: #a5c48c;
+  --ruvo-accent-pressed: #80a364;
+  --ruvo-on-accent: #131a0e;
+
+  --color-violet-300: #cfe1bf;
+  --color-violet-400: #a8c78f;
+  --color-violet-500: #9ebf83;
+  --color-violet-600: #96b87a;
+  --color-violet-700: #80a364;
+  --color-violet-950: #151916;
+  --color-indigo-400: #a8c78f;
+  --color-indigo-500: #96b87a;
+  --color-indigo-600: #80a364;
+  --color-indigo-700: #68894e;
+}
+
+/* 54. Mist Cobalt (Eye Comfort Dark) */
+html.dark[data-surface="mist-cobalt"] {
+  --ruvo-canvas: #121720;
+  --ruvo-chrome: #161c27;
+  --ruvo-card: #1b2230;
+  --ruvo-inner: #222b3c;
+  --ruvo-elevated: #2b364b;
+  --ruvo-border-subtle: #252f42;
+  --ruvo-border: #34415a;
+  --ruvo-accent: #6da2dc;
+  --ruvo-accent-hover: #82b1e4;
+  --ruvo-accent-pressed: #568cc8;
+  --ruvo-on-accent: #0e1520;
+
+  --color-violet-300: #bdd6f2;
+  --color-violet-400: #86b4e5;
+  --color-violet-500: #77a9df;
+  --color-violet-600: #6da2dc;
+  --color-violet-700: #568cc8;
+  --color-violet-950: #121720;
+  --color-indigo-400: #86b4e5;
+  --color-indigo-500: #6da2dc;
+  --color-indigo-600: #568cc8;
+  --color-indigo-700: #4274ac;
+}
+
+/* 55. Plum Dusk (Eye Comfort Dark) */
+html.dark[data-surface="plum-dusk"] {
+  --ruvo-canvas: #19141c;
+  --ruvo-chrome: #1e1822;
+  --ruvo-card: #231c28;
+  --ruvo-inner: #2c2332;
+  --ruvo-elevated: #362b3e;
+  --ruvo-border-subtle: #302636;
+  --ruvo-border: #41334a;
+  --ruvo-accent: #b392c9;
+  --ruvo-accent-hover: #c1a4d4;
+  --ruvo-accent-pressed: #9d79b5;
+  --ruvo-on-accent: #18101e;
+
+  --color-violet-300: #dfcde9;
+  --color-violet-400: #c3a6d6;
+  --color-violet-500: #ba9bce;
+  --color-violet-600: #b392c9;
+  --color-violet-700: #9d79b5;
+  --color-violet-950: #19141c;
+  --color-indigo-400: #c3a6d6;
+  --color-indigo-500: #b392c9;
+  --color-indigo-600: #9d79b5;
+  --color-indigo-700: #825f9a;
+}
+
+/* 56. Moss Stone (Eye Comfort Dark) */
+html.dark[data-surface="moss-stone"] {
+  --ruvo-canvas: #161a17;
+  --ruvo-chrome: #1a1f1b;
+  --ruvo-card: #202521;
+  --ruvo-inner: #272e28;
+  --ruvo-elevated: #303832;
+  --ruvo-border-subtle: #2a312b;
+  --ruvo-border: #39433b;
+  --ruvo-accent: #8ea88e;
+  --ruvo-accent-hover: #a0b8a0;
+  --ruvo-accent-pressed: #779377;
+  --ruvo-on-accent: #111811;
+
+  --color-violet-300: #cddbcd;
+  --color-violet-400: #a4baa4;
+  --color-violet-500: #97b097;
+  --color-violet-600: #8ea88e;
+  --color-violet-700: #779377;
+  --color-violet-950: #161a17;
+  --color-indigo-400: #a4baa4;
+  --color-indigo-500: #8ea88e;
+  --color-indigo-600: #779377;
+  --color-indigo-700: #5f7a5f;
+}
+
+/* 57. Sandstone Night (Eye Comfort Dark) */
+html.dark[data-surface="sandstone-night"] {
+  --ruvo-canvas: #191612;
+  --ruvo-chrome: #1e1a15;
+  --ruvo-card: #24201a;
+  --ruvo-inner: #2d2720;
+  --ruvo-elevated: #373027;
+  --ruvo-border-subtle: #312b23;
+  --ruvo-border: #42392f;
+  --ruvo-accent: #cfa96e;
+  --ruvo-accent-hover: #dab882;
+  --ruvo-accent-pressed: #b89256;
+  --ruvo-on-accent: #1b1408;
+
+  --color-violet-300: #eddcb9;
+  --color-violet-400: #dbb984;
+  --color-violet-500: #d4b078;
+  --color-violet-600: #cfa96e;
+  --color-violet-700: #b89256;
+  --color-violet-950: #191612;
+  --color-indigo-400: #dbb984;
+  --color-indigo-500: #cfa96e;
+  --color-indigo-600: #b89256;
+  --color-indigo-700: #9b7740;
+}
+
+/* 58. Harbor Teal (Eye Comfort Dark) */
+html.dark[data-surface="harbor-teal"] {
+  --ruvo-canvas: #12191c;
+  --ruvo-chrome: #161e22;
+  --ruvo-card: #1b2428;
+  --ruvo-inner: #222e33;
+  --ruvo-elevated: #2b3940;
+  --ruvo-border-subtle: #263338;
+  --ruvo-border: #34454c;
+  --ruvo-accent: #6cb2b8;
+  --ruvo-accent-hover: #80c0c6;
+  --ruvo-accent-pressed: #559ca2;
+  --ruvo-on-accent: #0d181a;
+
+  --color-violet-300: #bce0e3;
+  --color-violet-400: #85c2c8;
+  --color-violet-500: #77b9bf;
+  --color-violet-600: #6cb2b8;
+  --color-violet-700: #559ca2;
+  --color-violet-950: #12191c;
+  --color-indigo-400: #85c2c8;
+  --color-indigo-500: #6cb2b8;
+  --color-indigo-600: #559ca2;
+  --color-indigo-700: #418186;
+}
+
+/* 59. Alabaster Ink (Light Matte Paper) */
+html:not(.dark)[data-surface="alabaster-ink"] {
+  --ruvo-canvas: #f3f4f6;
+  --ruvo-chrome: #f8f9fb;
+  --ruvo-card: #fbfbfd;
+  --ruvo-inner: #e8ebf0;
+  --ruvo-elevated: #dce1e8;
+  --ruvo-border-subtle: #e2e6ec;
+  --ruvo-border: #cbd2dc;
+  --ruvo-accent: #2f66b8;
+  --ruvo-accent-hover: #2556a0;
+  --ruvo-accent-pressed: #1d4685;
+  --ruvo-on-accent: #f8fafc;
+
+  --color-violet-50: #eff4fb;
+  --color-violet-100: #dce7f6;
+  --color-violet-200: #bfd3ee;
+  --color-violet-300: #93b5e1;
+  --color-violet-400: #5c8ece;
+  --color-violet-500: #3770c2;
+  --color-violet-600: #2f66b8;
+  --color-violet-700: #235094;
+  --color-violet-800: #1c3f73;
+  --color-violet-900: #162e52;
+  --color-violet-950: #0f1f38;
+  --color-indigo-400: #5c8ece;
+  --color-indigo-500: #2f66b8;
+  --color-indigo-600: #2556a0;
+  --color-indigo-700: #1d4685;
+}
+
+/* 60. Oatmeal Reading (Light Matte Paper) */
+html:not(.dark)[data-surface="oatmeal-serif"] {
+  --ruvo-canvas: #f2ece1;
+  --ruvo-chrome: #f7f3ea;
+  --ruvo-card: #faf6ee;
+  --ruvo-inner: #e7dfd0;
+  --ruvo-elevated: #dbd0bc;
+  --ruvo-border-subtle: #e2d9c8;
+  --ruvo-border: #cfc3ad;
+  --ruvo-accent: #7e5f3e;
+  --ruvo-accent-hover: #6c4f31;
+  --ruvo-accent-pressed: #594026;
+  --ruvo-on-accent: #fbf8f3;
+
+  --color-violet-50: #f7f2eb;
+  --color-violet-100: #ece1d3;
+  --color-violet-200: #d9c4a9;
+  --color-violet-300: #c1a17b;
+  --color-violet-400: #a27e57;
+  --color-violet-500: #876643;
+  --color-violet-600: #7e5f3e;
+  --color-violet-700: #664b2f;
+  --color-violet-800: #4f3a24;
+  --color-violet-900: #382818;
+  --color-violet-950: #24190e;
+  --color-indigo-400: #a27e57;
+  --color-indigo-500: #7e5f3e;
+  --color-indigo-600: #6c4f31;
+  --color-indigo-700: #594026;
+}
+
+/* 61. Mist Eucalyptus (Light Matte Paper) */
+html:not(.dark)[data-surface="mist-eucalyptus"] {
+  --ruvo-canvas: #ecf2ee;
+  --ruvo-chrome: #f2f7f4;
+  --ruvo-card: #f6faf7;
+  --ruvo-inner: #dfe8e2;
+  --ruvo-elevated: #d0ddd5;
+  --ruvo-border-subtle: #d9e3dd;
+  --ruvo-border: #c1d1c7;
+  --ruvo-accent: #3d7557;
+  --ruvo-accent-hover: #326348;
+  --ruvo-accent-pressed: #274f39;
+  --ruvo-on-accent: #f4faf6;
+
+  --color-violet-50: #edf5f0;
+  --color-violet-100: #d7e8de;
+  --color-violet-200: #b2d4c1;
+  --color-violet-300: #84b89c;
+  --color-violet-400: #599675;
+  --color-violet-500: #427d5e;
+  --color-violet-600: #3d7557;
+  --color-violet-700: #2e5d43;
+  --color-violet-800: #234733;
+  --color-violet-900: #183224;
+  --color-violet-950: #0f2117;
+  --color-indigo-400: #599675;
+  --color-indigo-500: #3d7557;
+  --color-indigo-600: #326348;
+  --color-indigo-700: #274f39;
+}
+
+/* 62. Horizon Paper (Light Matte Paper) */
+html:not(.dark)[data-surface="horizon-paper"] {
+  --ruvo-canvas: #edf2f8;
+  --ruvo-chrome: #f3f7fb;
+  --ruvo-card: #f7fafd;
+  --ruvo-inner: #e0e8f1;
+  --ruvo-elevated: #d1dce9;
+  --ruvo-border-subtle: #d9e2ed;
+  --ruvo-border: #c2cfdf;
+  --ruvo-accent: #35649c;
+  --ruvo-accent-hover: #2b5485;
+  --ruvo-accent-pressed: #21436b;
+  --ruvo-on-accent: #f4f8fc;
+
+  --color-violet-50: #eef3f9;
+  --color-violet-100: #dae5f2;
+  --color-violet-200: #b8cde6;
+  --color-violet-300: #8aaad1;
+  --color-violet-400: #5882b8;
+  --color-violet-500: #3c6ca6;
+  --color-violet-600: #35649c;
+  --color-violet-700: #284f7d;
+  --color-violet-800: #1f3c61;
+  --color-violet-900: #162b45;
+  --color-violet-950: #0f1d2e;
+  --color-indigo-400: #5882b8;
+  --color-indigo-500: #35649c;
+  --color-indigo-600: #2b5485;
+  --color-indigo-700: #21436b;
+}
+
+/* 63. Chalk Lavender (Light Matte Paper) */
+html:not(.dark)[data-surface="chalk-lavender"] {
+  --ruvo-canvas: #f1eef6;
+  --ruvo-chrome: #f6f4fa;
+  --ruvo-card: #f9f7fc;
+  --ruvo-inner: #e5e0ee;
+  --ruvo-elevated: #d7d0e4;
+  --ruvo-border-subtle: #dfd9ea;
+  --ruvo-border: #c9c0d8;
+  --ruvo-accent: #655299;
+  --ruvo-accent-hover: #554485;
+  --ruvo-accent-pressed: #45366e;
+  --ruvo-on-accent: #f7f5fb;
+
+  --color-violet-50: #f3f0f8;
+  --color-violet-100: #e5dff0;
+  --color-violet-200: #cdc0e3;
+  --color-violet-300: #ae9ad0;
+  --color-violet-400: #8a72b6;
+  --color-violet-500: #6d59a3;
+  --color-violet-600: #655299;
+  --color-violet-700: #4f3f7b;
+  --color-violet-800: #3d3060;
+  --color-violet-900: #2c2246;
+  --color-violet-950: #1d162f;
+  --color-indigo-400: #8a72b6;
+  --color-indigo-500: #655299;
+  --color-indigo-600: #554485;
+  --color-indigo-700: #45366e;
+}
+
 /* ==========================================================================
-   Consistent Surface Application (Dark Mode across all 40 dark palettes)
+   Consistent Surface Application (Dark Mode across all 50 dark palettes)
    ========================================================================== */
 
 html.dark :is(
@@ -2193,6 +2698,31 @@ html:not(.dark)[data-surface="soft-lemon"] .text-slate-600 {
 html:not(.dark)[data-surface="soft-lemon"] .text-slate-500 {
   color: #776f53;
 }
+
+/* Eye Comfort light matte-paper neutral ink hierarchy (crisp, non-pale readability) */
+html:not(.dark)[data-surface="oatmeal-serif"] .text-slate-900 { color: #2e261e; }
+html:not(.dark)[data-surface="oatmeal-serif"] .text-slate-800 { color: #3d3328; }
+html:not(.dark)[data-surface="oatmeal-serif"] .text-slate-700 { color: #4e4234; }
+html:not(.dark)[data-surface="oatmeal-serif"] .text-slate-600 { color: #635544; }
+html:not(.dark)[data-surface="oatmeal-serif"] .text-slate-500 { color: #756552; }
+
+html:not(.dark)[data-surface="mist-eucalyptus"] .text-slate-900 { color: #1f2d25; }
+html:not(.dark)[data-surface="mist-eucalyptus"] .text-slate-800 { color: #2a3c32; }
+html:not(.dark)[data-surface="mist-eucalyptus"] .text-slate-700 { color: #395043; }
+html:not(.dark)[data-surface="mist-eucalyptus"] .text-slate-600 { color: #4b6557; }
+html:not(.dark)[data-surface="mist-eucalyptus"] .text-slate-500 { color: #5c7868; }
+
+html:not(.dark)[data-surface="horizon-paper"] .text-slate-900 { color: #1c2736; }
+html:not(.dark)[data-surface="horizon-paper"] .text-slate-800 { color: #263549; }
+html:not(.dark)[data-surface="horizon-paper"] .text-slate-700 { color: #354760; }
+html:not(.dark)[data-surface="horizon-paper"] .text-slate-600 { color: #485d79; }
+html:not(.dark)[data-surface="horizon-paper"] .text-slate-500 { color: #596f8c; }
+
+html:not(.dark)[data-surface="chalk-lavender"] .text-slate-900 { color: #262033; }
+html:not(.dark)[data-surface="chalk-lavender"] .text-slate-800 { color: #352d47; }
+html:not(.dark)[data-surface="chalk-lavender"] .text-slate-700 { color: #473d5e; }
+html:not(.dark)[data-surface="chalk-lavender"] .text-slate-600 { color: #5b4f75; }
+html:not(.dark)[data-surface="chalk-lavender"] .text-slate-500 { color: #6d6188; }
 
 /* Crisp AA+ accent ink for light themes whose primary button accent is soft/mid-tone */
 html:not(.dark):is(

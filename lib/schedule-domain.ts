@@ -10,6 +10,8 @@ import {
   WEEKDAY_NAMES,
   WEEKDAY_SHORT_NAMES,
   type ResolvedScheduleOccurrence,
+  type ScheduleBacklogJobRule,
+  type ScheduleBacklogJobRuleStep,
   type SchedulePriority,
   type ScheduleRecurrence,
   type StudyTask,
@@ -190,6 +192,103 @@ export function sanitizeScheduleDateOverrides(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+export function sanitizeScheduleBacklogRules(
+  raw: unknown
+): ScheduleBacklogJobRule[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ScheduleBacklogJobRule[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length && out.length < LIMITS.MAX_SCHEDULE_BACKLOG_RULES; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<ScheduleBacklogJobRule>;
+    const title = sanitizeText(rec.title ?? '', LIMITS.MAX_TASK_TITLE_LEN);
+    if (!title) continue;
+    const id =
+      String(rec.id || `rule_${i + 1}`)
+        .replace(/[^a-zA-Z0-9_\-]/g, '')
+        .slice(0, 32) || `rule_${i + 1}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const rule: ScheduleBacklogJobRule = {
+      id,
+      title,
+    };
+
+    if (typeof rec.workKind === 'string' && rec.workKind.trim()) {
+      rule.workKind = sanitizeText(rec.workKind, 40);
+    }
+    if (typeof rec.customWorkKind === 'string' && rec.customWorkKind.trim()) {
+      rule.customWorkKind = sanitizeText(rec.customWorkKind, 60);
+    }
+    if (
+      rec.priority === 'exam-bound' ||
+      rec.priority === 'current' ||
+      rec.priority === 'normal' ||
+      rec.priority === 'bonus'
+    ) {
+      rule.priority = rec.priority;
+    }
+    if (rec.isBonus) {
+      rule.isBonus = true;
+    }
+    if (
+      typeof rec.estimatedMinutes === 'number' &&
+      Number.isFinite(rec.estimatedMinutes) &&
+      rec.estimatedMinutes > 0
+    ) {
+      rule.estimatedMinutes = Math.min(
+        LIMITS.MAX_MINUTES,
+        Math.round(rec.estimatedMinutes * 10) / 10
+      );
+    }
+    if (typeof rec.notes === 'string' && rec.notes.trim()) {
+      rule.notes = sanitizeNote(rec.notes, LIMITS.MAX_BACKLOG_NOTES_LEN).trim();
+    }
+    if (
+      typeof rec.dueOffsetDays === 'number' &&
+      Number.isFinite(rec.dueOffsetDays) &&
+      rec.dueOffsetDays >= 0
+    ) {
+      rule.dueOffsetDays = Math.min(365, Math.floor(rec.dueOffsetDays));
+    }
+    if (Array.isArray(rec.steps)) {
+      const steps: ScheduleBacklogJobRuleStep[] = [];
+      const seenStep = new Set<string>();
+      for (let j = 0; j < rec.steps.length && steps.length < LIMITS.MAX_BACKLOG_STEPS; j++) {
+        const s = rec.steps[j];
+        if (!s || typeof s !== 'object') continue;
+        const stitle = sanitizeText(s.title ?? '', LIMITS.MAX_TASK_TITLE_LEN);
+        if (!stitle) continue;
+        const sid =
+          String(s.id || `rstep_${j + 1}`)
+            .replace(/[^a-zA-Z0-9_\-]/g, '')
+            .slice(0, 32) || `rstep_${j + 1}`;
+        if (seenStep.has(sid)) continue;
+        seenStep.add(sid);
+        const stepObj: ScheduleBacklogJobRuleStep = { id: sid, title: stitle };
+        if (s.isBonus) stepObj.isBonus = true;
+        if (
+          typeof s.plannedMinutes === 'number' &&
+          Number.isFinite(s.plannedMinutes) &&
+          s.plannedMinutes > 0
+        ) {
+          stepObj.plannedMinutes = Math.min(
+            LIMITS.MAX_MINUTES,
+            Math.round(s.plannedMinutes * 10) / 10
+          );
+        }
+        steps.push(stepObj);
+      }
+      if (steps.length > 0) rule.steps = steps;
+    }
+
+    out.push(rule);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 export function sanitizeScheduleEvent(
   raw: Partial<WeeklyScheduleEvent>,
   fallbackId = `evt_${Date.now()}`
@@ -250,8 +349,13 @@ export function sanitizeScheduleEvent(
   if (note) {
     event.note = note;
   }
+  const backlogRules =
+    recurrence === 'weekly' ? sanitizeScheduleBacklogRules(raw.backlogRules) : undefined;
   if (overrides) {
     event.overrides = overrides;
+  }
+  if (backlogRules) {
+    event.backlogRules = backlogRules;
   }
 
   return event;

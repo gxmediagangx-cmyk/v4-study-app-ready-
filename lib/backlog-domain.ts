@@ -1,4 +1,7 @@
 import {
+  addDaysToDateKey,
+  getLocalDateKey,
+  getWeekdayIndexFromDateKey,
   LIMITS,
   normalizeSubject,
   roundMinutesValue,
@@ -7,6 +10,7 @@ import {
   sanitizeText,
   type StudySubtask,
   type StudyTask,
+  type WeeklyScheduleEvent,
 } from './tracker-shared.ts';
 
 export type BacklogStatus = 'backlog' | 'in-progress' | 'done' | 'archived';
@@ -14,6 +18,7 @@ export type BacklogStatus = 'backlog' | 'in-progress' | 'done' | 'archived';
 export type BacklogWorkKind =
   | 'new-lesson'
   | 'revision'
+  | 'other'
   | 'exam-prep'
   | 'booklet'
   | 'external-solving'
@@ -41,8 +46,9 @@ export const BACKLOG_STATUS_OPTIONS: readonly { value: BacklogStatus; label: str
 ] as const;
 
 export const BACKLOG_WORK_KIND_OPTIONS: readonly { value: BacklogWorkKind; label: string }[] = [
-  { value: 'new-lesson', label: 'New lesson' },
+  { value: 'new-lesson', label: 'New Lesson' },
   { value: 'revision', label: 'Revision' },
+  { value: 'other', label: 'Other' },
   { value: 'exam-prep', label: 'Exam prep' },
   { value: 'booklet', label: 'Booklet / Sheet' },
   { value: 'external-solving', label: 'External solving' },
@@ -87,7 +93,9 @@ export interface BacklogJob {
   title: string;
   status: BacklogStatus;
   workKind?: BacklogWorkKind;
+  customWorkKind?: string;
   priority?: BacklogPriority;
+  isBonus?: boolean;
   targetDateKey?: string;
   estimatedMinutes?: number;
   sourceNote?: string;
@@ -95,6 +103,8 @@ export interface BacklogJob {
   steps: BacklogStep[];
   order: number;
   linkedStudyDates: string[];
+  sourceScheduleEventId?: string;
+  sourceScheduleDateKey?: string;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -118,6 +128,7 @@ export function sanitizeBacklogWorkKind(raw: unknown): BacklogWorkKind | undefin
   if (
     raw === 'new-lesson' ||
     raw === 'revision' ||
+    raw === 'other' ||
     raw === 'exam-prep' ||
     raw === 'booklet' ||
     raw === 'external-solving' ||
@@ -157,9 +168,36 @@ export function getBacklogStatusLabel(status: BacklogStatus): string {
   return BACKLOG_STATUS_OPTIONS.find((o) => o.value === status)?.label ?? 'Backlog';
 }
 
-export function getBacklogWorkKindLabel(kind?: BacklogWorkKind): string {
+export function getBacklogWorkKindLabel(
+  kind?: BacklogWorkKind,
+  customWorkKind?: string
+): string {
+  if (kind === 'custom' && customWorkKind && customWorkKind.trim()) {
+    return customWorkKind.trim();
+  }
   if (!kind) return '';
   return BACKLOG_WORK_KIND_OPTIONS.find((o) => o.value === kind)?.label ?? '';
+}
+
+export function isBacklogJobBonus(job: Pick<BacklogJob, 'isBonus' | 'priority'>): boolean {
+  return Boolean(job.isBonus || job.priority === 'bonus');
+}
+
+export function sanitizeCustomWorkKindsList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = sanitizeText(item, 48);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= LIMITS.MAX_CUSTOM_WORK_KINDS) break;
+  }
+  return out;
 }
 
 export function getBacklogPriorityLabel(priority?: BacklogPriority): string {
@@ -272,8 +310,15 @@ export function sanitizeBacklogJob(
   const workKind = sanitizeBacklogWorkKind(raw.workKind);
   if (workKind) job.workKind = workKind;
 
+  const customWorkKind = sanitizeText(raw.customWorkKind ?? '', 60);
+  if (customWorkKind) job.customWorkKind = customWorkKind;
+
   const priority = sanitizeBacklogPriority(raw.priority);
   if (priority) job.priority = priority;
+
+  if (typeof raw.isBonus === 'boolean' && raw.isBonus) {
+    job.isBonus = true;
+  }
 
   const rawTarget = typeof raw.targetDateKey === 'string' ? raw.targetDateKey.trim() : '';
   if (LIMITS.DATE_KEY_REGEX.test(rawTarget)) {
@@ -288,6 +333,18 @@ export function sanitizeBacklogJob(
 
   const notes = sanitizeNote(raw.notes ?? '', LIMITS.MAX_BACKLOG_NOTES_LEN).trim();
   if (notes) job.notes = notes;
+
+  const rawSourceEventId =
+    typeof raw.sourceScheduleEventId === 'string'
+      ? raw.sourceScheduleEventId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 64)
+      : '';
+  if (rawSourceEventId) job.sourceScheduleEventId = rawSourceEventId;
+
+  const rawSourceDate =
+    typeof raw.sourceScheduleDateKey === 'string' ? raw.sourceScheduleDateKey.trim() : '';
+  if (LIMITS.DATE_KEY_REGEX.test(rawSourceDate)) {
+    job.sourceScheduleDateKey = rawSourceDate;
+  }
 
   return job;
 }
@@ -501,7 +558,7 @@ export function buildStudyTaskFromBacklogJob(
     backlogJobId: job.id,
   };
 
-  if (job.priority === 'bonus') {
+  if (isBacklogJobBonus(job)) {
     task.isBonus = true;
   }
   if (plannedMinutes !== undefined && plannedMinutes > 0) {
@@ -583,4 +640,457 @@ export function syncBacklogJobFromStudyTask(
     linkedStudyDates: nextLinkedDates,
     updatedAtMs: Math.max(job.updatedAtMs, Math.floor(nowMs)),
   };
+}
+
+// --- Friday-Thursday Week, Scheduled Lesson Forecast, Materializer & Pace Calculator ---
+
+export function getFridayToThursdayWeekBounds(anchorDateKey: string): {
+  startDateKey: string;
+  endDateKey: string;
+} {
+  const weekday = getWeekdayIndexFromDateKey(anchorDateKey); // 0=Sun..6=Sat
+  const daysSinceFriday = (weekday - 5 + 7) % 7;
+  const start = addDaysToDateKey(anchorDateKey, -daysSinceFriday);
+  const end = addDaysToDateKey(getLocalDateKey(start), 6);
+  return {
+    startDateKey: getLocalDateKey(start),
+    endDateKey: getLocalDateKey(end),
+  };
+}
+
+export function diffDateKeysInDays(fromDateKey: string, toDateKey: string): number {
+  const a = addDaysToDateKey(fromDateKey, 0);
+  const b = addDaysToDateKey(toDateKey, 0);
+  const utcA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+  const utcB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((utcB - utcA) / 86_400_000);
+}
+
+function stableShortHash(input: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/** Deterministic ID so refreshing or syncing across devices can never create duplicate jobs for the same lesson occurrence & rule. */
+export function buildDeterministicScheduleJobId(
+  eventId: string,
+  dateKey: string,
+  ruleId: string
+): string {
+  const cleanDate = dateKey.replace(/-/g, '');
+  const hash = stableShortHash(`${eventId}::${dateKey}::${ruleId}`);
+  const safeEvt = eventId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'evt';
+  const safeRule = ruleId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10) || 'rule';
+  return `bl_sch_${safeEvt}_${cleanDate}_${safeRule}_${hash}`.slice(0, LIMITS.MAX_TASK_ID_LEN);
+}
+
+export interface ForecastedBacklogJob {
+  deterministicId: string;
+  dateKey: string;
+  eventId: string;
+  eventTitle: string;
+  subject: string;
+  ruleId: string;
+  title: string;
+  workKind?: BacklogWorkKind;
+  customWorkKind?: string;
+  priority?: BacklogPriority;
+  isBonus: boolean;
+  estimatedMinutes?: number;
+  notes?: string;
+  dueDateKey?: string;
+  stepsCount: number;
+}
+
+export interface ForecastedBatch {
+  dateKey: string;
+  eventId: string;
+  eventTitle: string;
+  subject: string;
+  jobs: ForecastedBacklogJob[];
+  totalMinutes: number;
+}
+
+export function forecastScheduledBacklogJobs(
+  events: WeeklyScheduleEvent[],
+  existingJobs: BacklogJob[],
+  fromDateKey: string,
+  toDateKey: string
+): ForecastedBacklogJob[] {
+  if (
+    !LIMITS.DATE_KEY_REGEX.test(fromDateKey) ||
+    !LIMITS.DATE_KEY_REGEX.test(toDateKey) ||
+    toDateKey < fromDateKey
+  ) {
+    return [];
+  }
+
+  const eventsWithRules = events.filter(
+    (e) => e.recurrence === 'weekly' && Array.isArray(e.backlogRules) && e.backlogRules.length > 0
+  );
+  if (eventsWithRules.length === 0) return [];
+
+  const existingIds = new Set(existingJobs.map((j) => j.id));
+  const totalDays = Math.min(365, Math.max(0, diffDateKeysInDays(fromDateKey, toDateKey)));
+  const out: ForecastedBacklogJob[] = [];
+
+  for (let offset = 0; offset <= totalDays; offset++) {
+    const dk = getLocalDateKey(addDaysToDateKey(fromDateKey, offset));
+    const weekday = getWeekdayIndexFromDateKey(dk);
+    for (const evt of eventsWithRules) {
+      if (evt.dayOfWeek !== weekday) continue;
+      if (evt.overrides?.[dk]?.cancelled) continue;
+      for (const rule of evt.backlogRules ?? []) {
+        const detId = buildDeterministicScheduleJobId(evt.id, dk, rule.id);
+        if (existingIds.has(detId)) continue;
+        const dueDateKey =
+          typeof rule.dueOffsetDays === 'number' && rule.dueOffsetDays >= 0
+            ? getLocalDateKey(addDaysToDateKey(dk, rule.dueOffsetDays))
+            : undefined;
+        const ruleStepMinutes = (rule.steps ?? []).reduce(
+          (sum, s) => sum + (typeof s.plannedMinutes === 'number' && s.plannedMinutes > 0 ? s.plannedMinutes : 0),
+          0
+        );
+        const estimatedMinutes =
+          typeof rule.estimatedMinutes === 'number' && rule.estimatedMinutes > 0
+            ? rule.estimatedMinutes
+            : ruleStepMinutes > 0
+            ? roundMinutesValue(ruleStepMinutes)
+            : undefined;
+        out.push({
+          deterministicId: detId,
+          dateKey: dk,
+          eventId: evt.id,
+          eventTitle: evt.title,
+          subject: normalizeSubject(evt.subject),
+          ruleId: rule.id,
+          title: rule.title,
+          workKind: sanitizeBacklogWorkKind(rule.workKind),
+          customWorkKind: rule.customWorkKind,
+          priority: sanitizeBacklogPriority(rule.priority),
+          isBonus: Boolean(rule.isBonus || rule.priority === 'bonus'),
+          estimatedMinutes,
+          notes: rule.notes,
+          dueDateKey,
+          stepsCount: rule.steps?.length ?? 0,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export function groupForecastsIntoBatches(
+  forecasts: ForecastedBacklogJob[]
+): ForecastedBatch[] {
+  const map = new Map<string, ForecastedBatch>();
+  for (const f of forecasts) {
+    const key = `${f.dateKey}::${f.eventId}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.jobs.push(f);
+      existing.totalMinutes = roundMinutesValue(
+        existing.totalMinutes + (f.estimatedMinutes ?? 0)
+      );
+    } else {
+      map.set(key, {
+        dateKey: f.dateKey,
+        eventId: f.eventId,
+        eventTitle: f.eventTitle,
+        subject: f.subject,
+        jobs: [f],
+        totalMinutes: roundMinutesValue(f.estimatedMinutes ?? 0),
+      });
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+    return a.subject.localeCompare(b.subject);
+  });
+}
+
+/**
+ * Generates real BacklogJob entries ONLY for lessons whose scheduled date equals activeDateKey
+ * (never generating future dates prematurely) and never duplicating existing deterministic IDs.
+ */
+export function materializeDueScheduledBacklogJobs(
+  events: WeeklyScheduleEvent[],
+  existingJobs: BacklogJob[],
+  activeDateKey: string,
+  nowMs: number = Date.now()
+): BacklogJob[] {
+  if (!LIMITS.DATE_KEY_REGEX.test(activeDateKey)) return [];
+  const eventsWithRules = events.filter(
+    (e) => e.recurrence === 'weekly' && Array.isArray(e.backlogRules) && e.backlogRules.length > 0
+  );
+  if (eventsWithRules.length === 0) return [];
+
+  const existingIds = new Set(existingJobs.map((j) => j.id));
+  const weekday = getWeekdayIndexFromDateKey(activeDateKey);
+  let nextOrder = existingJobs.reduce((m, j) => Math.max(m, j.order), -1) + 1;
+  const created: BacklogJob[] = [];
+
+  for (const evt of eventsWithRules) {
+    if (evt.dayOfWeek !== weekday) continue;
+    if (evt.overrides?.[activeDateKey]?.cancelled) continue;
+    for (const rule of evt.backlogRules ?? []) {
+      const detId = buildDeterministicScheduleJobId(evt.id, activeDateKey, rule.id);
+      if (existingIds.has(detId)) continue;
+      existingIds.add(detId);
+
+      const steps: BacklogStep[] = (rule.steps ?? []).map((s, idx) => {
+        const st: BacklogStep = {
+          id: `${detId}_s${idx + 1}`.slice(0, LIMITS.MAX_TASK_ID_LEN),
+          title: s.title,
+          source: 'custom',
+          completed: false,
+          isBonus: Boolean(s.isBonus),
+          order: idx,
+        };
+        if (typeof s.plannedMinutes === 'number' && s.plannedMinutes > 0) {
+          st.plannedMinutes = s.plannedMinutes;
+        }
+        return st;
+      });
+
+      const dueDateKey =
+        typeof rule.dueOffsetDays === 'number' && rule.dueOffsetDays >= 0
+          ? getLocalDateKey(addDaysToDateKey(activeDateKey, rule.dueOffsetDays))
+          : undefined;
+
+      const job: BacklogJob = {
+        id: detId,
+        subject: normalizeSubject(evt.subject),
+        lessonNumber: '',
+        title: rule.title,
+        status: 'backlog',
+        steps,
+        order: nextOrder++,
+        linkedStudyDates: [],
+        sourceScheduleEventId: evt.id,
+        sourceScheduleDateKey: activeDateKey,
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      };
+
+      const wk = sanitizeBacklogWorkKind(rule.workKind);
+      if (wk) job.workKind = wk;
+      if (rule.customWorkKind) job.customWorkKind = rule.customWorkKind;
+      const prio = sanitizeBacklogPriority(rule.priority);
+      if (prio) job.priority = prio;
+      if (rule.isBonus || rule.priority === 'bonus') job.isBonus = true;
+      if (typeof rule.estimatedMinutes === 'number' && rule.estimatedMinutes > 0) {
+        job.estimatedMinutes = rule.estimatedMinutes;
+      }
+      if (rule.notes) job.notes = rule.notes;
+      if (dueDateKey) job.targetDateKey = dueDateKey;
+
+      created.push(job);
+    }
+  }
+
+  return created;
+}
+
+export interface BacklogPaceMilestone {
+  dateKey: string;
+  label: string;
+  incomingCount: number;
+  finishBeforeCount: number;
+  isFinal?: boolean;
+}
+
+export interface BacklogPacePlan {
+  openCount: number;
+  incomingCount: number;
+  totalProjectedCount: number;
+  bonusExcludedOpenCount: number;
+  bonusExcludedIncomingCount: number;
+  daysAvailable: number;
+  jobsPerDay: number;
+  totalEstimatedMinutes: number;
+  minutesPerDay: number;
+  unknownEstimateCount: number;
+  milestones: BacklogPaceMilestone[];
+  incomingForecasts: ForecastedBacklogJob[];
+}
+
+export function computeBacklogPacePlan(
+  jobs: BacklogJob[],
+  events: WeeklyScheduleEvent[],
+  activeDateKey: string,
+  targetDateKey: string,
+  options?: { includeBonus?: boolean }
+): BacklogPacePlan {
+  const includeBonus = Boolean(options?.includeBonus);
+  const effectiveTarget =
+    LIMITS.DATE_KEY_REGEX.test(targetDateKey) && targetDateKey >= activeDateKey
+      ? targetDateKey
+      : activeDateKey;
+
+  const daysAvailable = Math.max(1, diffDateKeysInDays(activeDateKey, effectiveTarget) + 1);
+
+  const allOpen = jobs.filter((j) => j.status === 'backlog' || j.status === 'in-progress');
+  let bonusExcludedOpenCount = 0;
+  const openJobs = allOpen.filter((j) => {
+    if (!includeBonus && isBacklogJobBonus(j)) {
+      bonusExcludedOpenCount += 1;
+      return false;
+    }
+    return true;
+  });
+
+  const allIncoming = forecastScheduledBacklogJobs(events, jobs, activeDateKey, effectiveTarget);
+  let bonusExcludedIncomingCount = 0;
+  const incomingForecasts = allIncoming.filter((f) => {
+    if (!includeBonus && f.isBonus) {
+      bonusExcludedIncomingCount += 1;
+      return false;
+    }
+    return true;
+  });
+
+  const openCount = openJobs.length;
+  const incomingCount = incomingForecasts.length;
+  const totalProjectedCount = openCount + incomingCount;
+  const jobsPerDay = Math.round((totalProjectedCount / daysAvailable) * 10) / 10;
+
+  let totalEstimatedMinutes = 0;
+  let unknownEstimateCount = 0;
+
+  for (const j of openJobs) {
+    const est = resolveBacklogJobEstimateMinutes(j);
+    if (est !== undefined && est > 0) totalEstimatedMinutes += est;
+    else unknownEstimateCount += 1;
+  }
+  for (const f of incomingForecasts) {
+    if (f.estimatedMinutes !== undefined && f.estimatedMinutes > 0) {
+      totalEstimatedMinutes += f.estimatedMinutes;
+    } else {
+      unknownEstimateCount += 1;
+    }
+  }
+  totalEstimatedMinutes = roundMinutesValue(totalEstimatedMinutes);
+  const minutesPerDay = roundMinutesValue(totalEstimatedMinutes / daysAvailable);
+
+  const milestones: BacklogPaceMilestone[] = [];
+  const batchesByDate = new Map<string, { count: number; subjects: Set<string> }>();
+  for (const f of incomingForecasts) {
+    if (f.dateKey === activeDateKey) continue;
+    const entry = batchesByDate.get(f.dateKey) ?? { count: 0, subjects: new Set<string>() };
+    entry.count += 1;
+    entry.subjects.add(f.subject);
+    batchesByDate.set(f.dateKey, entry);
+  }
+
+  const sortedBatchDates = Array.from(batchesByDate.keys()).sort();
+  let availablePool = openCount;
+  for (const dk of sortedBatchDates) {
+    const batch = batchesByDate.get(dk)!;
+    const daysBeforeBatch = Math.max(1, diffDateKeysInDays(activeDateKey, dk));
+    const targetByThen = Math.min(
+      totalProjectedCount,
+      Math.max(0, Math.round(daysBeforeBatch * (totalProjectedCount / daysAvailable)))
+    );
+    const subjLabel = Array.from(batch.subjects).slice(0, 2).join(', ');
+    milestones.push({
+      dateKey: dk,
+      label: `${subjLabel} (+${batch.count})`,
+      incomingCount: batch.count,
+      finishBeforeCount: Math.min(totalProjectedCount, Math.max(targetByThen, 0)),
+    });
+    availablePool += batch.count;
+  }
+
+  if (totalProjectedCount > 0 || milestones.length === 0) {
+    milestones.push({
+      dateKey: effectiveTarget,
+      label: 'All backlog clear',
+      incomingCount: 0,
+      finishBeforeCount: Math.max(totalProjectedCount, availablePool - incomingCount + incomingCount),
+      isFinal: true,
+    });
+  }
+
+  return {
+    openCount,
+    incomingCount,
+    totalProjectedCount,
+    bonusExcludedOpenCount,
+    bonusExcludedIncomingCount,
+    daysAvailable,
+    jobsPerDay,
+    totalEstimatedMinutes,
+    minutesPerDay,
+    unknownEstimateCount,
+    milestones,
+    incomingForecasts,
+  };
+}
+
+/**
+ * Mirrors late Backlog edits (title, subject, bonus flag, estimate, and added/renamed steps)
+ * onto an already-linked Study Plan task without resetting timers, actual minutes, or progress.
+ */
+export function syncStudyTaskFromBacklogJob(
+  task: StudyTask,
+  job: BacklogJob
+): StudyTask {
+  const next: StudyTask = {
+    ...task,
+    title: getBacklogJobDisplayTitle(job),
+    subject: normalizeSubject(job.subject),
+  };
+
+  if (isBacklogJobBonus(job)) {
+    next.isBonus = true;
+  } else {
+    delete next.isBonus;
+  }
+
+  const est = resolveBacklogJobEstimateMinutes(job);
+  if (est !== undefined && est > 0) {
+    next.plannedMinutes = est;
+  }
+
+  const existingSubs = task.subtasks ?? [];
+  const existingByStepId = new Map<string, StudySubtask>();
+  for (const sub of existingSubs) {
+    if (sub.backlogStepId) existingByStepId.set(sub.backlogStepId, sub);
+  }
+
+  const syncedSteps: StudySubtask[] = job.steps.map((step) => {
+    const prev = existingByStepId.get(step.id);
+    if (prev) {
+      const updatedSub: StudySubtask = {
+        ...prev,
+        title: step.title,
+      };
+      if (step.isBonus) updatedSub.isBonus = true;
+      else delete updatedSub.isBonus;
+      if (step.plannedMinutes !== undefined) updatedSub.plannedMinutes = step.plannedMinutes;
+      return updatedSub;
+    }
+    const createdSub: StudySubtask = {
+      id: `sub_${step.id}_${Math.random().toString(36).slice(2, 6)}`,
+      title: step.title,
+      completed: step.completed,
+      backlogStepId: step.id,
+    };
+    if (step.isBonus) createdSub.isBonus = true;
+    if (step.plannedMinutes !== undefined) createdSub.plannedMinutes = step.plannedMinutes;
+    return createdSub;
+  });
+
+  // Preserve any custom ad-hoc subtasks created directly on Today (without backlogStepId)
+  const adHocSubs = existingSubs.filter((s) => !s.backlogStepId);
+  if (job.steps.length > 0 || adHocSubs.length > 0) {
+    next.subtasks = [...syncedSteps, ...adHocSubs];
+  }
+
+  return next;
 }

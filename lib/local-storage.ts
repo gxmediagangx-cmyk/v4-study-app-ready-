@@ -474,11 +474,17 @@ export function clearLocalBacklogCopy(): void {
 export interface BacklogPreferences {
   autoLoadScheduledBacklog: boolean;
   unlinkBacklogOnTaskDelete: boolean;
+  paceTargetDateKey?: string;
+  paceIncludeBonus?: boolean;
+  customWorkKinds?: string[];
 }
 
 export const DEFAULT_BACKLOG_PREFERENCES: BacklogPreferences = {
   autoLoadScheduledBacklog: true,
   unlinkBacklogOnTaskDelete: true,
+  paceTargetDateKey: '',
+  paceIncludeBonus: false,
+  customWorkKinds: [],
 };
 
 export function loadLocalBacklogPreferences(): BacklogPreferences {
@@ -492,6 +498,20 @@ export function loadLocalBacklogPreferences(): BacklogPreferences {
     if (!parsed || typeof parsed !== 'object') {
       return { ...DEFAULT_BACKLOG_PREFERENCES };
     }
+    const paceTargetDateKey =
+      typeof parsed.paceTargetDateKey === 'string' &&
+      /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(parsed.paceTargetDateKey.trim())
+        ? parsed.paceTargetDateKey.trim()
+        : '';
+    const customWorkKinds = Array.isArray(parsed.customWorkKinds)
+      ? Array.from(
+          new Set(
+            parsed.customWorkKinds
+              .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+              .map((k) => k.trim().slice(0, 48))
+          )
+        ).slice(0, 40)
+      : [];
     return {
       autoLoadScheduledBacklog:
         typeof parsed.autoLoadScheduledBacklog === 'boolean'
@@ -501,6 +521,9 @@ export function loadLocalBacklogPreferences(): BacklogPreferences {
         typeof parsed.unlinkBacklogOnTaskDelete === 'boolean'
           ? parsed.unlinkBacklogOnTaskDelete
           : true,
+      paceTargetDateKey,
+      paceIncludeBonus: Boolean(parsed.paceIncludeBonus),
+      customWorkKinds,
     };
   } catch {
     return { ...DEFAULT_BACKLOG_PREFERENCES };

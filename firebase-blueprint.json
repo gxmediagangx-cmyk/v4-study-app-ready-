@@ -64,7 +64,7 @@
         },
         "backlogPrefs": {
           "type": "object",
-          "description": "Optional Backlog & Study Plan linking toggles (autoLoadScheduledBacklog, unlinkBacklogOnTaskDelete)."
+          "description": "Optional Backlog & Study Plan preferences (autoLoadScheduledBacklog, unlinkBacklogOnTaskDelete, paceTargetDateKey, paceIncludeBonus, customWorkKinds)."
         },
         "backlogSubjects": {
           "type": "object",
@@ -394,6 +394,10 @@
         "overrides": {
           "type": "object",
           "description": "Optional map of up to 60 YYYY-MM-DD per-date exceptions (cancelled bool or single-date startTime/endTime overrides) for repeating weekly lessons."
+        },
+        "backlogRules": {
+          "type": "array",
+          "description": "Optional list of up to 20 configured Backlog job rules auto-generated when this recurring lesson arrives."
         },
         "createdAt": {
           "type": "string",
@@ -740,6 +744,22 @@
         "estimatedMinutes": {
           "type": "number",
           "description": "Optional manual focused-minute estimate (0 = unknown)."
+        },
+        "isBonus": {
+          "type": "boolean",
+          "description": "Optional independent bonus flag separate from job type and priority."
+        },
+        "customWorkKind": {
+          "type": "string",
+          "description": "Optional user-defined job type label when workKind is 'custom'."
+        },
+        "sourceScheduleEventId": {
+          "type": "string",
+          "description": "Optional Calendar lesson ID that auto-generated this job."
+        },
+        "sourceScheduleDateKey": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD occurrence date when this job was auto-generated."
         },
         "sourceNote": {
           "type": "string",

@@ -15,10 +15,12 @@ import type {
 import type { CodexStorageProbe } from '@/hooks/useCodexBridge';
 import type { LocalCodexPairing } from '@/lib/local-storage';
 import { CodexConnectCard } from './CodexConnectCard';
+import { SettingsGuidelinesCard } from './FeatureGuideTip';
 import { FocusTimeInsightsCard } from './FocusTimeInsightsCard';
 import { MissionsInsightsCard } from './MissionsInsightsCard';
 import { ProgressChart } from './ProgressChart';
 import { PWAInstallButton } from './PWAControls';
+import { SocialConnectionsInsightsCard } from './SocialConnectionsInsightsCard';
 import { TemplatesManagerPanel } from './TemplateBoardModal';
 import { ThemeStudioPanel, ThemeToggle, TypographyControlsPanel } from './ThemeToggle';
 
@@ -39,7 +41,7 @@ export function WorkspaceProgressView({
   missionHistory = [],
   stopwatchLogs = [],
 }: WorkspaceProgressViewProps) {
-  const [insightsSection, setInsightsSection] = useState<'overview' | 'missions'>('overview');
+  const [insightsSection, setInsightsSection] = useState<'overview' | 'friends' | 'missions'>('overview');
 
   return (
     <div className="space-y-5">
@@ -64,6 +66,19 @@ export function WorkspaceProgressView({
         <button
           type="button"
           role="tab"
+          aria-selected={insightsSection === 'friends'}
+          onClick={() => setInsightsSection('friends')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            insightsSection === 'friends'
+              ? 'bg-pink-600 text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#151B30]'
+          }`}
+        >
+          Friends
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={insightsSection === 'missions'}
           onClick={() => setInsightsSection('missions')}
           className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
@@ -82,6 +97,8 @@ export function WorkspaceProgressView({
           history={missionHistory}
           todayDateKey={dailyState.dateKey}
         />
+      ) : insightsSection === 'friends' ? (
+        <SocialConnectionsInsightsCard records={records} dailyState={dailyState} />
       ) : (
         <>
           <section aria-label="Long-term averages" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -422,6 +439,8 @@ export function WorkspaceSettingsView({
           </div>
         </section>
       )}
+
+      <SettingsGuidelinesCard />
 
       <CodexConnectCard
         pairing={codexPairing}

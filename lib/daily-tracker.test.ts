@@ -6,6 +6,12 @@ import {
   archiveAndResetDay,
   buildSubtasksFromTemplate,
   computeAchievements,
+  computeBacklogPacePlan,
+  forecastScheduledBacklogJobs,
+  getBacklogWorkKindLabel,
+  getFridayToThursdayWeekBounds,
+  materializeDueScheduledBacklogJobs,
+  sanitizeBacklogJob,
   computeDaySummary,
   computeRecordStudyBasePct,
   computeRecordStudyProgressPct,
@@ -386,11 +392,11 @@ test('computeAchievements and computeVsYesterdayDelta reflect 32 milestones and 
   ];
 
   const achievements = computeAchievements(records, today);
-  assert.equal(achievements.length, 32);
+  assert.equal(achievements.length, 38);
   const petIds = new Set(achievements.map((a) => a.rewardAvatar.id));
-  assert.equal(petIds.size, 32);
+  assert.equal(petIds.size, 38);
   const achIds = new Set(achievements.map((a) => a.id));
-  assert.equal(achIds.size, 32);
+  assert.equal(achIds.size, 38);
 
   const byId = Object.fromEntries(achievements.map((a) => [a.id, a]));
   assert.equal(byId.first_step.unlocked, true);
@@ -2619,7 +2625,7 @@ test('Multi-day prior logged minutes do not inflate session focus ratio above li
     subject: 'Mathematics',
     subtasks: [
       { id: 's1', title: 'watch explanation lesson', completed: true, actualMinutes: 114 },
-      { id: 's2', title: 'study elmoaser', completed: false, targetMinutes: 35 },
+      { id: 's2', title: 'study elmoaser', completed: false, plannedMinutes: 35 },
     ],
   };
   lesson5 = startStudyTaskTimer(lesson5, t0);
@@ -2725,7 +2731,7 @@ test('Start New Day resets carried-over watches, Reset Watch auto-flushes active
         id: 'log_3',
         dateKey: '2026-12-14',
         recordedAtMs: t0 + 40 * 60_000,
-        action: 'finish',
+        action: 'finish-task',
         taskId: 't_math',
         taskTitle: 'Calculus Ch1',
         subject: 'Mathematics',
@@ -2736,7 +2742,7 @@ test('Start New Day resets carried-over watches, Reset Watch auto-flushes active
         id: 'log_other_day',
         dateKey: '2026-12-13',
         recordedAtMs: t0 - 86_400_000,
-        action: 'finish',
+        action: 'finish-task',
         taskId: 't_old',
         taskTitle: 'Old Task',
         subject: 'Physics',
@@ -2853,6 +2859,137 @@ test('adjustTaskFocusForManualMinutesDelta adds forgotten minutes to live/finish
   const finSnap = computeStudyTaskTimings(finishedEdited, t0 + 40 * 60_000);
   assert.equal(finSnap.focusedSec, 3600);
   assert.ok(finSnap.elapsedSec >= finSnap.focusedSec);
+});
+
+test('Backlog Pace Calculator, Friday-Thursday week bounds, Calendar lesson forecasting, duplicate-safe generation, and custom job types', () => {
+  // 1) Friday-Thursday week bounds for Tue 2026-12-15 -> Fri 2026-12-11 .. Thu 2026-12-17
+  const tueBounds = getFridayToThursdayWeekBounds('2026-12-15');
+  assert.equal(tueBounds.startDateKey, '2026-12-11');
+  assert.equal(tueBounds.endDateKey, '2026-12-17');
+
+  // Friday starts its own week
+  const friBounds = getFridayToThursdayWeekBounds('2026-12-18');
+  assert.equal(friBounds.startDateKey, '2026-12-18');
+  assert.equal(friBounds.endDateKey, '2026-12-24');
+
+  // 2) Recurring Chemistry lesson on Fridays (dayOfWeek = 5) generates 2 separate jobs (1 regular + 1 bonus)
+  const chemLesson = sanitizeScheduleEvent({
+    id: 'evt_chem_fri',
+    title: 'Chemistry Weekly Lesson',
+    subject: 'Chemistry',
+    recurrence: 'weekly',
+    dayOfWeek: 5, // Friday
+    startTime: '18:00',
+    priority: 'high',
+    backlogRules: [
+      {
+        id: 'r_watch',
+        title: 'Watch & summarize lesson',
+        workKind: 'new-lesson',
+        estimatedMinutes: 60,
+        steps: [{ id: 'st1', title: 'Watch lecture' }],
+      },
+      {
+        id: 'r_extra',
+        title: 'Hard bonus sheet',
+        workKind: 'custom',
+        customWorkKind: 'Challenge',
+        isBonus: true,
+        estimatedMinutes: 30,
+      },
+    ],
+  });
+  assert.ok(chemLesson);
+  assert.equal(chemLesson.backlogRules?.length, 2);
+
+  // 3) Forecasting skips cancelled single-week occurrence
+  const cancelledFri = {
+    ...chemLesson,
+    overrides: { '2026-12-18': { cancelled: true } },
+  };
+  const forecastsWithCancel = forecastScheduledBacklogJobs(
+    [cancelledFri],
+    [],
+    '2026-12-15',
+    '2026-12-25'
+  );
+  // Only Dec 25 remains (Dec 18 was cancelled)
+  assert.equal(forecastsWithCancel.length, 2);
+  assert.ok(forecastsWithCancel.every((f) => f.dateKey === '2026-12-25'));
+
+  // 4) materializeDueScheduledBacklogJobs does NOT generate future dates prematurely
+  const premature = materializeDueScheduledBacklogJobs([chemLesson], [], '2026-12-15');
+  assert.equal(premature.length, 0);
+
+  // On arrival Friday Dec 18, generates both jobs with blank due dates by default
+  const generated = materializeDueScheduledBacklogJobs([chemLesson], [], '2026-12-18', 1000);
+  assert.equal(generated.length, 2);
+  assert.equal(generated[0].targetDateKey, undefined);
+  assert.equal(generated[1].isBonus, true);
+  assert.equal(getBacklogWorkKindLabel(generated[1].workKind, generated[1].customWorkKind), 'Challenge');
+
+  // Calling again (refresh/sync) produces ZERO duplicates
+  const duplicateCheck = materializeDueScheduledBacklogJobs([chemLesson], generated, '2026-12-18', 2000);
+  assert.equal(duplicateCheck.length, 0);
+
+  // 5) Pace Calculator counts current open + future incoming, excludes bonus by default, and replaces forecasts once materialized
+  const baseOpen = Array.from({ length: 5 }, (_, idx) =>
+    sanitizeBacklogJob({
+      id: `open_${idx}`,
+      subject: 'Physics',
+      title: `Open task ${idx + 1}`,
+      status: 'backlog',
+      estimatedMinutes: 60,
+      steps: [],
+    })!
+  );
+  const bonusOpen = sanitizeBacklogJob({
+    id: 'open_bonus',
+    subject: 'English',
+    title: 'Optional novel chapter',
+    status: 'backlog',
+    isBonus: true,
+    estimatedMinutes: 45,
+    steps: [],
+  })!;
+
+  const planExcl = computeBacklogPacePlan(
+    [...baseOpen, bonusOpen],
+    [chemLesson],
+    '2026-12-15',
+    '2026-12-24', // 10 days inclusive (includes Fri Dec 18)
+    { includeBonus: false }
+  );
+  assert.equal(planExcl.openCount, 5);
+  assert.equal(planExcl.incomingCount, 1); // only non-bonus rule on Dec 18
+  assert.equal(planExcl.totalProjectedCount, 6);
+  assert.equal(planExcl.bonusExcludedOpenCount, 1);
+  assert.equal(planExcl.bonusExcludedIncomingCount, 1);
+  assert.equal(planExcl.daysAvailable, 10);
+  assert.equal(planExcl.jobsPerDay, 0.6);
+  assert.ok(planExcl.milestones.some((m) => m.dateKey === '2026-12-18'));
+
+  const planIncl = computeBacklogPacePlan(
+    [...baseOpen, bonusOpen],
+    [chemLesson],
+    '2026-12-15',
+    '2026-12-24',
+    { includeBonus: true }
+  );
+  assert.equal(planIncl.openCount, 6);
+  assert.equal(planIncl.incomingCount, 2);
+  assert.equal(planIncl.totalProjectedCount, 8);
+
+  // After Friday Dec 18 materializes, Dec 18 is NOT double-counted in incoming
+  const planAfterArrival = computeBacklogPacePlan(
+    [...baseOpen, ...generated],
+    [chemLesson],
+    '2026-12-18',
+    '2026-12-24',
+    { includeBonus: false }
+  );
+  assert.equal(planAfterArrival.openCount, 6); // 5 Physics + 1 arrived Chemistry regular
+  assert.equal(planAfterArrival.incomingCount, 0); // no double-counting Dec 18
 });
 
 

@@ -52,11 +52,13 @@ import {
   type ScheduleCalendarLayer,
   type SchedulePriority,
   type SchedulePriorityFilter,
+  type ScheduleBacklogJobRule,
   type ScheduleRecurrence,
   type StudyTask,
   type WeeklyScheduleDateOverride,
   type WeeklyScheduleEvent,
 } from '@/lib/daily-tracker';
+import { ScheduleBacklogRulesEditor } from './ScheduleBacklogRulesEditor';
 
 interface WeeklyCalendarProps {
   events: WeeklyScheduleEvent[];
@@ -78,6 +80,8 @@ interface WeeklyCalendarProps {
   onSendToStudyPlan?: (event: WeeklyScheduleEvent) => void;
   onSendToOtherStuff?: (event: ResolvedScheduleOccurrence | WeeklyScheduleEvent) => void;
   onOpenFullCalendar?: () => void;
+  customWorkKinds?: string[];
+  onAddCustomWorkKind?: (label: string) => void;
 }
 
 type CalendarViewMode = 'week' | 'month';
@@ -217,6 +221,8 @@ export function WeeklyCalendar({
   onSendToStudyPlan,
   onSendToOtherStuff,
   onOpenFullCalendar,
+  customWorkKinds = [],
+  onAddCustomWorkKind,
 }: WeeklyCalendarProps) {
   const [calendarLayer, setCalendarLayer] = useState<ScheduleCalendarLayer>(() => readStoredLayer());
   const [priorityFilter, setPriorityFilter] = useState<SchedulePriorityFilter>('all');
@@ -245,6 +251,7 @@ export function WeeklyCalendar({
   const [endTime, setEndTime] = useState('');
   const [priority, setPriority] = useState<SchedulePriority>('high');
   const [note, setNote] = useState('');
+  const [backlogRules, setBacklogRules] = useState<ScheduleBacklogJobRule[]>([]);
   const [formError, setFormError] = useState('');
 
   // Keep Up Next time clock synced every minute on the client
@@ -440,6 +447,7 @@ export function WeeklyCalendar({
     setEndTime('');
     setPriority(resolvedRecurrence === 'once' ? 'high' : 'medium');
     setNote('');
+    setBacklogRules([]);
     setFormError('');
     setModalOpen(true);
   };
@@ -471,6 +479,7 @@ export function WeeklyCalendar({
     );
     setPriority(master.priority);
     setNote(master.note || '');
+    setBacklogRules(master.backlogRules ? [...master.backlogRules] : []);
     setFormError('');
     setModalOpen(true);
   };
@@ -543,6 +552,10 @@ export function WeeklyCalendar({
         priority,
         note: note.trim() || undefined,
         overrides: recurrence === 'weekly' ? editingMasterEvent?.overrides : undefined,
+        backlogRules:
+          recurrence === 'weekly'
+            ? backlogRules.filter((r) => r.title.trim().length > 0)
+            : undefined,
       },
       editingId ?? undefined
     );
@@ -1202,6 +1215,15 @@ export function WeeklyCalendar({
                     className="w-full px-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#12172B] border border-slate-200 dark:border-[#242B45] rounded-lg focus:outline-none focus:border-violet-500"
                   />
                 </div>
+              )}
+
+              {recurrence === 'weekly' && editScope === 'series' && (
+                <ScheduleBacklogRulesEditor
+                  rules={backlogRules}
+                  onChange={setBacklogRules}
+                  customWorkKinds={customWorkKinds}
+                  onAddCustomWorkKind={onAddCustomWorkKind}
+                />
               )}
 
               {formError && <p className="text-xs font-medium text-rose-500">{formError}</p>}

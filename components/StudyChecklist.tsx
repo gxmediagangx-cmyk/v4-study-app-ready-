@@ -504,56 +504,73 @@ export function StudyChecklist({
                 <button
                   type="button"
                   onClick={() => toggleSubjectCollapse(subject)}
-                  className="w-full flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-[#1A2036] text-left group"
+                  className="w-full flex flex-col gap-1 pb-2 border-b border-slate-100 dark:border-[#1A2036] text-left group"
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <SubjectIcon className={`w-4 h-4 shrink-0 ${subjectColor}`} aria-hidden="true" />
-                    <span className="font-display text-xs font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
-                      {subject}
+                  <span className="w-full flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <SubjectIcon className={`w-4 h-4 shrink-0 ${subjectColor}`} aria-hidden="true" />
+                      <span className="font-display text-xs font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300 truncate">
+                        {subject}
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-2 font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                      <span
+                        className={`font-semibold ${
+                          subjPct >= 100
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : subjPct > 0
+                            ? 'text-violet-600 dark:text-violet-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {subjPct}%
+                      </span>
+                      <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                        ·
+                      </span>
+                      <span>
+                        {subjDone}/{subjectTasks.length}
+                      </span>
+                      {isCollapsed ? (
+                        <ChevronRight className="w-3.5 h-3.5 ml-0.5" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 ml-0.5" aria-hidden="true" />
+                      )}
                     </span>
                   </span>
-                  <span className="inline-flex flex-wrap items-center gap-2 font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    {subjTime && (subjTime.focusedSec > 0 || subjTime.elapsedSec > 0) && (
-                      <span
-                        data-testid={`subject-time-totals-${subject}`}
-                        className="text-[11px] text-emerald-700 dark:text-emerald-400"
-                      >
-                        {formatSavedStudyDuration(subjTime.focusedSec)} focused
-                        {subjTime.elapsedSec > 0
-                          ? ` · ${formatSavedStudyDuration(subjTime.elapsedSec)} elapsed`
-                          : ''}
-                      </span>
-                    )}
-                    {subjSubStats.total > 0 && (
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {subjSubStats.completed}/{subjSubStats.activeTotal} steps
-                        {subjSubStats.skipped > 0 && (
-                          <span className="text-amber-600 dark:text-amber-400">
-                            {' '}({subjSubStats.skipped} skip)
+                  {((subjTime && (subjTime.focusedSec > 0 || subjTime.elapsedSec > 0)) ||
+                    subjSubStats.total > 0) && (
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {subjTime && (subjTime.focusedSec > 0 || subjTime.elapsedSec > 0) && (
+                        <span
+                          data-testid={`subject-time-totals-${subject}`}
+                          className="text-emerald-700 dark:text-emerald-400"
+                        >
+                          {formatSavedStudyDuration(subjTime.focusedSec)} focused
+                          {subjTime.elapsedSec > 0
+                            ? ` · ${formatSavedStudyDuration(subjTime.elapsedSec)} elapsed`
+                            : ''}
+                        </span>
+                      )}
+                      {subjTime &&
+                        (subjTime.focusedSec > 0 || subjTime.elapsedSec > 0) &&
+                        subjSubStats.total > 0 && (
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                            ·
                           </span>
                         )}
-                      </span>
-                    )}
-                    <span
-                      className={`font-semibold ${
-                        subjPct >= 100
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : subjPct > 0
-                          ? 'text-violet-600 dark:text-violet-400'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {subjPct}%
+                      {subjSubStats.total > 0 && (
+                        <span>
+                          {subjSubStats.completed}/{subjSubStats.activeTotal} steps
+                          {subjSubStats.skipped > 0 && (
+                            <span className="text-amber-600 dark:text-amber-400">
+                              {' '}· {subjSubStats.skipped} skipped
+                            </span>
+                          )}
+                        </span>
+                      )}
                     </span>
-                    <span>
-                      ({subjDone}/{subjectTasks.length})
-                    </span>
-                    {isCollapsed ? (
-                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                    )}
-                  </span>
+                  )}
                 </button>
 
                 {!isCollapsed && (
@@ -629,14 +646,14 @@ export function StudyChecklist({
                             setDraggingTask(null);
                             setDropTargetTaskId(null);
                           }}
-                          className={`rounded-lg border px-3 py-2 transition-colors ${
+                          className={`rounded-xl border px-3.5 py-3 transition-colors ${
                             isTaskDropTarget
                               ? 'bg-violet-500/10 border-violet-500'
                               : isNext
                               ? 'bg-violet-500/[0.06] dark:bg-violet-500/[0.08] border-violet-500/45'
                               : task.isBonus
                               ? 'bg-amber-500/[0.04] dark:bg-amber-500/[0.05] border-amber-500/25 hover:border-amber-500/45'
-                              : 'bg-slate-50/70 dark:bg-[#111629]/70 border-slate-100 dark:border-[#192038] hover:border-slate-200 dark:hover:border-[#283154]'
+                              : 'bg-slate-50/70 dark:bg-[#111629]/70 border-slate-200/80 dark:border-[#1E2540] hover:border-slate-300 dark:hover:border-[#2B3458]'
                           }`}
                         >
                           {isEditing ? (
@@ -725,13 +742,13 @@ export function StudyChecklist({
                                     isNext ||
                                     durationEval.label ||
                                     hasSubtasks) && (
-                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-snug">
                                       {task.backlogJobId && (
                                         <button
                                           type="button"
                                           onClick={() => onOpenBacklogJob?.(task.backlogJobId!)}
                                           title="Open linked Backlog job"
-                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-500/10 hover:bg-violet-500/20 text-violet-700 dark:text-violet-300 border border-violet-500/25 text-[10px] font-semibold uppercase tracking-wide transition-colors whitespace-nowrap"
+                                          className="inline-flex items-center gap-1 text-violet-700 dark:text-violet-300 hover:underline text-[10px] font-semibold uppercase tracking-wide transition-colors whitespace-nowrap"
                                         >
                                           <Layers className="w-2.5 h-2.5" aria-hidden="true" />
                                           <span>Backlog</span>
@@ -752,25 +769,36 @@ export function StudyChecklist({
                                           onClick={() => onDismissNextTask?.(task.id)}
                                           aria-label={`Clear Next from '${task.title}'`}
                                           title="Up Next — click if you changed your mind and don't want this Next"
-                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-500/15 hover:bg-rose-500/15 text-violet-700 dark:text-violet-300 hover:text-rose-600 dark:hover:text-rose-400 border border-violet-500/30 hover:border-rose-500/30 text-[10px] font-semibold uppercase tracking-wide transition-colors whitespace-nowrap"
+                                          className="inline-flex items-center gap-0.5 text-violet-700 dark:text-violet-300 hover:text-rose-600 dark:hover:text-rose-400 text-[10px] font-semibold uppercase tracking-wide transition-colors whitespace-nowrap"
                                         >
                                           <span>Next</span>
                                           <X className="w-2.5 h-2.5" aria-hidden="true" />
                                         </button>
                                       ) : null}
+                                      {(task.isBonus || task.backlogJobId || task.completed || isNext) &&
+                                        (durationEval.label || hasSubtasks) && (
+                                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                                            ·
+                                          </span>
+                                        )}
                                       {durationEval.label && (
                                         <span
                                           title={durationTooltip}
-                                          className={`inline-flex flex-wrap items-center gap-x-1 gap-y-0.5 px-1.5 py-0.5 rounded border font-mono text-[11px] font-medium tabular-nums max-w-full leading-snug whitespace-nowrap ${
+                                          className={`inline-flex items-center gap-1 font-mono text-[11px] font-medium tabular-nums whitespace-nowrap ${
                                             durationEval.status === 'on-time'
-                                              ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border-emerald-500/25'
+                                              ? 'text-emerald-700 dark:text-emerald-400'
                                               : durationEval.status === 'over-time'
-                                              ? 'text-amber-700 dark:text-amber-300 bg-amber-500/10 border-amber-500/25'
-                                              : 'text-slate-600 dark:text-slate-300 bg-slate-200/50 dark:bg-[#192038] border-slate-200 dark:border-[#242B45]'
+                                              ? 'text-amber-700 dark:text-amber-400'
+                                              : 'text-slate-600 dark:text-slate-300'
                                           }`}
                                         >
                                           <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
                                           <span>{durationEval.label}</span>
+                                        </span>
+                                      )}
+                                      {durationEval.label && hasSubtasks && (
+                                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                                          ·
                                         </span>
                                       )}
                                       {hasSubtasks && (
@@ -971,14 +999,14 @@ export function StudyChecklist({
                             return (
                               <div
                                 data-testid={`task-timer-${task.id}`}
-                                className={`mt-2 ml-0 sm:ml-6 flex flex-col gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
+                                className={`mt-2.5 ml-0 sm:ml-6 flex flex-col gap-2 rounded-lg px-3 py-2 text-xs ${
                                   timing.status === 'running'
-                                    ? 'bg-violet-500/[0.08] border-violet-500/35'
+                                    ? 'bg-violet-500/[0.08] border border-violet-500/25'
                                     : timing.status === 'paused'
-                                    ? 'bg-amber-500/[0.07] border-amber-500/35'
+                                    ? 'bg-amber-500/[0.07] border border-amber-500/25'
                                     : timing.status === 'finished'
-                                    ? 'bg-emerald-500/[0.07] border-emerald-500/25'
-                                    : 'bg-white/70 dark:bg-[#0B0F1A]/70 border-slate-200/75 dark:border-[#242B45]'
+                                    ? 'bg-slate-100/70 dark:bg-[#0D1324] border border-slate-200/70 dark:border-[#1E2640]'
+                                    : 'bg-white/60 dark:bg-[#0B0F1A]/50 border border-slate-200/60 dark:border-[#1B2238]'
                                 }`}
                               >
                                 <div className="flex flex-wrap items-center justify-between gap-2 w-full">
@@ -1240,7 +1268,7 @@ export function StudyChecklist({
                                           Elapsed: {formatSavedStudyDuration(sharedSession.sharedElapsedSec)}
                                         </span>
                                       </div>
-                                      <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                                      <div className="flex flex-wrap items-center gap-1 ml-auto">
                                         {!task.completed && (
                                           <>
                                             <button
@@ -1250,7 +1278,7 @@ export function StudyChecklist({
                                               }
                                               aria-label={`Continue focus session for '${task.title}'`}
                                               title="Continue this session keeping shared Elapsed and prior Focused time"
-                                              className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded transition-colors whitespace-nowrap"
+                                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded-md transition-colors whitespace-nowrap"
                                             >
                                               <Play className="w-2.5 h-2.5 text-current" aria-hidden="true" />
                                               <span>Continue</span>
@@ -1260,7 +1288,7 @@ export function StudyChecklist({
                                               onClick={() => onStartTaskTimer(task.id)}
                                               aria-label={`Start fresh timer for '${task.title}'`}
                                               title="Start a brand new focus clock from 00:00 while keeping logged minutes"
-                                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/25 rounded transition-colors whitespace-nowrap"
+                                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-violet-700 dark:text-violet-300 hover:bg-violet-500/15 rounded-md transition-colors whitespace-nowrap"
                                             >
                                               <Play className="w-2.5 h-2.5" aria-hidden="true" />
                                               <span>Start Fresh</span>
@@ -1278,9 +1306,9 @@ export function StudyChecklist({
                                               confirmAriaLabel={`Confirm reset shared watch clocks while keeping logged minutes for '${task.title}'`}
                                               title="Reset shared Elapsed & Focused watch clocks to 00:00 without deleting logged minutes or completed steps"
                                               icon="timer"
-                                              iconClassName="w-2.5 h-2.5"
+                                              iconClassName="w-3 h-3"
                                               compact
-                                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 rounded transition-colors whitespace-nowrap"
+                                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 rounded-md transition-colors whitespace-nowrap"
                                               confirmClassName="inline-flex items-center font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-md transition-colors whitespace-nowrap shrink-0 px-1.5 py-0.5 text-[10px]"
                                             />
                                             <ConfirmDeleteButton
@@ -1292,9 +1320,9 @@ export function StudyChecklist({
                                               confirmAriaLabel={`Confirm delete timer and logged time for '${task.title}'`}
                                               title="Delete Focused, splits, and logged minutes"
                                               icon="trash"
-                                              iconClassName="w-2.5 h-2.5"
+                                              iconClassName="w-3 h-3"
                                               compact
-                                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 rounded transition-colors whitespace-nowrap"
+                                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 rounded-md transition-colors whitespace-nowrap"
                                             />
                                             <ConfirmDeleteButton
                                               key={`sc-reset-fin-${task.id}`}
@@ -1305,9 +1333,9 @@ export function StudyChecklist({
                                               confirmAriaLabel={`Confirm reset everything for '${task.title}'`}
                                               title="Reset time, splits, and completion checkboxes"
                                               icon="rotate"
-                                              iconClassName="w-2.5 h-2.5"
+                                              iconClassName="w-3 h-3"
                                               compact
-                                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#13192D] hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300 border border-slate-200 dark:border-[#242B45] rounded transition-colors whitespace-nowrap"
+                                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300 rounded-md transition-colors whitespace-nowrap"
                                             />
                                           </>
                                         )}
@@ -1317,9 +1345,9 @@ export function StudyChecklist({
                                             onClick={() => onOpenStopwatch(task.id)}
                                             aria-label={`Open circular stopwatch for '${task.title}'`}
                                             title="Open circular stopwatch tab"
-                                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#13192D] hover:text-violet-600 dark:hover:text-violet-300 border border-slate-200 dark:border-[#242B45] rounded transition-colors whitespace-nowrap"
+                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-200/60 dark:bg-[#19213A] hover:text-violet-600 dark:hover:text-violet-300 rounded-md transition-colors whitespace-nowrap"
                                           >
-                                            <Timer className="w-2.5 h-2.5" aria-hidden="true" />
+                                            <Timer className="w-3 h-3" aria-hidden="true" />
                                             <span>Watch</span>
                                           </button>
                                         )}
@@ -1503,7 +1531,7 @@ export function StudyChecklist({
 
                           {hasSubtasks && activeSubtasks.length > 0 && !isEditing && (
                             <div
-                              className="mt-1.5 h-1 w-full bg-slate-200/70 dark:bg-[#1A213A] rounded-full overflow-hidden"
+                              className="mt-2.5 ml-0 sm:ml-6 h-1 bg-slate-200/70 dark:bg-[#1A213A] rounded-full overflow-hidden"
                               aria-hidden="true"
                             >
                               <div
@@ -1524,32 +1552,37 @@ export function StudyChecklist({
 
                           {/* Expandable Subtasks Area */}
                           {isSubtasksOpen && !isEditing && (
-                            <div className="mt-2.5 ml-4 sm:ml-6 pl-3 border-l border-slate-200 dark:border-[#252E4E] space-y-2">
-                              <div className="space-y-1 pb-1.5 border-b border-slate-200/70 dark:border-[#1E2540]">
-                                <div className="flex items-center justify-between gap-2">
+                            <div className="mt-3 ml-0 sm:ml-6 pl-3 border-l-2 border-slate-200/80 dark:border-white/[0.09] space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-200/60 dark:border-white/[0.07]">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
                                   <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                                     Subtasks{subtasks.length > 0 ? ` (${subtasks.length})` : ''}
                                   </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => closeTaskSubtasks(task.id)}
-                                    aria-label={`Close subtasks for '${task.title}'`}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-[#0B0F1A] hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-[#242B45] rounded-md transition-colors shrink-0"
-                                  >
-                                    <X className="w-3 h-3" aria-hidden="true" />
-                                    <span>Close</span>
-                                  </button>
+                                  {(resolvedDur.plannedFromSubtasks || resolvedDur.actualFromSubtasks) && (
+                                    <>
+                                      <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                                        ·
+                                      </span>
+                                      <span className="font-mono text-[11px] font-medium text-emerald-600/90 dark:text-emerald-400/90 tabular-nums whitespace-nowrap">
+                                        Total:{' '}
+                                        {resolvedDur.plannedMinutes && resolvedDur.actualMinutes
+                                          ? `${resolvedDur.actualMinutes}m spent · ${resolvedDur.plannedMinutes}m goal`
+                                          : resolvedDur.plannedMinutes
+                                          ? `${resolvedDur.plannedMinutes}m goal`
+                                          : `${resolvedDur.actualMinutes}m spent`}
+                                      </span>
+                                    </>
+                                  )}
                                 </div>
-                                {(resolvedDur.plannedFromSubtasks || resolvedDur.actualFromSubtasks) && (
-                                  <p className="font-mono text-[11px] font-medium text-emerald-600 dark:text-emerald-400 tabular-nums">
-                                    Total:{' '}
-                                    {resolvedDur.plannedMinutes && resolvedDur.actualMinutes
-                                      ? `${resolvedDur.actualMinutes}m spent · ${resolvedDur.plannedMinutes}m goal`
-                                      : resolvedDur.plannedMinutes
-                                      ? `${resolvedDur.plannedMinutes}m goal`
-                                      : `${resolvedDur.actualMinutes}m spent`}
-                                  </p>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => closeTaskSubtasks(task.id)}
+                                  aria-label={`Close subtasks for '${task.title}'`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 rounded-md transition-colors shrink-0"
+                                >
+                                  <X className="w-3 h-3" aria-hidden="true" />
+                                  <span>Close</span>
+                                </button>
                               </div>
                               {subtasks.length > 0 ? (
                                 <ul className="space-y-1.5" aria-label={`Subtasks for ${task.title}`}>
@@ -1615,14 +1648,14 @@ export function StudyChecklist({
                                           setDraggingSubtask(null);
                                           setDropTargetSubtaskId(null);
                                         }}
-                                        className={`space-y-1 text-xs rounded-md px-1.5 py-1 -mx-1.5 transition-colors ${
+                                        className={`group space-y-1.5 text-xs py-2.5 px-3 rounded-lg border transition-colors ${
                                           isSubDropTarget
-                                            ? 'bg-violet-500/15 ring-1 ring-violet-500'
+                                            ? 'bg-violet-500/15 border-violet-500/60 ring-1 ring-violet-500'
                                             : isCancelled
-                                            ? 'bg-amber-500/8 dark:bg-amber-500/10'
+                                            ? 'opacity-65 bg-slate-50/40 dark:bg-white/[0.015] border-dashed border-slate-200/60 dark:border-white/[0.05]'
                                             : sub.isBonus
-                                            ? 'bg-amber-500/[0.04]'
-                                            : ''
+                                            ? 'bg-amber-500/[0.04] border-amber-500/20'
+                                            : 'bg-slate-50/70 dark:bg-white/[0.025] border-slate-200/70 dark:border-white/[0.06] hover:border-slate-300/90 dark:hover:border-white/[0.12]'
                                         }`}
                                       >
                                         <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between">
@@ -1690,11 +1723,11 @@ export function StudyChecklist({
                                                       {subIdx + 1}.
                                                     </span>
                                                   )}
-                                                  <div className="flex-1 min-w-0 space-y-0.5">
-                                                    <span className="block line-through text-slate-400 dark:text-slate-500 leading-snug whitespace-pre-wrap break-words">
+                                                  <div className="flex-1 min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                                    <span className="line-through text-slate-400 dark:text-slate-500 leading-snug whitespace-pre-wrap break-words">
                                                       {sub.title}
                                                     </span>
-                                                    <span className="inline-block text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                                                    <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400 whitespace-nowrap">
                                                       Skipped
                                                     </span>
                                                   </div>
@@ -1738,9 +1771,9 @@ export function StudyChecklist({
                                                       </span>
                                                     </label>
                                                     {(sub.isBonus || subDur.label) && (
-                                                      <div className="pl-5 flex flex-wrap items-center gap-1.5">
+                                                      <div className="pl-6 pt-0.5 flex flex-wrap items-center gap-1.5">
                                                         {sub.isBonus && (
-                                                          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                                                          <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-300 whitespace-nowrap">
                                                             Bonus
                                                           </span>
                                                         )}
@@ -1758,16 +1791,16 @@ export function StudyChecklist({
                                                                 ? `${subDur.detail} · Click to log actual time`
                                                                 : `${subDur.detail} · Click to edit time`
                                                             }
-                                                            className={`inline-flex flex-wrap items-center gap-x-1 gap-y-0.5 px-1.5 py-0.5 rounded border font-mono text-[10px] font-medium tabular-nums max-w-full leading-snug text-left transition-colors ${
+                                                            className={`inline-flex flex-wrap items-center gap-x-1 gap-y-0.5 px-2 py-0.5 rounded-md font-mono text-[10.5px] font-medium tabular-nums max-w-full leading-snug text-left transition-colors hover:brightness-110 ${
                                                               subDur.status === 'on-time'
-                                                                ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border-emerald-500/25 hover:bg-emerald-500/20'
+                                                                ? 'bg-emerald-500/[0.1] text-emerald-700 dark:text-emerald-300/95'
                                                                 : subDur.status === 'over-time'
-                                                                ? 'text-amber-700 dark:text-amber-300 bg-amber-500/10 border-amber-500/25 hover:bg-amber-500/20'
-                                                                : 'text-slate-600 dark:text-slate-300 bg-slate-200/50 dark:bg-[#192038] border-slate-200 dark:border-[#242B45] hover:border-violet-500/40'
+                                                                ? 'bg-amber-500/[0.1] text-amber-700 dark:text-amber-300/95'
+                                                                : 'bg-slate-200/60 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300'
                                                             }`}
                                                           >
                                                             <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                                                              <Clock className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                                                              <Clock className="w-2.5 h-2.5 shrink-0 opacity-80" aria-hidden="true" />
                                                               <span>{subDur.label}</span>
                                                             </span>
                                                             {sub.plannedMinutes && !sub.actualMinutes && (
@@ -1783,7 +1816,8 @@ export function StudyChecklist({
                                                 </div>
                                               )}
 
-                                              <div className="flex items-center justify-end gap-0.5 shrink-0 sm:pt-0">
+                                              <div className="flex items-center justify-end gap-1 shrink-0 sm:pt-0">
+                                                <div className="flex items-center gap-0.5 opacity-45 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                                                 {canReorderSub && (
                                                   <>
                                                     <button
@@ -1846,6 +1880,7 @@ export function StudyChecklist({
                                                         </button>
                                                       );
                                                     })()}
+                                                    <span aria-hidden="true" className="hidden sm:inline-block w-px h-3.5 bg-slate-200 dark:bg-white/[0.1] mx-0.5" />
                                                     <button
                                                       type="button"
                                                       onClick={() =>
@@ -1937,6 +1972,7 @@ export function StudyChecklist({
                                                   compact
                                                   className="p-1 text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 rounded transition-colors"
                                                 />
+                                                </div>
                                               </div>
                                             </>
                                           )}

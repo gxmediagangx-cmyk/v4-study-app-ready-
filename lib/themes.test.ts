@@ -33,10 +33,10 @@ function contrastRatio(hexA: string, hexB: string): number {
   return (bright + 0.05) / (dark + 0.05);
 }
 
-test('SURFACE_THEMES provides all 48 curated color themes (40 dark, 8 light) with Obsidian Blue default', () => {
-  assert.equal(SURFACE_THEMES.length, 48);
-  assert.equal(DARK_SURFACE_IDS.length, 40);
-  assert.equal(LIGHT_SURFACE_IDS.length, 8);
+test('SURFACE_THEMES provides all 63 curated color themes (50 dark, 13 light) with Obsidian Blue default', () => {
+  assert.equal(SURFACE_THEMES.length, 63);
+  assert.equal(DARK_SURFACE_IDS.length, 50);
+  assert.equal(LIGHT_SURFACE_IDS.length, 13);
   assert.equal(DEFAULT_SURFACE, 'obsidian-blue');
   assert.equal(DEFAULT_DARK_SURFACE, 'obsidian-blue');
   assert.equal(DEFAULT_LIGHT_SURFACE, 'cloud-white');
@@ -90,6 +90,23 @@ test('SURFACE_THEMES provides all 48 curated color themes (40 dark, 8 light) wit
     'lilac-haze': { canvas: '#F4F0FA', card: '#FFFFFF', accent: '#8069B2' },
     'apricot-cream': { canvas: '#FFF3E9', card: '#FFFCF8', accent: '#C27A4A' },
     'soft-lemon': { canvas: '#F7F5E8', card: '#FFFDF4', accent: '#9A873A' },
+    // 10 Eye Comfort Dark
+    'slate-ivory': { canvas: '#14171B', card: '#1E2228', accent: '#7AA8E8' },
+    'charcoal-sage': { canvas: '#141816', card: '#1D2320', accent: '#82BA9B' },
+    'cocoa-linen': { canvas: '#1A1614', card: '#25201D', accent: '#C99E76' },
+    'nord-dusk': { canvas: '#1B1F27', card: '#242A35', accent: '#81A1C1' },
+    'matcha-slate': { canvas: '#151916', card: '#1F2520', accent: '#96B87A' },
+    'mist-cobalt': { canvas: '#121720', card: '#1B2230', accent: '#6DA2DC' },
+    'plum-dusk': { canvas: '#19141C', card: '#231C28', accent: '#B392C9' },
+    'moss-stone': { canvas: '#161A17', card: '#202521', accent: '#8EA88E' },
+    'sandstone-night': { canvas: '#191612', card: '#24201A', accent: '#CFA96E' },
+    'harbor-teal': { canvas: '#12191C', card: '#1B2428', accent: '#6CB2B8' },
+    // 5 Eye Comfort Light Matte Paper
+    'alabaster-ink': { canvas: '#F3F4F6', card: '#FBFBFD', accent: '#2F66B8' },
+    'oatmeal-serif': { canvas: '#F2ECE1', card: '#FAF6EE', accent: '#7E5F3E' },
+    'mist-eucalyptus': { canvas: '#ECF2EE', card: '#F6FAF7', accent: '#3D7557' },
+    'horizon-paper': { canvas: '#EDF2F8', card: '#F7FAFD', accent: '#35649C' },
+    'chalk-lavender': { canvas: '#F1EEF6', card: '#F9F7FC', accent: '#655299' },
   };
 
   for (const [id, spec] of Object.entries(expectedHex)) {

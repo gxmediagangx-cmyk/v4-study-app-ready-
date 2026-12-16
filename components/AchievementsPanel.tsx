@@ -33,6 +33,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { Achievement } from '@/lib/daily-tracker';
+import { FeatureGuideTip } from './FeatureGuideTip';
 import { PetAvatar } from './PetAvatar';
 
 type FilterTab = 'all' | 'study' | 'prayers' | 'habits_peaks';
@@ -375,6 +376,7 @@ export function AchievementsPanel({
             >
               All Milestones ({achievements.length})
             </h2>
+            <FeatureGuideTip guideId="achievements-overview" />
             <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               {unlockedCount}/{achievements.length} completed
             </span>

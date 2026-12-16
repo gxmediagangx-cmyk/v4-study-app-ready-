@@ -220,6 +220,9 @@ export interface CloudUserPreferences {
   backlogPrefs?: {
     autoLoadScheduledBacklog: boolean;
     unlinkBacklogOnTaskDelete: boolean;
+    paceTargetDateKey?: string;
+    paceIncludeBonus?: boolean;
+    customWorkKinds?: string[];
   };
   backlogSubjects?: {
     hiddenSubjects: string[];
@@ -328,6 +331,21 @@ export function subscribeToUserPreferences(
               typeof rawBacklogPrefs.unlinkBacklogOnTaskDelete === 'boolean'
                 ? rawBacklogPrefs.unlinkBacklogOnTaskDelete
                 : true,
+            paceTargetDateKey:
+              typeof rawBacklogPrefs.paceTargetDateKey === 'string' &&
+              LIMITS.DATE_KEY_REGEX.test(rawBacklogPrefs.paceTargetDateKey.trim())
+                ? rawBacklogPrefs.paceTargetDateKey.trim()
+                : '',
+            paceIncludeBonus: Boolean(rawBacklogPrefs.paceIncludeBonus),
+            customWorkKinds: Array.isArray(rawBacklogPrefs.customWorkKinds)
+              ? Array.from(
+                  new Set(
+                    rawBacklogPrefs.customWorkKinds
+                      .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+                      .map((k) => k.trim().slice(0, 48))
+                  )
+                ).slice(0, 40)
+              : [],
           }
         : undefined;
 
@@ -419,6 +437,21 @@ export async function saveUserPreferences(
     mutableFields.backlogPrefs = {
       autoLoadScheduledBacklog: Boolean(prefs.backlogPrefs.autoLoadScheduledBacklog),
       unlinkBacklogOnTaskDelete: Boolean(prefs.backlogPrefs.unlinkBacklogOnTaskDelete),
+      paceTargetDateKey:
+        typeof prefs.backlogPrefs.paceTargetDateKey === 'string' &&
+        LIMITS.DATE_KEY_REGEX.test(prefs.backlogPrefs.paceTargetDateKey.trim())
+          ? prefs.backlogPrefs.paceTargetDateKey.trim()
+          : '',
+      paceIncludeBonus: Boolean(prefs.backlogPrefs.paceIncludeBonus),
+      customWorkKinds: Array.isArray(prefs.backlogPrefs.customWorkKinds)
+        ? Array.from(
+            new Set(
+              prefs.backlogPrefs.customWorkKinds
+                .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+                .map((k) => k.trim().slice(0, 48))
+            )
+          ).slice(0, 40)
+        : [],
     };
   }
   if (prefs.backlogSubjects) {
@@ -982,6 +1015,7 @@ export function subscribeToScheduleEvents(
               raw.priority === 'high' || raw.priority === 'low' ? raw.priority : 'medium',
             note: String(raw.note ?? ''),
             overrides: raw.overrides,
+            backlogRules: Array.isArray(raw.backlogRules) ? raw.backlogRules : undefined,
             updatedAtMs,
           },
           d.id
@@ -1028,11 +1062,15 @@ export async function saveScheduleEventToCloud(
   const createFields = {
     ...basePayload,
     ...(clean.overrides ? { overrides: clean.overrides } : {}),
+    ...(clean.backlogRules && clean.backlogRules.length > 0
+      ? { backlogRules: clean.backlogRules }
+      : {}),
   };
 
   const updateFields = {
     ...basePayload,
     overrides: clean.overrides ?? {},
+    backlogRules: clean.backlogRules ?? [],
   };
 
   try {
@@ -1485,7 +1523,10 @@ export function subscribeToBacklogJobs(
             title: typeof raw.title === 'string' ? raw.title : '',
             status: raw.status,
             workKind: raw.workKind,
+            customWorkKind:
+              typeof raw.customWorkKind === 'string' ? raw.customWorkKind : undefined,
             priority: raw.priority,
+            isBonus: typeof raw.isBonus === 'boolean' ? raw.isBonus : undefined,
             targetDateKey: typeof raw.targetDateKey === 'string' ? raw.targetDateKey : undefined,
             estimatedMinutes:
               typeof raw.estimatedMinutes === 'number' ? raw.estimatedMinutes : undefined,
@@ -1494,6 +1535,14 @@ export function subscribeToBacklogJobs(
             steps: Array.isArray(raw.steps) ? raw.steps : [],
             order: typeof raw.order === 'number' ? raw.order : 0,
             linkedStudyDates: Array.isArray(raw.linkedStudyDates) ? raw.linkedStudyDates : [],
+            sourceScheduleEventId:
+              typeof raw.sourceScheduleEventId === 'string'
+                ? raw.sourceScheduleEventId
+                : undefined,
+            sourceScheduleDateKey:
+              typeof raw.sourceScheduleDateKey === 'string'
+                ? raw.sourceScheduleDateKey
+                : undefined,
             createdAtMs,
             updatedAtMs,
           },
@@ -1533,11 +1582,15 @@ export async function saveBacklogJobToCloud(
     title: clean.title,
     status: clean.status,
     workKind: clean.workKind ?? '',
+    customWorkKind: clean.customWorkKind ?? '',
     priority: clean.priority ?? '',
+    isBonus: Boolean(clean.isBonus),
     targetDateKey: clean.targetDateKey ?? '',
     estimatedMinutes: clean.estimatedMinutes ?? 0,
     sourceNote: clean.sourceNote ?? '',
     notes: clean.notes ?? '',
+    sourceScheduleEventId: clean.sourceScheduleEventId ?? '',
+    sourceScheduleDateKey: clean.sourceScheduleDateKey ?? '',
     steps: clean.steps.map((s) => {
       const stepOut: Record<string, unknown> = {
         id: s.id,

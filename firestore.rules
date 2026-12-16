@@ -161,7 +161,10 @@ service cloud.firestore {
     function isValidBacklogPrefsMap(bp) {
       return bp is map
         && (!('autoLoadScheduledBacklog' in bp) || bp.autoLoadScheduledBacklog is bool)
-        && (!('unlinkBacklogOnTaskDelete' in bp) || bp.unlinkBacklogOnTaskDelete is bool);
+        && (!('unlinkBacklogOnTaskDelete' in bp) || bp.unlinkBacklogOnTaskDelete is bool)
+        && (!('paceTargetDateKey' in bp) || (bp.paceTargetDateKey is string && (bp.paceTargetDateKey == '' || bp.paceTargetDateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
+        && (!('paceIncludeBonus' in bp) || bp.paceIncludeBonus is bool)
+        && (!('customWorkKinds' in bp) || (bp.customWorkKinds is list && bp.customWorkKinds.size() <= 40));
     }
 
     function isValidBacklogSubjectsMap(bs) {
@@ -309,7 +312,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'title', 'subject', 'recurrence', 'dayOfWeek',
-          'dateKey', 'startTime', 'endTime', 'priority', 'note', 'overrides', 'createdAt', 'updatedAt'
+          'dateKey', 'startTime', 'endTime', 'priority', 'note', 'overrides', 'backlogRules', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
@@ -322,6 +325,7 @@ service cloud.firestore {
         && data.priority in ['high', 'medium', 'low']
         && data.note is string && data.note.size() <= 200
         && (!data.keys().hasAny(['overrides']) || isValidScheduleOverridesMap(data.overrides, data.recurrence))
+        && (!data.keys().hasAny(['backlogRules']) || (data.backlogRules is list && data.backlogRules.size() <= 20))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -437,6 +441,10 @@ service cloud.firestore {
         && (!('sourceNote' in data) || (data.sourceNote is string && data.sourceNote.size() <= 800))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 16000))
         && (!('estimatedMinutes' in data) || (data.estimatedMinutes is number && data.estimatedMinutes >= 0))
+        && (!('isBonus' in data) || data.isBonus is bool)
+        && (!('customWorkKind' in data) || (data.customWorkKind is string && data.customWorkKind.size() <= 160))
+        && (!('sourceScheduleEventId' in data) || (data.sourceScheduleEventId is string && data.sourceScheduleEventId.size() <= 120))
+        && (!('sourceScheduleDateKey' in data) || (data.sourceScheduleDateKey is string && (data.sourceScheduleDateKey == '' || data.sourceScheduleDateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
         && isValidBacklogStepsList(data.steps)
         && data.order is number && data.order >= 0
         && (!('linkedStudyDates' in data) || (data.linkedStudyDates is list && data.linkedStudyDates.size() <= 120))
@@ -551,7 +559,7 @@ service cloud.firestore {
           isLegacyMigrationAllowed()
           || incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'subject', 'recurrence', 'dayOfWeek',
-            'dateKey', 'startTime', 'endTime', 'priority', 'note', 'overrides', 'updatedAt'
+            'dateKey', 'startTime', 'endTime', 'priority', 'note', 'overrides', 'backlogRules', 'updatedAt'
           ])
         );
       allow delete: if isOwner(userId) && isValidId(userId) && isValidId(eventId);
