@@ -481,7 +481,7 @@ export interface BacklogPreferences {
 }
 
 export const DEFAULT_BACKLOG_PREFERENCES: BacklogPreferences = {
-  autoLoadScheduledBacklog: true,
+  autoLoadScheduledBacklog: false,
   unlinkBacklogOnTaskDelete: true,
   paceTargetDateKey: '',
   paceIncludeBonus: false,
@@ -518,7 +518,7 @@ export function loadLocalBacklogPreferences(): BacklogPreferences {
       autoLoadScheduledBacklog:
         typeof parsed.autoLoadScheduledBacklog === 'boolean'
           ? parsed.autoLoadScheduledBacklog
-          : true,
+          : false,
       unlinkBacklogOnTaskDelete:
         typeof parsed.unlinkBacklogOnTaskDelete === 'boolean'
           ? parsed.unlinkBacklogOnTaskDelete

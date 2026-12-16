@@ -568,37 +568,111 @@ export function buildStudyTaskFromBacklogJob(
   return task;
 }
 
+export interface SyncBacklogFromStudyTaskOptions {
+  /** Mirror task title, bonus flag, and explicit plannedMinutes back to the Backlog job. */
+  syncMetadata?: boolean;
+  /** Explicitly clear job.estimatedMinutes when task.plannedMinutes is undefined. */
+  clearJobEstimate?: boolean;
+  /** Add newly created subtasks (with backlogStepId) and reorder Backlog steps to match Study Plan. */
+  syncStructure?: boolean;
+  /** Remove a specific Backlog step ID when deleted from the Study Plan task. */
+  deletedBacklogStepId?: string;
+}
+
 /**
- * Syncs completion and focused minutes from a linked Study Plan task back onto the source Backlog job.
+ * Syncs completion, focused minutes, and (when requested) metadata & subtask edits
+ * from a linked Study Plan task back onto the source Backlog job.
  * Partial progress keeps the job 'in-progress'; it only becomes 'done' when all required steps are complete.
  */
 export function syncBacklogJobFromStudyTask(
   job: BacklogJob,
   task: StudyTask,
   studyDateKey: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  options?: SyncBacklogFromStudyTaskOptions
 ): BacklogJob {
   const stepMap = new Map<string, StudySubtask>();
+  const orderedLinkedSubIds: string[] = [];
   for (const sub of task.subtasks ?? []) {
     if (sub.backlogStepId) {
       stepMap.set(sub.backlogStepId, sub);
+      orderedLinkedSubIds.push(sub.backlogStepId);
     }
   }
 
-  const nextSteps = job.steps.map((step) => {
+  const deletedId = options?.deletedBacklogStepId;
+  const updatedExistingById = new Map<string, BacklogStep>();
+  for (const step of job.steps) {
+    if (deletedId && step.id === deletedId) continue;
     const linked = stepMap.get(step.id);
-    if (!linked) return step;
+    if (!linked) {
+      updatedExistingById.set(step.id, step);
+      continue;
+    }
     const nextStep: BacklogStep = {
       ...step,
+      title: options?.syncMetadata ? linked.title : step.title,
       completed: Boolean(linked.completed),
+      isBonus: options?.syncMetadata ? Boolean(linked.isBonus) : step.isBonus,
     };
+    if (options?.syncMetadata) {
+      if (linked.plannedMinutes !== undefined && linked.plannedMinutes > 0) {
+        nextStep.plannedMinutes = linked.plannedMinutes;
+      } else {
+        delete nextStep.plannedMinutes;
+      }
+    }
     if (linked.actualMinutes !== undefined && linked.actualMinutes > 0) {
       nextStep.actualMinutes = Math.max(step.actualMinutes ?? 0, linked.actualMinutes);
     }
-    return nextStep;
-  });
+    updatedExistingById.set(step.id, nextStep);
+  }
 
-  const hasLinkedSubtasks = stepMap.size > 0;
+  let nextSteps: BacklogStep[];
+  if (options?.syncStructure) {
+    const usedIds = new Set<string>();
+    const reordered: BacklogStep[] = [];
+    for (const stepId of orderedLinkedSubIds) {
+      if (deletedId && stepId === deletedId) continue;
+      if (usedIds.has(stepId)) continue;
+      const existing = updatedExistingById.get(stepId);
+      if (existing) {
+        reordered.push(existing);
+        usedIds.add(stepId);
+      } else {
+        const sub = stepMap.get(stepId)!;
+        const created: BacklogStep = {
+          id: stepId,
+          title: sub.title,
+          source: 'custom',
+          completed: Boolean(sub.completed),
+          isBonus: Boolean(sub.isBonus),
+          order: reordered.length,
+        };
+        if (sub.plannedMinutes !== undefined && sub.plannedMinutes > 0) {
+          created.plannedMinutes = sub.plannedMinutes;
+        }
+        if (sub.actualMinutes !== undefined && sub.actualMinutes > 0) {
+          created.actualMinutes = sub.actualMinutes;
+        }
+        reordered.push(created);
+        usedIds.add(stepId);
+      }
+    }
+    // Keep any Backlog steps that aren't currently shown on today's Study Plan task (unless explicitly deleted)
+    for (const step of job.steps) {
+      if (deletedId && step.id === deletedId) continue;
+      if (!usedIds.has(step.id)) {
+        const kept = updatedExistingById.get(step.id);
+        if (kept) reordered.push(kept);
+      }
+    }
+    nextSteps = reordered.map((s, idx) => ({ ...s, order: idx }));
+  } else {
+    nextSteps = Array.from(updatedExistingById.values()).map((s, idx) => ({ ...s, order: idx }));
+  }
+
+  const hasLinkedSubtasks = stepMap.size > 0 || (options?.syncStructure && nextSteps.length > 0);
   const required = nextSteps.filter((s) => !s.isBonus);
   const allRequiredDone =
     required.length > 0
@@ -633,13 +707,35 @@ export function syncBacklogJobFromStudyTask(
     ? job.linkedStudyDates
     : [...job.linkedStudyDates, studyDateKey].sort();
 
-  return {
+  const updatedJob: BacklogJob = {
     ...job,
     steps: nextSteps,
     status: nextStatus,
     linkedStudyDates: nextLinkedDates,
     updatedAtMs: Math.max(job.updatedAtMs, Math.floor(nowMs)),
   };
+
+  if (options?.syncMetadata) {
+    const prefix = job.lessonNumber ? `${job.lessonNumber} — ` : '';
+    const rawTitle = task.title.trim();
+    if (rawTitle) {
+      updatedJob.title =
+        prefix && rawTitle.startsWith(prefix) ? rawTitle.slice(prefix.length).trim() || rawTitle : rawTitle;
+    }
+    if (task.isBonus) {
+      updatedJob.isBonus = true;
+    } else {
+      delete updatedJob.isBonus;
+      if (updatedJob.priority === 'bonus') delete updatedJob.priority;
+    }
+    if (task.plannedMinutes !== undefined && task.plannedMinutes > 0) {
+      updatedJob.estimatedMinutes = task.plannedMinutes;
+    } else if (options.clearJobEstimate) {
+      delete updatedJob.estimatedMinutes;
+    }
+  }
+
+  return updatedJob;
 }
 
 // --- Friday-Thursday Week, Scheduled Lesson Forecast, Materializer & Pace Calculator ---
@@ -1130,6 +1226,8 @@ export function syncStudyTaskFromBacklogJob(
   const est = resolveBacklogJobEstimateMinutes(job);
   if (est !== undefined && est > 0) {
     next.plannedMinutes = est;
+  } else {
+    delete next.plannedMinutes;
   }
 
   const existingSubs = task.subtasks ?? [];
@@ -1148,7 +1246,11 @@ export function syncStudyTaskFromBacklogJob(
       };
       if (step.isBonus) updatedSub.isBonus = true;
       else delete updatedSub.isBonus;
-      if (step.plannedMinutes !== undefined) updatedSub.plannedMinutes = step.plannedMinutes;
+      if (step.plannedMinutes !== undefined && step.plannedMinutes > 0) {
+        updatedSub.plannedMinutes = step.plannedMinutes;
+      } else {
+        delete updatedSub.plannedMinutes;
+      }
       return updatedSub;
     }
     const createdSub: StudySubtask = {

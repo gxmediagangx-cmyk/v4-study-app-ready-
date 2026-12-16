@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   Layers,
@@ -10,12 +12,16 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  BACKLOG_PRIORITY_OPTIONS,
   BACKLOG_WORK_KIND_OPTIONS,
+  formatBacklogMinutes,
+  type BacklogPriority,
   type BacklogWorkKind,
   type ScheduleBacklogJobRule,
   type ScheduleBacklogJobRuleStep,
   type StudyTemplate,
 } from '@/lib/daily-tracker';
+import { DecimalMinutesInput } from './DecimalMinutesInput';
 
 interface ScheduleBacklogRulesEditorProps {
   rules: ScheduleBacklogJobRule[];
@@ -44,6 +50,8 @@ export function ScheduleBacklogRulesEditor({
 }: ScheduleBacklogRulesEditorProps) {
   const [expanded, setExpanded] = useState(() => rules.length > 0);
   const [draftSubtaskByRule, setDraftSubtaskByRule] = useState<Record<string, string>>({});
+  const [draftStepMinsByRule, setDraftStepMinsByRule] = useState<Record<string, number | undefined>>({});
+  const [draftStepBonusByRule, setDraftStepBonusByRule] = useState<Record<string, boolean>>({});
   const [customKindDraft, setCustomKindDraft] = useState<Record<string, string>>({});
 
   const handleAddRule = () => {
@@ -72,12 +80,44 @@ export function ScheduleBacklogRulesEditor({
   const handleAddStep = (rule: ScheduleBacklogJobRule) => {
     const title = (draftSubtaskByRule[rule.id] ?? '').trim();
     if (!title) return;
+    const mins = draftStepMinsByRule[rule.id];
+    const isBonus = Boolean(draftStepBonusByRule[rule.id]);
     const step: ScheduleBacklogJobRuleStep = {
       id: makeStepId(),
       title,
+      ...(isBonus ? { isBonus: true } : {}),
+      ...(typeof mins === 'number' && mins > 0 ? { plannedMinutes: mins } : {}),
     };
     handleUpdateRule(rule.id, { steps: [...(rule.steps ?? []), step] });
     setDraftSubtaskByRule((prev) => ({ ...prev, [rule.id]: '' }));
+    setDraftStepMinsByRule((prev) => ({ ...prev, [rule.id]: undefined }));
+    setDraftStepBonusByRule((prev) => ({ ...prev, [rule.id]: false }));
+  };
+
+  const handleUpdateStep = (
+    rule: ScheduleBacklogJobRule,
+    stepId: string,
+    updater: (step: ScheduleBacklogJobRuleStep) => ScheduleBacklogJobRuleStep
+  ) => {
+    handleUpdateRule(rule.id, {
+      steps: (rule.steps ?? []).map((s) => (s.id === stepId ? updater(s) : s)),
+    });
+  };
+
+  const handleMoveStep = (
+    rule: ScheduleBacklogJobRule,
+    stepId: string,
+    direction: 'up' | 'down'
+  ) => {
+    const list = [...(rule.steps ?? [])];
+    const idx = list.findIndex((s) => s.id === stepId);
+    if (idx < 0) return;
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= list.length) return;
+    const tmp = list[idx];
+    list[idx] = list[swapIdx];
+    list[swapIdx] = tmp;
+    handleUpdateRule(rule.id, { steps: list });
   };
 
   const handleRemoveStep = (rule: ScheduleBacklogJobRule, stepId: string) => {
@@ -141,6 +181,10 @@ export function ScheduleBacklogRulesEditor({
               rule.workKind === 'custom' && rule.customWorkKind
                 ? `custom:${rule.customWorkKind}`
                 : rule.workKind || 'new-lesson';
+            const summedStepMins = (rule.steps ?? []).reduce(
+              (sum, s) => sum + (typeof s.plannedMinutes === 'number' && s.plannedMinutes > 0 ? s.plannedMinutes : 0),
+              0
+            );
 
             return (
               <div
@@ -169,7 +213,7 @@ export function ScheduleBacklogRulesEditor({
                   className="w-full px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500"
                 />
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <select
                     value={workKindValue}
                     onChange={(e) => {
@@ -201,6 +245,23 @@ export function ScheduleBacklogRulesEditor({
                     <option value="custom">Custom...</option>
                   </select>
 
+                  <select
+                    value={rule.priority === 'bonus' ? '' : rule.priority ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value as BacklogPriority | '';
+                      handleUpdateRule(rule.id, { priority: val || undefined });
+                    }}
+                    aria-label={`Priority for Backlog job ${idx + 1}`}
+                    className="px-2 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500"
+                  >
+                    <option value="">No priority</option>
+                    {BACKLOG_PRIORITY_OPTIONS.filter((o) => o.value !== 'bonus').map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
                   <input
                     type="number"
                     min={0}
@@ -217,21 +278,21 @@ export function ScheduleBacklogRulesEditor({
                             : undefined,
                       });
                     }}
-                    placeholder="Est. mins"
+                    placeholder={summedStepMins > 0 ? `${summedStepMins}m auto` : 'Est. mins'}
                     className="px-2 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500 tabular-nums"
                   />
 
                   <button
                     type="button"
                     onClick={() => handleUpdateRule(rule.id, { isBonus: !rule.isBonus })}
-                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-md border transition-colors col-span-2 sm:col-span-1 ${
+                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-md border transition-colors ${
                       rule.isBonus
                         ? 'bg-purple-500/15 border-purple-500/50 text-purple-600 dark:text-purple-300'
                         : 'bg-slate-50 dark:bg-[#141A30] border-slate-200 dark:border-[#252D48] text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600'
                     }`}
                   >
                     <Sparkles className="w-3 h-3" />
-                    <span>{rule.isBonus ? 'Bonus job' : 'Optional bonus'}</span>
+                    <span>{rule.isBonus ? 'Bonus' : 'Optional'}</span>
                   </button>
                 </div>
 
@@ -296,6 +357,11 @@ export function ScheduleBacklogRulesEditor({
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                         Subtasks
+                        {summedStepMins > 0 && (
+                          <span className="ml-1.5 font-mono text-emerald-600 dark:text-emerald-400 normal-case">
+                            ({formatBacklogMinutes(summedStepMins)})
+                          </span>
+                        )}
                       </span>
                       <select
                         value=""
@@ -322,57 +388,140 @@ export function ScheduleBacklogRulesEditor({
                   )}
                   {(rule.steps ?? []).length > 0 && (
                     <div className="space-y-1">
-                      {(rule.steps ?? []).map((st) => (
+                      {(rule.steps ?? []).map((st, sIdx) => (
                         <div
                           key={st.id}
-                          className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-slate-50 dark:bg-[#141A30] text-[11px] text-slate-700 dark:text-slate-200"
+                          className="flex items-center gap-1.5 px-2 py-1 rounded bg-slate-50 dark:bg-[#141A30] text-[11px] text-slate-700 dark:text-slate-200"
                         >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="truncate">{st.title}</span>
-                            {typeof st.plannedMinutes === 'number' && st.plannedMinutes > 0 && (
-                              <span className="text-[10px] font-mono text-violet-500 dark:text-violet-300 shrink-0 tabular-nums">
-                                {st.plannedMinutes}m
-                              </span>
-                            )}
-                          </div>
+                          <span className="flex-1 min-w-0 truncate">{st.title}</span>
+                          <label className="inline-flex items-center gap-0.5 shrink-0 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                            <DecimalMinutesInput
+                              value={st.plannedMinutes}
+                              onCommit={(nextVal) =>
+                                handleUpdateStep(rule, st.id, (prev) => {
+                                  const next: ScheduleBacklogJobRuleStep = { ...prev };
+                                  if (nextVal !== undefined && nextVal > 0) next.plannedMinutes = nextVal;
+                                  else delete next.plannedMinutes;
+                                  return next;
+                                })
+                              }
+                              placeholder="—"
+                              ariaLabel={`Target minutes for step "${st.title}"`}
+                              className={`w-11 px-1 py-0.5 text-right text-[10px] font-mono rounded border focus:outline-none focus:border-violet-500 tabular-nums ${
+                                typeof st.plannedMinutes === 'number' && st.plannedMinutes > 0
+                                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-white dark:bg-[#0D1120] border-slate-200 dark:border-[#252D48] text-slate-500 dark:text-slate-400'
+                              }`}
+                            />
+                            <span>m</span>
+                          </label>
                           <button
                             type="button"
-                            onClick={() => handleRemoveStep(rule, st.id)}
-                            className="text-slate-400 hover:text-rose-500 shrink-0"
+                            onClick={() =>
+                              handleUpdateStep(rule, st.id, (prev) => ({
+                                ...prev,
+                                isBonus: !prev.isBonus,
+                              }))
+                            }
+                            title="Toggle Required vs Bonus"
+                            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border shrink-0 ${
+                              st.isBonus
+                                ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                : 'border-slate-200 dark:border-[#2A3250] text-slate-500 dark:text-slate-400'
+                            }`}
                           >
-                            <Trash2 className="w-3 h-3" />
+                            {st.isBonus ? 'Bonus' : 'Req'}
                           </button>
+                          <div className="flex items-center shrink-0">
+                            <button
+                              type="button"
+                              disabled={sIdx === 0}
+                              onClick={() => handleMoveStep(rule, st.id, 'up')}
+                              aria-label="Move step up"
+                              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white disabled:opacity-30"
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={sIdx === (rule.steps ?? []).length - 1}
+                              onClick={() => handleMoveStep(rule, st.id, 'down')}
+                              aria-label="Move step down"
+                              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white disabled:opacity-30"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveStep(rule, st.id)}
+                              aria-label={`Remove step "${st.title}"`}
+                              className="p-0.5 text-slate-400 hover:text-rose-500 shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
                   )}
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={draftSubtaskByRule[rule.id] ?? ''}
-                      onChange={(e) =>
-                        setDraftSubtaskByRule((prev) => ({
-                          ...prev,
-                          [rule.id]: e.target.value,
-                        }))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddStep(rule);
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={draftSubtaskByRule[rule.id] ?? ''}
+                        onChange={(e) =>
+                          setDraftSubtaskByRule((prev) => ({
+                            ...prev,
+                            [rule.id]: e.target.value,
+                          }))
                         }
-                      }}
-                      placeholder="Add subtask (optional)..."
-                      className="flex-1 px-2 py-1 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleAddStep(rule)}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#1B233E] hover:bg-slate-200 dark:hover:bg-[#232D4F] rounded-md transition-colors"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Step</span>
-                    </button>
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddStep(rule);
+                          }
+                        }}
+                        placeholder="Add subtask (optional)..."
+                        className="flex-1 px-2 py-1 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] rounded-md focus:outline-none focus:border-violet-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddStep(rule)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#1B233E] hover:bg-slate-200 dark:hover:bg-[#232D4F] rounded-md transition-colors"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Step</span>
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="w-20">
+                        <DecimalMinutesInput
+                          value={draftStepMinsByRule[rule.id]}
+                          onCommit={(val) =>
+                            setDraftStepMinsByRule((prev) => ({ ...prev, [rule.id]: val }))
+                          }
+                          placeholder="Est m"
+                          ariaLabel={`Estimated minutes for new step in job ${idx + 1}`}
+                          className="w-full px-2 py-1 text-[11px] rounded-md bg-slate-50 dark:bg-[#141A30] border border-slate-200 dark:border-[#252D48] text-slate-700 dark:text-slate-200 font-mono"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftStepBonusByRule((prev) => ({
+                            ...prev,
+                            [rule.id]: !prev[rule.id],
+                          }))
+                        }
+                        className={`px-2 py-1 text-[11px] font-medium rounded-md border ${
+                          draftStepBonusByRule[rule.id]
+                            ? 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                            : 'border-slate-200 dark:border-[#252D48] text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {draftStepBonusByRule[rule.id] ? 'Bonus step' : 'Required step'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>

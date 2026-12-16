@@ -81,6 +81,7 @@ interface BacklogWorkspaceProps {
     isBonus?: boolean;
     estimatedMinutes?: number;
     targetDateKey?: string;
+    sourceNote?: string;
     notes?: string;
     steps?: BacklogStep[];
   }) => BacklogJob;
@@ -766,6 +767,11 @@ export function BacklogWorkspace({
             <label className="block">
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 Focus est. (min)
+                {job.estimatedMinutes === undefined && est !== undefined && (
+                  <span className="ml-1 font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
+                    ({formatBacklogMinutes(est)} auto)
+                  </span>
+                )}
               </span>
               <div className="mt-1">
                 <DecimalMinutesInput
@@ -776,7 +782,7 @@ export function BacklogWorkspace({
                     else delete next.estimatedMinutes;
                     onUpdateJob(next);
                   }}
-                  placeholder="Unknown"
+                  placeholder={est !== undefined ? `${est} (from steps)` : 'Unknown'}
                   ariaLabel="Estimated focused minutes"
                   className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#13182B] border border-slate-200 dark:border-[#242B45] text-slate-900 dark:text-white font-mono focus:outline-none focus:border-violet-500"
                 />
@@ -839,17 +845,72 @@ export function BacklogWorkspace({
 
           {/* Checklist grouped by source */}
           <div className="pt-3 border-t border-slate-200 dark:border-[#1E243B]">
-            <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
                 <ListChecks className="w-3.5 h-3.5 text-violet-500" aria-hidden="true" />
                 Checklist ({stepCounts.requiredDone}/{stepCounts.requiredTotal} req
                 {stepCounts.bonusTotal > 0 ? ` · ${stepCounts.bonusDone}/${stepCounts.bonusTotal} bonus` : ''})
               </span>
-              {est !== undefined && (
-                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
-                  {formatBacklogMinutes(est)}
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {templates.length > 0 && (
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const tplId = e.target.value;
+                      if (!tplId) return;
+                      const tpl = templates.find((t) => t.id === tplId);
+                      if (!tpl) return;
+                      const baseOrder = job.steps.reduce((m, s) => Math.max(m, s.order), -1) + 1;
+                      const appended: BacklogStep[] = tpl.steps
+                        .map((stTitle, idx) => {
+                          const mins = tpl.stepPlannedMinutes?.[idx];
+                          const step: BacklogStep = {
+                            id: `bst_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+                            title: stTitle,
+                            source: 'custom',
+                            completed: false,
+                            isBonus: false,
+                            order: baseOrder + idx,
+                          };
+                          if (typeof mins === 'number' && mins > 0) {
+                            step.plannedMinutes = mins;
+                          }
+                          return step;
+                        })
+                        .filter((item) => item.title.trim().length > 0);
+                      if (appended.length > 0) {
+                        onUpdateJob({
+                          ...job,
+                          steps: [...job.steps, ...appended],
+                          updatedAtMs: Date.now(),
+                        });
+                      }
+                    }}
+                    aria-label="Apply subtask template to this Backlog job"
+                    className="max-w-[165px] px-2 py-0.5 text-[11px] font-medium text-violet-600 dark:text-violet-300 bg-violet-500/10 border border-violet-500/25 rounded-md focus:outline-none focus:border-violet-500 cursor-pointer"
+                  >
+                    <option value="">+ Use template…</option>
+                    {templates
+                      .slice()
+                      .sort((a, b) => {
+                        const aMatch = a.subject === job.subject ? 0 : 1;
+                        const bMatch = b.subject === job.subject ? 0 : 1;
+                        if (aMatch !== bMatch) return aMatch - bMatch;
+                        return a.name.localeCompare(b.name);
+                      })
+                      .map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {tpl.name} ({tpl.steps.length})
+                        </option>
+                      ))}
+                  </select>
+                )}
+                {est !== undefined && (
+                  <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {formatBacklogMinutes(est)}
+                  </span>
+                )}
+              </div>
             </div>
 
             {!reqDone && job.steps.length > 0 && (
@@ -866,7 +927,6 @@ export function BacklogWorkspace({
                       {getBacklogStepSourceLabel(source)}
                     </p>
                     {steps.map((step) => {
-                      const pickForPlan = selectedStepsForThisJob.includes(step.id);
                       return (
                         <div
                           key={step.id}
@@ -902,6 +962,33 @@ export function BacklogWorkspace({
                           >
                             {step.title}
                           </span>
+                          <label
+                            className="inline-flex items-center gap-0.5 shrink-0 font-mono text-[10px] text-slate-500 dark:text-slate-400"
+                            title="Target minutes for this step"
+                          >
+                            <DecimalMinutesInput
+                              value={step.plannedMinutes}
+                              onCommit={(nextVal) =>
+                                updateStepInSelected(step.id, (s) => {
+                                  const updatedStep: BacklogStep = { ...s };
+                                  if (nextVal !== undefined && nextVal > 0) {
+                                    updatedStep.plannedMinutes = nextVal;
+                                  } else {
+                                    delete updatedStep.plannedMinutes;
+                                  }
+                                  return updatedStep;
+                                })
+                              }
+                              placeholder="—"
+                              ariaLabel={`Target minutes for step "${step.title}"`}
+                              className={`w-12 px-1 py-0.5 text-right text-[10px] font-mono rounded border focus:outline-none focus:border-violet-500 tabular-nums ${
+                                typeof step.plannedMinutes === 'number' && step.plannedMinutes > 0
+                                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-white dark:bg-[#0E1324] border-slate-200 dark:border-[#2A3250] text-slate-500 dark:text-slate-400'
+                              }`}
+                            />
+                            <span>m</span>
+                          </label>
                           <button
                             type="button"
                             onClick={() =>
@@ -919,20 +1006,6 @@ export function BacklogWorkspace({
                           >
                             {step.isBonus ? 'Bonus' : 'Req'}
                           </button>
-                          {!step.completed && (
-                            <button
-                              type="button"
-                              onClick={() => toggleStepPlanSelection(job.id, step.id)}
-                              title="Pick just this step for the chosen Study Plan day"
-                              className={`px-1.5 py-0.5 text-[10px] font-medium rounded border shrink-0 ${
-                                pickForPlan
-                                  ? 'border-violet-500 bg-violet-600 text-white'
-                                  : 'border-slate-200 dark:border-[#2A3250] text-slate-500 dark:text-slate-400 hover:border-violet-500/50'
-                              }`}
-                            >
-                              {pickForPlan ? 'Picked' : 'Plan'}
-                            </button>
-                          )}
                           <div className="flex items-center shrink-0">
                             <button
                               type="button"
@@ -1691,7 +1764,7 @@ export function BacklogWorkspace({
                 onSubmit={(payload) => {
                   const created = onCreateJob({
                     subject: payload.subject,
-                    lessonNumber: '',
+                    lessonNumber: payload.lessonNumber ?? '',
                     title: payload.title,
                     workKind: payload.workKind,
                     customWorkKind: payload.customWorkKind,
@@ -1699,6 +1772,7 @@ export function BacklogWorkspace({
                     isBonus: payload.isBonus,
                     estimatedMinutes: payload.estimatedMinutes,
                     targetDateKey: payload.targetDateKey,
+                    sourceNote: payload.sourceNote,
                     notes: payload.notes,
                     steps: payload.steps,
                   });

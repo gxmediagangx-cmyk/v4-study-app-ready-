@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   BookmarkPlus,
   Calendar,
   Check,
@@ -15,12 +17,16 @@ import {
 } from 'lucide-react';
 import {
   BACKLOG_PRIORITY_OPTIONS,
+  BACKLOG_STEP_SOURCE_OPTIONS,
   BACKLOG_WORK_KIND_OPTIONS,
+  formatBacklogMinutes,
   type BacklogPriority,
   type BacklogStep,
+  type BacklogStepSource,
   type BacklogWorkKind,
   type StudyTemplate,
 } from '@/lib/daily-tracker';
+import { DecimalMinutesInput } from './DecimalMinutesInput';
 import { FeatureGuideTip } from './FeatureGuideTip';
 
 const JOB_TEMPLATES_STORAGE_KEY = 'ruvo_backlog_job_templates_v1';
@@ -64,6 +70,7 @@ interface BacklogCreatePanelProps {
   onAddCustomWorkKind: (label: string) => void;
   onSubmit: (payload: {
     title: string;
+    lessonNumber?: string;
     subject: string;
     workKind: BacklogWorkKind;
     customWorkKind?: string;
@@ -71,6 +78,7 @@ interface BacklogCreatePanelProps {
     isBonus: boolean;
     estimatedMinutes?: number;
     targetDateKey?: string;
+    sourceNote?: string;
     notes?: string;
     steps: BacklogStep[];
   }) => void;
@@ -87,6 +95,7 @@ export function BacklogCreatePanel({
   onCancel,
 }: BacklogCreatePanelProps) {
   const [title, setTitle] = useState('');
+  const [lessonNumber, setLessonNumber] = useState('');
   const [subject, setSubject] = useState(
     initialSubject || subjects[0] || 'General'
   );
@@ -97,9 +106,19 @@ export function BacklogCreatePanel({
   const [newCustomKind, setNewCustomKind] = useState('');
   // Always starts EMPTY unless the user explicitly chooses a due date.
   const [targetDateKey, setTargetDateKey] = useState('');
+  const [sourceNote, setSourceNote] = useState('');
   const [subtaskDraft, setSubtaskDraft] = useState('');
+  const [subtaskSourceDraft, setSubtaskSourceDraft] = useState<BacklogStepSource>('custom');
+  const [subtaskMinutesDraft, setSubtaskMinutesDraft] = useState<number | undefined>(undefined);
+  const [subtaskBonusDraft, setSubtaskBonusDraft] = useState(false);
   const [steps, setSteps] = useState<
-    Array<{ id: string; title: string; plannedMinutes?: number }>
+    Array<{
+      id: string;
+      title: string;
+      source: BacklogStepSource;
+      isBonus: boolean;
+      plannedMinutes?: number;
+    }>
   >([]);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
@@ -141,6 +160,8 @@ export function BacklogCreatePanel({
       tpl.steps.map((stTitle, idx) => ({
         id: `tplst_${Date.now().toString(36)}_${idx}`,
         title: stTitle,
+        source: 'custom',
+        isBonus: false,
       }))
     );
   };
@@ -156,10 +177,39 @@ export function BacklogCreatePanel({
     if (!clean) return;
     setSteps((prev) => [
       ...prev,
-      { id: `newst_${Date.now().toString(36)}_${prev.length}`, title: clean },
+      {
+        id: `newst_${Date.now().toString(36)}_${prev.length}`,
+        title: clean,
+        source: subtaskSourceDraft,
+        isBonus: subtaskBonusDraft,
+        ...(subtaskMinutesDraft !== undefined && subtaskMinutesDraft > 0
+          ? { plannedMinutes: subtaskMinutesDraft }
+          : {}),
+      },
     ]);
     setSubtaskDraft('');
+    setSubtaskMinutesDraft(undefined);
+    setSubtaskBonusDraft(false);
   };
+
+  const moveDraftStep = (stepId: string, direction: 'up' | 'down') => {
+    setSteps((prev) => {
+      const idx = prev.findIndex((s) => s.id === stepId);
+      if (idx < 0) return prev;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const tmp = copy[idx];
+      copy[idx] = copy[swapIdx];
+      copy[swapIdx] = tmp;
+      return copy;
+    });
+  };
+
+  const summedStepMinutes = steps.reduce(
+    (sum, s) => sum + (typeof s.plannedMinutes === 'number' && s.plannedMinutes > 0 ? s.plannedMinutes : 0),
+    0
+  );
 
   const handleSaveCustomKind = () => {
     const label = newCustomKind.trim();
@@ -199,9 +249,9 @@ export function BacklogCreatePanel({
     const cleanSteps: BacklogStep[] = steps.map((st, idx) => ({
       id: `bstep_${Date.now().toString(36)}_${idx}`,
       title: st.title,
-      source: 'custom',
+      source: st.source,
       completed: false,
-      isBonus: false,
+      isBonus: st.isBonus,
       ...(typeof st.plannedMinutes === 'number' && st.plannedMinutes > 0
         ? { plannedMinutes: st.plannedMinutes }
         : {}),
@@ -210,6 +260,7 @@ export function BacklogCreatePanel({
 
     onSubmit({
       title: cleanTitle,
+      lessonNumber: lessonNumber.trim() || undefined,
       subject: subject || 'General',
       workKind,
       customWorkKind,
@@ -217,6 +268,7 @@ export function BacklogCreatePanel({
       isBonus,
       estimatedMinutes: validEst,
       targetDateKey: targetDateKey.trim() || undefined,
+      sourceNote: sourceNote.trim() || undefined,
       notes: notes.trim() || undefined,
       steps: cleanSteps,
     });
@@ -260,22 +312,36 @@ export function BacklogCreatePanel({
           {error && <p className="mt-1 text-xs text-rose-500">{error}</p>}
         </div>
 
-        {/* Subject */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Subject
-          </label>
-          <select
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            className="w-full px-3 py-2 text-sm text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500"
-          >
-            {subjects.map((subj) => (
-              <option key={subj} value={subj}>
-                {subj}
-              </option>
-            ))}
-          </select>
+        {/* Label/# & Subject */}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Label / #
+            </label>
+            <input
+              type="text"
+              value={lessonNumber}
+              onChange={(e) => setLessonNumber(e.target.value)}
+              placeholder="e.g. L3, L4a"
+              className="w-full px-3 py-2 text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Subject
+            </label>
+            <select
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              className="w-full px-3 py-2 text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500"
+            >
+              {subjects.map((subj) => (
+                <option key={subj} value={subj}>
+                  {subj}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {/* Reusable Subject Job Templates */}
@@ -347,7 +413,14 @@ export function BacklogCreatePanel({
             </select>
           </label>
 
-          <label className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1]">
+          <label
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1]"
+            title={
+              summedStepMinutes > 0 && !estimatedMinutes
+                ? `Auto from steps: ${formatBacklogMinutes(summedStepMinutes)}`
+                : 'Estimated minutes'
+            }
+          >
             <Clock className="w-3.5 h-3.5 text-violet-400 shrink-0" />
             <input
               type="number"
@@ -356,7 +429,7 @@ export function BacklogCreatePanel({
               step={5}
               value={estimatedMinutes}
               onChange={(e) => setEstimatedMinutes(e.target.value)}
-              placeholder="Mins"
+              placeholder={summedStepMinutes > 0 ? `${summedStepMinutes}m` : 'Mins'}
               aria-label="Estimated minutes"
               className="w-full bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 focus:outline-none tabular-nums"
             />
@@ -445,11 +518,30 @@ export function BacklogCreatePanel({
           />
         </div>
 
+        {/* Source & question range (optional) */}
+        <div className="space-y-1.5">
+          <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Source &amp; question range (optional)
+          </label>
+          <input
+            type="text"
+            value={sourceNote}
+            onChange={(e) => setSourceNote(e.target.value)}
+            placeholder="e.g. El Moaser L4 Q51–100"
+            className="w-full px-3 py-2 text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500"
+          />
+        </div>
+
         {/* Subtasks (optional) */}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Subtasks (optional)
+              {summedStepMinutes > 0 && (
+                <span className="ml-1.5 font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
+                  {formatBacklogMinutes(summedStepMinutes)}
+                </span>
+              )}
             </label>
             {studyTemplates.length > 0 && (
               <select
@@ -465,6 +557,8 @@ export function BacklogCreatePanel({
                       return {
                         id: `stpl_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
                         title: stTitle,
+                        source: 'custom' as BacklogStepSource,
+                        isBonus: false,
                         ...(typeof mins === 'number' && mins > 0
                           ? { plannedMinutes: mins }
                           : {}),
@@ -497,53 +591,145 @@ export function BacklogCreatePanel({
           </div>
           {steps.length > 0 && (
             <div className="space-y-1">
-              {steps.map((st) => (
+              {steps.map((st, idx) => (
                 <div
                   key={st.id}
-                  className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-800 dark:text-slate-100"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-800 dark:text-slate-100"
                 >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="truncate">{st.title}</span>
-                    {typeof st.plannedMinutes === 'number' && st.plannedMinutes > 0 && (
-                      <span className="text-[10px] font-mono text-violet-500 dark:text-violet-300 shrink-0 tabular-nums">
-                        {st.plannedMinutes}m
-                      </span>
-                    )}
-                  </div>
+                  <span className="flex-1 min-w-0 truncate">{st.title}</span>
+                  <label className="inline-flex items-center gap-0.5 shrink-0 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                    <DecimalMinutesInput
+                      value={st.plannedMinutes}
+                      onCommit={(nextVal) =>
+                        setSteps((prev) =>
+                          prev.map((item) => {
+                            if (item.id !== st.id) return item;
+                            const updated = { ...item };
+                            if (nextVal !== undefined && nextVal > 0) updated.plannedMinutes = nextVal;
+                            else delete updated.plannedMinutes;
+                            return updated;
+                          })
+                        )
+                      }
+                      placeholder="—"
+                      ariaLabel={`Target minutes for step "${st.title}"`}
+                      className={`w-11 px-1 py-0.5 text-right text-[10px] font-mono rounded border focus:outline-none focus:border-violet-500 tabular-nums ${
+                        typeof st.plannedMinutes === 'number' && st.plannedMinutes > 0
+                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-white dark:bg-[#0E1324] border-slate-200 dark:border-[#2A3250] text-slate-500 dark:text-slate-400'
+                      }`}
+                    />
+                    <span>m</span>
+                  </label>
                   <button
                     type="button"
                     onClick={() =>
-                      setSteps((prev) => prev.filter((item) => item.id !== st.id))
+                      setSteps((prev) =>
+                        prev.map((item) =>
+                          item.id === st.id ? { ...item, isBonus: !item.isBonus } : item
+                        )
+                      )
                     }
-                    className="text-slate-400 hover:text-rose-500 shrink-0"
+                    title="Toggle Required vs Bonus"
+                    className={`px-1.5 py-0.5 text-[10px] font-medium rounded border shrink-0 ${
+                      st.isBonus
+                        ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                        : 'border-slate-200 dark:border-[#2A3250] text-slate-500 dark:text-slate-400'
+                    }`}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    {st.isBonus ? 'Bonus' : 'Req'}
                   </button>
+                  <div className="flex items-center shrink-0">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveDraftStep(st.id, 'up')}
+                      aria-label="Move step up"
+                      className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white disabled:opacity-30"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === steps.length - 1}
+                      onClick={() => moveDraftStep(st.id, 'down')}
+                      aria-label="Move step down"
+                      className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white disabled:opacity-30"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSteps((prev) => prev.filter((item) => item.id !== st.id))
+                      }
+                      aria-label={`Remove step "${st.title}"`}
+                      className="p-0.5 text-slate-400 hover:text-rose-500 shrink-0"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           )}
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={subtaskDraft}
-              onChange={(e) => setSubtaskDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAddSubtask();
-                }
-              }}
-              placeholder="+ Add a subtask..."
-              className="flex-1 px-3 py-2 text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500"
-            />
-            <button
-              type="button"
-              onClick={handleAddSubtask}
-              className="px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#1F1B30] hover:bg-slate-200 dark:hover:bg-[#292440] rounded-xl transition-colors"
-            >
-              Add
-            </button>
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={subtaskDraft}
+                onChange={(e) => setSubtaskDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddSubtask();
+                  }
+                }}
+                placeholder="+ Add a subtask..."
+                className="flex-1 px-3 py-2 text-xs text-slate-900 dark:text-white bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] rounded-xl focus:outline-none focus:border-violet-500"
+              />
+              <button
+                type="button"
+                onClick={handleAddSubtask}
+                className="px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#1F1B30] hover:bg-slate-200 dark:hover:bg-[#292440] rounded-xl transition-colors"
+              >
+                Add
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                value={subtaskSourceDraft}
+                onChange={(e) => setSubtaskSourceDraft(e.target.value as BacklogStepSource)}
+                aria-label="New subtask source"
+                className="px-2 py-1 text-[11px] rounded-md bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-slate-200"
+              >
+                {BACKLOG_STEP_SOURCE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+              <div className="w-20">
+                <DecimalMinutesInput
+                  value={subtaskMinutesDraft}
+                  onCommit={setSubtaskMinutesDraft}
+                  placeholder="Est m"
+                  ariaLabel="New subtask estimated minutes"
+                  className="w-full px-2 py-1 text-[11px] rounded-md bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-slate-200 font-mono"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setSubtaskBonusDraft((b) => !b)}
+                className={`px-2 py-1 text-[11px] font-medium rounded-md border ${
+                  subtaskBonusDraft
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-white/[0.1] text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {subtaskBonusDraft ? 'Bonus step' : 'Required step'}
+              </button>
+            </div>
           </div>
         </div>
 

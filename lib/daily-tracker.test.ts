@@ -11,6 +11,9 @@ import {
   getBacklogWorkKindLabel,
   getFridayToThursdayWeekBounds,
   materializeDueScheduledBacklogJobs,
+  buildStudyTaskFromBacklogJob,
+  syncBacklogJobFromStudyTask,
+  syncStudyTaskFromBacklogJob,
   sanitizeBacklogJob,
   computeDaySummary,
   computeRecordStudyBasePct,
@@ -2990,6 +2993,86 @@ test('Backlog Pace Calculator, Friday-Thursday week bounds, Calendar lesson fore
   );
   assert.equal(planAfterArrival.openCount, 6); // 5 Physics + 1 arrived Chemistry regular
   assert.equal(planAfterArrival.incomingCount, 0); // no double-counting Dec 18
+});
+
+test('Two-way Backlog <-> Study Plan sync mirrors metadata, clearing minutes, new steps, reorders, and deletes', () => {
+  const job = {
+    id: 'bl_sync_1',
+    subject: 'Chemistry',
+    lessonNumber: 'L4',
+    title: 'Organic Reactions',
+    status: 'backlog' as const,
+    estimatedMinutes: 60,
+    steps: [
+      { id: 'bs_1', title: 'Watch explanation', source: 'explanation' as const, completed: false, isBonus: false, plannedMinutes: 25, order: 0 },
+      { id: 'bs_2', title: 'Solve El Moaser', source: 'el-moaser' as const, completed: false, isBonus: false, plannedMinutes: 35, order: 1 },
+    ],
+    order: 0,
+    linkedStudyDates: ['2026-12-16'],
+    createdAtMs: 1000,
+    updatedAtMs: 1000,
+  };
+
+  // Initial Study Plan task built from Backlog job
+  let task = buildStudyTaskFromBacklogJob(job, { nowMs: 2000 });
+  assert.equal(task.title, 'L4 — Organic Reactions');
+  assert.equal(task.plannedMinutes, 60);
+  assert.equal(task.subtasks?.length, 2);
+
+  // Study Plan edits: rename task (keeping L4 — prefix), toggle bonus, rename step 1, clear step 1 minutes,
+  // add a new linked step, reorder steps
+  task = {
+    ...task,
+    title: 'L4 — Organic Reactions Revised',
+    isBonus: true,
+    plannedMinutes: 40,
+    subtasks: [
+      task.subtasks![1],
+      { ...task.subtasks![0], title: 'Watch explanation v2', plannedMinutes: undefined, isBonus: true },
+      { id: 'sub_new', backlogStepId: 'bs_new_3', title: 'Summary notes', completed: false, plannedMinutes: 15 },
+    ],
+  };
+
+  const syncedJob = syncBacklogJobFromStudyTask(job, task, '2026-12-16', 3000, {
+    syncMetadata: true,
+    syncStructure: true,
+  });
+  assert.equal(syncedJob.title, 'Organic Reactions Revised');
+  assert.equal(syncedJob.isBonus, true);
+  assert.equal(syncedJob.estimatedMinutes, 40);
+  assert.deepEqual(
+    syncedJob.steps.map((s) => s.id),
+    ['bs_2', 'bs_1', 'bs_new_3']
+  );
+  assert.equal(syncedJob.steps[1].title, 'Watch explanation v2');
+  assert.equal(syncedJob.steps[1].isBonus, true);
+  assert.equal(syncedJob.steps[1].plannedMinutes, undefined);
+  assert.equal(syncedJob.steps[0].source, 'el-moaser'); // original source preserved
+  assert.equal(syncedJob.steps[2].plannedMinutes, 15);
+
+  // Delete step bs_2 from Study Plan -> removed in Backlog too
+  const afterDeleteTask = {
+    ...task,
+    subtasks: task.subtasks!.filter((s) => s.backlogStepId !== 'bs_2'),
+  };
+  const jobAfterDelete = syncBacklogJobFromStudyTask(syncedJob, afterDeleteTask, '2026-12-16', 4000, {
+    syncStructure: true,
+    deletedBacklogStepId: 'bs_2',
+  });
+  assert.deepEqual(
+    jobAfterDelete.steps.map((s) => s.id),
+    ['bs_1', 'bs_new_3']
+  );
+
+  // Backlog -> Study Plan clearing minutes actually removes plannedMinutes on linked task & step
+  const clearedJob = {
+    ...jobAfterDelete,
+    estimatedMinutes: undefined,
+    steps: jobAfterDelete.steps.map((s) => ({ ...s, plannedMinutes: undefined })),
+  };
+  const syncedTask = syncStudyTaskFromBacklogJob(afterDeleteTask, clearedJob);
+  assert.equal(syncedTask.plannedMinutes, undefined);
+  assert.equal(syncedTask.subtasks?.find((s) => s.backlogStepId === 'bs_new_3')?.plannedMinutes, undefined);
 });
 
 

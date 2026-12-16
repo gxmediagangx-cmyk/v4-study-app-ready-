@@ -584,14 +584,20 @@ export function StudyChecklist({
                     subjSubStats.total > 0) && (
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                       {subjTime && (subjTime.focusedSec > 0 || subjTime.elapsedSec > 0) && (
-                        <span
-                          data-testid={`subject-time-totals-${subject}`}
-                          className="text-emerald-700 dark:text-emerald-400"
-                        >
-                          {formatSavedStudyDuration(subjTime.focusedSec)} focused
-                          {subjTime.elapsedSec > 0
-                            ? ` · ${formatSavedStudyDuration(subjTime.elapsedSec)} elapsed`
-                            : ''}
+                        <span data-testid={`subject-time-totals-${subject}`}>
+                          <span className="text-emerald-700 dark:text-emerald-400">
+                            {formatSavedStudyDuration(subjTime.focusedSec)} focused
+                          </span>
+                          {subjTime.elapsedSec > 0 && (
+                            <>
+                              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                                {' '}·{' '}
+                              </span>
+                              <span className="text-sky-600 dark:text-sky-400">
+                                {formatSavedStudyDuration(subjTime.elapsedSec)} elapsed
+                              </span>
+                            </>
+                          )}
                         </span>
                       )}
                       {subjTime &&

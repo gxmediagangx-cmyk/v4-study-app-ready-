@@ -86,6 +86,7 @@ import {
   type BacklogPriority,
   type BacklogStep,
   type BacklogWorkKind,
+  type SyncBacklogFromStudyTaskOptions,
   type ForecastedBatch,
   type DailyMissionHistoryEntry,
   type MissionRoutineTemplate,
@@ -646,15 +647,27 @@ function MizanWorkspace() {
         noteStudyTaskActivity(prev, id, nextTasks, dailyState.dateKey)
       );
     }
+    const updatedTask = nextTasks.find((t) => t.id === id);
+    if (updatedTask?.backlogJobId) {
+      syncBacklogFromStudyTask(updatedTask, {
+        syncMetadata: true,
+        clearJobEstimate: timing.plannedMinutes === undefined,
+      });
+    }
   };
 
   const handleUpdateTaskTitle = (id: string, title: string) => {
     const clean = sanitizeMultilineTitle(title, LIMITS.MAX_TASK_TITLE_LEN);
     if (!clean) return;
+    const nextTasks = dailyState.studyTasks.map((t) => (t.id === id ? { ...t, title: clean } : t));
     persistState({
       ...dailyState,
-      studyTasks: dailyState.studyTasks.map((t) => (t.id === id ? { ...t, title: clean } : t)),
+      studyTasks: nextTasks,
     });
+    const updatedTask = nextTasks.find((t) => t.id === id);
+    if (updatedTask?.backlogJobId) {
+      syncBacklogFromStudyTask(updatedTask, { syncMetadata: true });
+    }
   };
 
   const handleDeleteTask = (id: string) => {
@@ -1116,88 +1129,111 @@ function MizanWorkspace() {
   ) => {
     const clean = sanitizeMultilineTitle(title, LIMITS.MAX_TASK_TITLE_LEN);
     if (!clean) return;
+    const nextTasks = dailyState.studyTasks.map((t) => {
+      if (t.id !== taskId) return t;
+      const current = t.subtasks ?? [];
+      if (current.length >= LIMITS.MAX_SUBTASKS) return t;
+      const planned = sanitizeMinutes(options?.plannedMinutes);
+      const stepId = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const newSub: StudySubtask = {
+        id: stepId,
+        title: clean,
+        completed: false,
+        ...(t.backlogJobId ? { backlogStepId: `bs_${stepId}` } : {}),
+        ...(options?.isBonus ? { isBonus: true } : {}),
+        ...(planned !== undefined ? { plannedMinutes: planned } : {}),
+      };
+      const nextSubtasks = [...current, newSub];
+      return {
+        ...t,
+        completed: computeTaskCompletionFromSubtasks(nextSubtasks, false),
+        subtasks: nextSubtasks,
+      };
+    });
     persistState({
       ...dailyState,
-      studyTasks: dailyState.studyTasks.map((t) => {
-        if (t.id !== taskId) return t;
-        const current = t.subtasks ?? [];
-        if (current.length >= LIMITS.MAX_SUBTASKS) return t;
-        const planned = sanitizeMinutes(options?.plannedMinutes);
-        const newSub: StudySubtask = {
-          id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          title: clean,
-          completed: false,
-          ...(options?.isBonus ? { isBonus: true } : {}),
-          ...(planned !== undefined ? { plannedMinutes: planned } : {}),
-        };
-        const nextSubtasks = [...current, newSub];
-        return {
-          ...t,
-          completed: computeTaskCompletionFromSubtasks(nextSubtasks, false),
-          subtasks: nextSubtasks,
-        };
-      }),
+      studyTasks: nextTasks,
     });
+    const updatedTask = nextTasks.find((t) => t.id === taskId);
+    if (updatedTask?.backlogJobId) {
+      syncBacklogFromStudyTask(updatedTask, { syncStructure: true, syncMetadata: true });
+    }
   };
 
   const handleAddLessonSteps = (taskId: string) => {
+    const nextTasks = dailyState.studyTasks.map((t) => {
+      if (t.id !== taskId) return t;
+      if ((t.subtasks ?? []).length > 0) return t;
+      const ts = Date.now();
+      return {
+        ...t,
+        completed: false,
+        subtasks: LESSON_SUBTASK_PRESET.map((step, idx) => ({
+          id: `sub_${ts}_${idx}`,
+          title: step,
+          completed: false,
+          ...(t.backlogJobId ? { backlogStepId: `bs_pre_${ts}_${idx}` } : {}),
+        })),
+      };
+    });
     persistState({
       ...dailyState,
-      studyTasks: dailyState.studyTasks.map((t) => {
-        if (t.id !== taskId) return t;
-        if ((t.subtasks ?? []).length > 0) return t;
-        const ts = Date.now();
-        return {
-          ...t,
-          completed: false,
-          subtasks: LESSON_SUBTASK_PRESET.map((step, idx) => ({
-            id: `sub_${ts}_${idx}`,
-            title: step,
-            completed: false,
-          })),
-        };
-      }),
+      studyTasks: nextTasks,
     });
+    const updatedTask = nextTasks.find((t) => t.id === taskId);
+    if (updatedTask?.backlogJobId) {
+      syncBacklogFromStudyTask(updatedTask, { syncStructure: true, syncMetadata: true });
+    }
   };
 
   const handleUpdateSubtaskTitle = (taskId: string, subtaskId: string, title: string) => {
     const clean = sanitizeMultilineTitle(title, LIMITS.MAX_TASK_TITLE_LEN);
     if (!clean) return;
+    const nextTasks = dailyState.studyTasks.map((t) => {
+      if (t.id !== taskId) return t;
+      return {
+        ...t,
+        subtasks: (t.subtasks ?? []).map((s) =>
+          s.id === subtaskId ? { ...s, title: clean } : s
+        ),
+      };
+    });
     persistState({
       ...dailyState,
-      studyTasks: dailyState.studyTasks.map((t) => {
-        if (t.id !== taskId) return t;
-        return {
-          ...t,
-          subtasks: (t.subtasks ?? []).map((s) =>
-            s.id === subtaskId ? { ...s, title: clean } : s
-          ),
-        };
-      }),
+      studyTasks: nextTasks,
     });
+    const updatedTask = nextTasks.find((t) => t.id === taskId);
+    if (updatedTask?.backlogJobId) {
+      syncBacklogFromStudyTask(updatedTask, { syncMetadata: true });
+    }
   };
 
   const handleToggleSubtaskBonus = (taskId: string, subtaskId: string) => {
+    const nextTasks = dailyState.studyTasks.map((t) => {
+      if (t.id !== taskId) return t;
+      const nextSubtasks = (t.subtasks ?? []).map((s) => {
+        if (s.id !== subtaskId) return s;
+        if (s.isBonus) {
+          const rest = { ...s };
+          delete rest.isBonus;
+          return rest;
+        }
+        return { ...s, isBonus: true };
+      });
+      return {
+        ...t,
+        completed: computeTaskCompletionFromSubtasks(nextSubtasks, t.completed),
+        subtasks: nextSubtasks,
+      };
+    });
     persistState({
       ...dailyState,
-      studyTasks: dailyState.studyTasks.map((t) => {
-        if (t.id !== taskId) return t;
-        const nextSubtasks = (t.subtasks ?? []).map((s) => {
-          if (s.id !== subtaskId) return s;
-          if (s.isBonus) {
-            const rest = { ...s };
-            delete rest.isBonus;
-            return rest;
-          }
-          return { ...s, isBonus: true };
-        });
-        return {
-          ...t,
-          completed: computeTaskCompletionFromSubtasks(nextSubtasks, t.completed),
-          subtasks: nextSubtasks,
-        };
-      }),
+      studyTasks: nextTasks,
     });
+    const updatedTask = nextTasks.find((t) => t.id === taskId);
+    if (updatedTask?.backlogJobId) {
+      syncBacklogFromStudyTask(updatedTask, { syncMetadata: true });
+    }
   };
 
   const handleUpdateSubtaskTiming = (
@@ -1277,6 +1313,10 @@ function MizanWorkspace() {
         noteStudyTaskActivity(prev, taskId, nextTasks, dailyState.dateKey)
       );
     }
+    const updatedTask = nextTasks.find((t) => t.id === taskId);
+    if (updatedTask?.backlogJobId) {
+      syncBacklogFromStudyTask(updatedTask, { syncMetadata: true });
+    }
   };
 
   const handleApplyTemplateToTask = (taskId: string, templateId: string) => {
@@ -1289,21 +1329,34 @@ function MizanWorkspace() {
       showToast(`Maximum of ${LIMITS.MAX_SUBTASKS} subtasks reached for this task.`);
       return;
     }
-    const prefix = `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-    const merged = appendTemplateSubtasks(targetTask.subtasks, tpl, prefix);
+    const prefix = `tpl_${getEventTimestampMs()}_${existingCount}`;
+    const rawMerged = appendTemplateSubtasks(targetTask.subtasks, tpl, prefix);
+    const merged = targetTask.backlogJobId
+      ? rawMerged.map((sub, idx) =>
+          idx >= existingCount && !sub.backlogStepId
+            ? { ...sub, backlogStepId: `bs_${sub.id}` }
+            : sub
+        )
+      : rawMerged;
     const addedCount = merged.length - existingCount;
 
+    const nextTasks = dailyState.studyTasks.map((t) => {
+      if (t.id !== taskId) return t;
+      return {
+        ...t,
+        completed: computeTaskCompletionFromSubtasks(merged, t.completed),
+        subtasks: merged,
+      };
+    });
     persistState({
       ...dailyState,
-      studyTasks: dailyState.studyTasks.map((t) => {
-        if (t.id !== taskId) return t;
-        return {
-          ...t,
-          completed: computeTaskCompletionFromSubtasks(merged, t.completed),
-          subtasks: merged,
-        };
-      }),
+      studyTasks: nextTasks,
     });
+
+    const updatedTask = nextTasks.find((t) => t.id === taskId);
+    if (updatedTask?.backlogJobId && addedCount > 0) {
+      syncBacklogFromStudyTask(updatedTask, { syncStructure: true, syncMetadata: true });
+    }
 
     if (addedCount > 0) {
       showToast(`Added ${addedCount} ${addedCount === 1 ? 'step' : 'steps'} from "${tpl.name}".`);
@@ -1713,11 +1766,20 @@ function MizanWorkspace() {
     [canCloudSync, user, setSyncError]
   );
 
-  const syncBacklogFromStudyTask = (task: StudyTask) => {
+  const syncBacklogFromStudyTask = (
+    task: StudyTask,
+    options?: SyncBacklogFromStudyTaskOptions
+  ) => {
     if (!task.backlogJobId) return;
     const existing = backlogJobs.find((j) => j.id === task.backlogJobId);
     if (!existing) return;
-    const synced = syncBacklogJobFromStudyTask(existing, task, dailyState.dateKey, getEventTimestampMs());
+    const synced = syncBacklogJobFromStudyTask(
+      existing,
+      task,
+      dailyState.dateKey,
+      getEventTimestampMs(),
+      options
+    );
     const nextList = sortBacklogJobs(
       backlogJobs.map((j) => (j.id === synced.id ? synced : j))
     );
@@ -1744,11 +1806,32 @@ function MizanWorkspace() {
       studyTasks: nextTasks,
     });
 
-    if (!backlogJobId) return;
+    const prevJobId = target.backlogJobId;
+    const now = getEventTimestampMs();
+
+    if (!backlogJobId) {
+      if (prevJobId && !nextTasks.some((t) => t.backlogJobId === prevJobId)) {
+        const prevJob = backlogJobs.find((j) => j.id === prevJobId);
+        if (prevJob && prevJob.linkedStudyDates.includes(dailyState.dateKey)) {
+          const updatedPrevJob: BacklogJob = {
+            ...prevJob,
+            linkedStudyDates: prevJob.linkedStudyDates.filter((d) => d !== dailyState.dateKey),
+            updatedAtMs: now,
+          };
+          const nextList = sortBacklogJobs(
+            backlogJobs.map((j) => (j.id === updatedPrevJob.id ? updatedPrevJob : j))
+          );
+          setBacklogJobs(nextList);
+          saveLocalBacklogJobs(nextList);
+          void persistBacklogJob(updatedPrevJob, false);
+        }
+      }
+      return;
+    }
+
     const existing = backlogJobs.find((j) => j.id === backlogJobId);
     if (!existing) return;
 
-    const now = getEventTimestampMs();
     const linkedStudyDates = existing.linkedStudyDates.includes(dailyState.dateKey)
       ? existing.linkedStudyDates
       : [...existing.linkedStudyDates, dailyState.dateKey];
@@ -1761,10 +1844,34 @@ function MizanWorkspace() {
       ? syncBacklogJobFromStudyTask(withLink, updatedTask, dailyState.dateKey, now)
       : withLink;
 
-    const nextList = sortBacklogJobs(backlogJobs.map((j) => (j.id === synced.id ? synced : j)));
+    const nextList = sortBacklogJobs(
+      backlogJobs.map((j) => {
+        if (j.id === synced.id) return synced;
+        if (
+          prevJobId &&
+          prevJobId !== synced.id &&
+          j.id === prevJobId &&
+          !nextTasks.some((t) => t.backlogJobId === prevJobId) &&
+          j.linkedStudyDates.includes(dailyState.dateKey)
+        ) {
+          return {
+            ...j,
+            linkedStudyDates: j.linkedStudyDates.filter((d) => d !== dailyState.dateKey),
+            updatedAtMs: now,
+          };
+        }
+        return j;
+      })
+    );
     setBacklogJobs(nextList);
     saveLocalBacklogJobs(nextList);
     void persistBacklogJob(synced, false);
+    if (prevJobId && prevJobId !== synced.id) {
+      const updatedOld = nextList.find((j) => j.id === prevJobId);
+      if (updatedOld && !nextTasks.some((t) => t.backlogJobId === prevJobId)) {
+        void persistBacklogJob(updatedOld, false);
+      }
+    }
   };
 
   const handleCreateBacklogJob = (payload: {
@@ -1777,6 +1884,7 @@ function MizanWorkspace() {
     isBonus?: boolean;
     estimatedMinutes?: number;
     targetDateKey?: string;
+    sourceNote?: string;
     notes?: string;
     steps?: BacklogStep[];
   }): BacklogJob => {
@@ -1803,6 +1911,9 @@ function MizanWorkspace() {
     }
     if (payload.targetDateKey && LIMITS.DATE_KEY_REGEX.test(payload.targetDateKey)) {
       created.targetDateKey = payload.targetDateKey;
+    }
+    if (payload.sourceNote?.trim()) {
+      created.sourceNote = payload.sourceNote.trim().slice(0, LIMITS.MAX_BACKLOG_SOURCE_LEN);
     }
     if (payload.notes?.trim()) created.notes = payload.notes.trim();
 
@@ -2352,18 +2463,28 @@ function MizanWorkspace() {
   };
 
   const handleDeleteSubtask = (taskId: string, subtaskId: string) => {
+    const targetTask = dailyState.studyTasks.find((t) => t.id === taskId);
+    const removedSub = targetTask?.subtasks?.find((s) => s.id === subtaskId);
+    const nextTasks = dailyState.studyTasks.map((t) => {
+      if (t.id !== taskId) return t;
+      const nextSubtasks = (t.subtasks ?? []).filter((s) => s.id !== subtaskId);
+      return {
+        ...t,
+        completed: computeTaskCompletionFromSubtasks(nextSubtasks, t.completed),
+        subtasks: nextSubtasks,
+      };
+    });
     persistState({
       ...dailyState,
-      studyTasks: dailyState.studyTasks.map((t) => {
-        if (t.id !== taskId) return t;
-        const nextSubtasks = (t.subtasks ?? []).filter((s) => s.id !== subtaskId);
-        return {
-          ...t,
-          completed: computeTaskCompletionFromSubtasks(nextSubtasks, t.completed),
-          subtasks: nextSubtasks,
-        };
-      }),
+      studyTasks: nextTasks,
     });
+    const updatedTask = nextTasks.find((t) => t.id === taskId);
+    if (updatedTask?.backlogJobId && removedSub?.backlogStepId) {
+      syncBacklogFromStudyTask(updatedTask, {
+        syncStructure: true,
+        deletedBacklogStepId: removedSub.backlogStepId,
+      });
+    }
   };
 
   const handleReorderTask = (taskId: string, destination: 'up' | 'down' | string) => {
@@ -2380,19 +2501,27 @@ function MizanWorkspace() {
     subtaskId: string,
     destination: 'up' | 'down' | string
   ) => {
+    let changed = false;
+    const nextTasks = dailyState.studyTasks.map((t) => {
+      if (t.id !== taskId) return t;
+      const current = t.subtasks ?? [];
+      const nextSubtasks = reorderStudySubtask(current, subtaskId, destination);
+      if (nextSubtasks === current) return t;
+      changed = true;
+      return {
+        ...t,
+        subtasks: nextSubtasks,
+      };
+    });
+    if (!changed) return;
     persistState({
       ...dailyState,
-      studyTasks: dailyState.studyTasks.map((t) => {
-        if (t.id !== taskId) return t;
-        const current = t.subtasks ?? [];
-        const nextSubtasks = reorderStudySubtask(current, subtaskId, destination);
-        if (nextSubtasks === current) return t;
-        return {
-          ...t,
-          subtasks: nextSubtasks,
-        };
-      }),
+      studyTasks: nextTasks,
     });
+    const updatedTask = nextTasks.find((t) => t.id === taskId);
+    if (updatedTask?.backlogJobId) {
+      syncBacklogFromStudyTask(updatedTask, { syncStructure: true });
+    }
   };
 
   const handleTogglePrayer = (key: PrayerKey) => {
