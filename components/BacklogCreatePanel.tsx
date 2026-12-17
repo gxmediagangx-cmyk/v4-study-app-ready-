@@ -4,7 +4,6 @@ import { useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
-  BookmarkPlus,
   Calendar,
   Check,
   Clock,
@@ -27,40 +26,7 @@ import {
   type StudyTemplate,
 } from '@/lib/daily-tracker';
 import { DecimalMinutesInput } from './DecimalMinutesInput';
-import { FeatureGuideTip } from './FeatureGuideTip';
 
-const JOB_TEMPLATES_STORAGE_KEY = 'ruvo_backlog_job_templates_v1';
-
-interface SavedBacklogJobTemplate {
-  id: string;
-  name: string;
-  subject: string;
-  workKindSelect: string;
-  priority: BacklogPriority | '';
-  estimatedMinutes: string;
-  isBonus: boolean;
-  steps: string[];
-}
-
-function loadSavedJobTemplates(): SavedBacklogJobTemplate[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(JOB_TEMPLATES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function persistSavedJobTemplates(list: SavedBacklogJobTemplate[]): void {
-  try {
-    window.localStorage.setItem(JOB_TEMPLATES_STORAGE_KEY, JSON.stringify(list));
-  } catch {
-    // Ignore storage quota issues.
-  }
-}
 
 interface BacklogCreatePanelProps {
   subjects: string[];
@@ -122,55 +88,6 @@ export function BacklogCreatePanel({
   >([]);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
-  const [savedTemplates, setSavedTemplates] = useState<SavedBacklogJobTemplate[]>(() =>
-    loadSavedJobTemplates()
-  );
-  const [templateFeedback, setTemplateFeedback] = useState('');
-
-  const subjectTemplates = savedTemplates.filter(
-    (t) => t.subject === subject || t.subject === 'All'
-  );
-
-  const handleSaveCurrentAsTemplate = () => {
-    const templateName = title.trim() || `${subject} preset`;
-    const nextItem: SavedBacklogJobTemplate = {
-      id: `tpl_${Date.now().toString(36)}`,
-      name: templateName,
-      subject: subject || 'General',
-      workKindSelect,
-      priority,
-      estimatedMinutes,
-      isBonus,
-      steps: steps.map((s) => s.title),
-    };
-    const nextList = [nextItem, ...savedTemplates].slice(0, 20);
-    setSavedTemplates(nextList);
-    persistSavedJobTemplates(nextList);
-    setTemplateFeedback(`Saved "${templateName}"`);
-    window.setTimeout(() => setTemplateFeedback(''), 2200);
-  };
-
-  const handleApplyTemplate = (tpl: SavedBacklogJobTemplate) => {
-    if (!title.trim()) setTitle(tpl.name);
-    setWorkKindSelect(tpl.workKindSelect);
-    setPriority(tpl.priority);
-    setEstimatedMinutes(tpl.estimatedMinutes);
-    setIsBonus(tpl.isBonus);
-    setSteps(
-      tpl.steps.map((stTitle, idx) => ({
-        id: `tplst_${Date.now().toString(36)}_${idx}`,
-        title: stTitle,
-        source: 'custom',
-        isBonus: false,
-      }))
-    );
-  };
-
-  const handleDeleteTemplate = (id: string) => {
-    const nextList = savedTemplates.filter((t) => t.id !== id);
-    setSavedTemplates(nextList);
-    persistSavedJobTemplates(nextList);
-  };
 
   const handleAddSubtask = () => {
     const clean = subtaskDraft.trim();
@@ -344,56 +261,6 @@ export function BacklogCreatePanel({
           </div>
         </div>
 
-        {/* Reusable Subject Job Templates */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Templates for {subject}
-              </span>
-              <FeatureGuideTip guideId="job-templates" />
-            </div>
-            <button
-              type="button"
-              onClick={handleSaveCurrentAsTemplate}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-violet-600 dark:text-violet-300 hover:underline cursor-pointer"
-            >
-              <BookmarkPlus className="w-3 h-3" aria-hidden="true" />
-              <span>Save Template</span>
-            </button>
-          </div>
-          {templateFeedback && (
-            <p className="text-[11px] text-emerald-600 dark:text-emerald-400">{templateFeedback}</p>
-          )}
-          {subjectTemplates.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {subjectTemplates.map((tpl) => (
-                <div
-                  key={tpl.id}
-                  className="inline-flex items-center gap-1 rounded-lg border border-violet-500/25 bg-violet-500/10 pl-2 pr-1 py-1 text-[11px] font-medium text-violet-700 dark:text-violet-200"
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleApplyTemplate(tpl)}
-                    className="hover:underline cursor-pointer max-w-[140px] truncate"
-                    title={`Apply template: ${tpl.name}`}
-                  >
-                    {tpl.name}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteTemplate(tpl.id)}
-                    aria-label={`Delete template ${tpl.name}`}
-                    className="p-0.5 rounded text-violet-400 hover:text-rose-400 cursor-pointer"
-                  >
-                    <X className="w-2.5 h-2.5" aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
         {/* Priority / Estimated Time / Bonus row */}
         <div className="grid grid-cols-3 gap-2">
           <label className="relative flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-[#171424] border border-slate-200 dark:border-white/[0.1]">
@@ -426,7 +293,8 @@ export function BacklogCreatePanel({
               type="number"
               min={0}
               max={1440}
-              step={5}
+              step="any"
+              inputMode="decimal"
               value={estimatedMinutes}
               onChange={(e) => setEstimatedMinutes(e.target.value)}
               placeholder={summedStepMinutes > 0 ? `${summedStepMinutes}m` : 'Mins'}

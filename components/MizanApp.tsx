@@ -1986,8 +1986,7 @@ function MizanWorkspace() {
 
   const handleAddBacklogJobsToStudyPlan = (
     jobIds: string[],
-    targetDateKey: string,
-    selectedStepIdsByJob?: Record<string, string[]>
+    targetDateKey: string
   ) => {
     const byId = new Map(backlogJobs.map((j) => [j.id, j]));
     const jobsToAdd = jobIds
@@ -2019,11 +2018,7 @@ function MizanWorkspace() {
 
       if (targetDateKey === dailyState.dateKey) {
         if (!existingLinks.has(job.id)) {
-          addedTasks.push(
-            buildStudyTaskFromBacklogJob(job, {
-              selectedStepIds: selectedStepIdsByJob?.[job.id],
-            })
-          );
+          addedTasks.push(buildStudyTaskFromBacklogJob(job));
           existingLinks.add(job.id);
           addedCount += 1;
         }

@@ -88,11 +88,7 @@ interface BacklogWorkspaceProps {
   onUpdateJob: (job: BacklogJob) => void;
   onDeleteJob: (jobId: string) => void;
   onReorderJob: (jobId: string, direction: 'up' | 'down') => void;
-  onAddJobsToStudyPlan: (
-    jobIds: string[],
-    targetDateKey: string,
-    selectedStepIdsByJob?: Record<string, string[]>
-  ) => void;
+  onAddJobsToStudyPlan: (jobIds: string[], targetDateKey: string) => void;
   onOpenStudyPlanTask: (backlogJobId: string) => void;
   initialSelectedJobId?: string | null;
   subjectPrefs?: BacklogSubjectPreferences;
@@ -216,7 +212,6 @@ export function BacklogWorkspace({
 
   const [checkedJobIds, setCheckedJobIds] = useState<string[]>([]);
   const [targetDateKey, setTargetDateKey] = useState(activeDateKey);
-  const [selectedStepIdsByJob, setSelectedStepIdsByJob] = useState<Record<string, string[]>>({});
 
   // New step form inside details panel
   const [newStepTitle, setNewStepTitle] = useState('');
@@ -444,7 +439,7 @@ export function BacklogWorkspace({
       }
       return;
     }
-    onAddJobsToStudyPlan(unlinkedIds, targetDateKey, selectedStepIdsByJob);
+    onAddJobsToStudyPlan(unlinkedIds, targetDateKey);
     setCheckedJobIds([]);
   };
 
@@ -511,22 +506,11 @@ export function BacklogWorkspace({
     });
   };
 
-  const toggleStepPlanSelection = (jobId: string, stepId: string) => {
-    setSelectedStepIdsByJob((prev) => {
-      const cur = prev[jobId] ?? [];
-      const next = cur.includes(stepId)
-        ? cur.filter((id) => id !== stepId)
-        : [...cur, stepId];
-      return { ...prev, [jobId]: next };
-    });
-  };
-
   const renderDetailsPanel = (job: BacklogJob, isMobileSheet = false) => {
     const stepCounts = getBacklogJobStepCounts(job);
     const est = resolveBacklogJobEstimateMinutes(job);
     const isLinkedTarget = linkedJobIdsOnTargetDate.has(job.id);
     const reqDone = areBacklogRequiredStepsDone(job);
-    const selectedStepsForThisJob = selectedStepIdsByJob[job.id] ?? [];
 
     return (
       <div className="flex flex-col h-full">
@@ -575,22 +559,12 @@ export function BacklogWorkspace({
             ) : (
               <button
                 type="button"
-                onClick={() =>
-                  onAddJobsToStudyPlan(
-                    [job.id],
-                    targetDateKey,
-                    selectedStepsForThisJob.length > 0
-                      ? { [job.id]: selectedStepsForThisJob }
-                      : undefined
-                  )
-                }
+                onClick={() => onAddJobsToStudyPlan([job.id], targetDateKey)}
                 className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg bg-violet-600 text-white hover:bg-violet-500 transition-colors"
               >
                 <CalendarPlus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>
-                  {selectedStepsForThisJob.length > 0
-                    ? `Add ${selectedStepsForThisJob.length} steps to ${targetDateKey === activeDateKey ? 'Today' : targetDateKey.slice(5)}`
-                    : `Add to ${targetDateKey === activeDateKey ? 'Today' : targetDateKey.slice(5)}`}
+                  {`Add to ${targetDateKey === activeDateKey ? 'Today' : targetDateKey.slice(5)}`}
                 </span>
               </button>
             )}

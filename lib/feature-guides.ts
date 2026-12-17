@@ -77,15 +77,15 @@ export const FEATURE_GUIDES: readonly FeatureGuideEntry[] = [
   {
     id: 'job-templates',
     category: 'Efficiency',
-    title: 'Reusable Subject Job Templates',
+    title: 'Synced Subtask Templates',
     shortTip:
-      'Save a job setup (title pattern, type, time estimate, bonus, and subtasks) once and reuse it in one click.',
+      'Save reusable step flows with per-step target minutes once, then apply them with "+ Use template…" across Study Plan, Backlog, and Calendar.',
     whyItHelps:
-      'Eliminates retyping the same Watch + Notes + Questions steps every week for Chemistry, Physics, or Arabic.',
+      'Eliminates retyping the same Watch + Notes + Questions steps and keeps your template times synced across all devices.',
     quickSteps: [
-      'Fill out the Add New Task panel the way you like it.',
-      'Click "Save Template" to store it under that subject.',
-      'Next time, pick the template chip to auto-fill everything in a second.',
+      'Create custom subtask sets with optional minutes under Study Plan -> Templates or Settings.',
+      'Pick "+ Use template…" inside Backlog (Add or Edit), Calendar Auto-Add, or any Study Plan task.',
+      'All step titles and target minutes copy over automatically.',
     ],
   },
   {
