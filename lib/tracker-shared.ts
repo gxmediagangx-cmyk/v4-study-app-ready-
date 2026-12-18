@@ -62,6 +62,8 @@ export interface StudyTask {
   timerFinishedAt?: number;
   focusCheckpointSec?: number;
   focusSplits?: number[];
+  /** Parallel to focusSplits: optional label for each recorded split ('' when unnamed). */
+  focusSplitLabels?: string[];
   backlogJobId?: string;
 }
 
@@ -156,10 +158,28 @@ export interface SocialConnectionsMap {
   calledFriend: HabitEntry;
 }
 
+export interface RetainedDeletedTaskTimer {
+  taskId: string;
+  taskTitle: string;
+  subject: string;
+  timerStartedAt: number;
+  timerFinishedAt?: number;
+  focusedSec: number;
+  deletedAtMs: number;
+}
+
+export interface SharedElapsedSession {
+  startedAt?: number;
+  stoppedAt?: number;
+}
+
 export interface DailyState {
   dayLabel: string;
   dateKey: string;
   studyTasks: StudyTask[];
+  retainedTaskTimers?: RetainedDeletedTaskTimer[];
+  sharedElapsedStartedAt?: number;
+  sharedElapsedStoppedAt?: number;
   prayers: PrayersMap;
   physicalActivity: HabitEntry;
   reviewVideo: HabitEntry;
@@ -182,6 +202,7 @@ export interface DailyRecord {
   friendsCalledDone: boolean;
   overallScore: number;
   studyTasks: StudyTask[];
+  retainedTaskTimers?: RetainedDeletedTaskTimer[];
   prayers: PrayersMap;
   physicalNote: string;
   videoNote: string;
@@ -270,11 +291,14 @@ export interface StopwatchLogEntry {
   taskTitle: string;
   subject: string;
   subtaskTitle?: string;
+  splitName?: string;
   focusedSec: number;
   elapsedSec: number;
   splitSec?: number;
   loggedMinutes?: number;
   splits?: number[];
+  /** Parallel to splits: optional label for each recorded split ('' when unnamed). */
+  splitLabels?: string[];
 }
 
 export interface StopwatchLogDayGroup {
@@ -328,6 +352,7 @@ export const LIMITS = {
   MAX_TIMER_EPOCH_MS: 9_999_999_999_999,
   MAX_FOCUS_ACCUMULATED_SEC: 604_800,
   MAX_FOCUS_SPLITS: 100,
+  MAX_RETAINED_TASK_TIMERS: 50,
   MAX_STOPWATCH_LOGS: 250,
   MAX_FRIEND_COUNT: 50,
   MAX_SCORE_WITH_BONUS: 150,

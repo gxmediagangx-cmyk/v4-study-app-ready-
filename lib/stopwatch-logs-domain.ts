@@ -77,6 +77,7 @@ export function sanitizeStopwatchLogEntry(
 
   const subject = normalizeSubject(raw.subject);
   const subtaskTitle = sanitizeText(raw.subtaskTitle ?? '', LIMITS.MAX_TASK_TITLE_LEN);
+  const splitName = sanitizeText(raw.splitName ?? '', LIMITS.MAX_TASK_TITLE_LEN);
   const focusedSec = clampNonNegInt(raw.focusedSec, LIMITS.MAX_FOCUS_ACCUMULATED_SEC);
   const elapsedSec = Math.max(
     focusedSec,
@@ -86,11 +87,20 @@ export function sanitizeStopwatchLogEntry(
   const loggedMinutes = sanitizeSummedLogMinutes(raw.loggedMinutes);
 
   const splits: number[] = [];
+  const splitLabels: string[] = [];
+  const rawLabels = Array.isArray(raw.splitLabels) ? raw.splitLabels : [];
   if (Array.isArray(raw.splits)) {
-    for (const s of raw.splits.slice(0, LIMITS.MAX_FOCUS_SPLITS)) {
+    for (let i = 0; i < raw.splits.length && splits.length < LIMITS.MAX_FOCUS_SPLITS; i++) {
+      const s = raw.splits[i];
       const sec = clampNonNegInt(s, LIMITS.MAX_FOCUS_ACCUMULATED_SEC);
       if (sec >= 0 && Number.isFinite(Number(s))) {
         splits.push(sec);
+        const rawLabel = rawLabels[i];
+        splitLabels.push(
+          typeof rawLabel === 'string'
+            ? sanitizeText(rawLabel, LIMITS.MAX_TASK_TITLE_LEN)
+            : ''
+        );
       }
     }
   }
@@ -110,6 +120,9 @@ export function sanitizeStopwatchLogEntry(
   if (subtaskTitle) {
     clean.subtaskTitle = subtaskTitle;
   }
+  if (splitName) {
+    clean.splitName = splitName;
+  }
   if (splitSec > 0) {
     clean.splitSec = splitSec;
   }
@@ -118,8 +131,38 @@ export function sanitizeStopwatchLogEntry(
   }
   if (splits.length > 0) {
     clean.splits = splits;
+    if (splitLabels.some(Boolean)) {
+      clean.splitLabels = splitLabels;
+    }
   }
 
+  return clean;
+}
+
+export function hasStopwatchLogFocusData(entry: StopwatchLogEntry): boolean {
+  return (
+    entry.focusedSec > 0 ||
+    (entry.splitSec !== undefined && entry.splitSec > 0) ||
+    (entry.loggedMinutes !== undefined && entry.loggedMinutes > 0) ||
+    (Array.isArray(entry.splits) && entry.splits.length > 0)
+  );
+}
+
+export function stripStopwatchLogFocus(entry: StopwatchLogEntry): StopwatchLogEntry {
+  const clean: StopwatchLogEntry = {
+    id: entry.id,
+    dateKey: entry.dateKey,
+    recordedAtMs: entry.recordedAtMs,
+    action: entry.action,
+    taskId: entry.taskId,
+    taskTitle: entry.taskTitle,
+    subject: entry.subject,
+    focusedSec: 0,
+    elapsedSec: clampNonNegInt(entry.elapsedSec, LIMITS.MAX_FOCUS_ACCUMULATED_SEC),
+  };
+  if (entry.subtaskTitle) {
+    clean.subtaskTitle = entry.subtaskTitle;
+  }
   return clean;
 }
 

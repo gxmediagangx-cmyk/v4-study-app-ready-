@@ -164,4 +164,143 @@ describe('cloud-merge helpers', () => {
     assert.equal(computeStableTimestampFallback('tpl_1773158400000_ab12'), 1773158400000);
     assert.equal(computeStableTimestampFallback('no_timestamp_here'), 0);
   });
+
+  it('treats retainedTaskTimers as meaningful and merges same-day deleted timers keeping dropped focus', () => {
+    const now = new Date(2026, 2, 10, 15, 0, 0);
+    const t0 = now.getTime() - 600_000;
+    const t1 = now.getTime() - 300_000;
+
+    const retainedOnly = {
+      ...createInitialDailyState(now),
+      retainedTaskTimers: [
+        {
+          taskId: 'task_a',
+          taskTitle: 'Deleted early task',
+          subject: 'Physics',
+          timerStartedAt: t0,
+          timerFinishedAt: t1,
+          focusedSec: 0,
+          deletedAtMs: t1,
+        },
+      ],
+    };
+    assert.equal(hasMeaningfulDailyState(retainedOnly), true);
+
+    const cloud = {
+      ...createInitialDailyState(now),
+      retainedTaskTimers: [
+        {
+          taskId: 'task_a',
+          taskTitle: 'Deleted early task',
+          subject: 'Physics',
+          timerStartedAt: t0 + 60_000,
+          timerFinishedAt: t1,
+          focusedSec: 240,
+          deletedAtMs: t1,
+        },
+      ],
+    };
+    const res = mergeDailyStatesForSignIn({
+      cloudState: cloud,
+      cloudExists: true,
+      localState: retainedOnly,
+      now,
+    });
+    assert.equal(res.needsCloudSave, true);
+    assert.equal(res.mergedState.retainedTaskTimers?.length, 1);
+    assert.equal(res.mergedState.retainedTaskTimers?.[0].timerStartedAt, t0);
+    assert.equal(res.mergedState.retainedTaskTimers?.[0].focusedSec, 0);
+  });
+
+  it('merges open retainedTaskTimers by keeping timerFinishedAt omitted until stopped on either side', () => {
+    const now = new Date(2026, 2, 10, 15, 30, 0);
+    const t0 = now.getTime() - 900_000;
+    const t1 = now.getTime() - 600_000;
+    const t2 = now.getTime() - 120_000;
+
+    const openEntry = {
+      taskId: 'task_open',
+      taskTitle: 'Independent elapsed',
+      subject: 'Math',
+      timerStartedAt: t0,
+      focusedSec: 180,
+      deletedAtMs: t1,
+    };
+
+    const bothOpen = mergeDailyStatesForSignIn({
+      cloudState: { ...createInitialDailyState(now), retainedTaskTimers: [openEntry] },
+      cloudExists: true,
+      localState: { ...createInitialDailyState(now), retainedTaskTimers: [{ ...openEntry, deletedAtMs: t1 + 1000 }] },
+      now,
+    });
+    assert.equal(bothOpen.mergedState.retainedTaskTimers?.length, 1);
+    assert.equal('timerFinishedAt' in bothOpen.mergedState.retainedTaskTimers![0], false);
+
+    const oneStopped = mergeDailyStatesForSignIn({
+      cloudState: { ...createInitialDailyState(now), retainedTaskTimers: [openEntry] },
+      cloudExists: true,
+      localState: {
+        ...createInitialDailyState(now),
+        retainedTaskTimers: [{ ...openEntry, timerFinishedAt: t2, deletedAtMs: t1 }],
+      },
+      now,
+    });
+    assert.equal(oneStopped.mergedState.retainedTaskTimers?.length, 1);
+    assert.equal(oneStopped.mergedState.retainedTaskTimers?.[0].timerFinishedAt, t2);
+  });
+
+  it('merges independent sharedElapsedStartedAt/sharedElapsedStoppedAt cleanly across devices', () => {
+    const now = new Date(2026, 2, 10, 16, 0, 0);
+    const t0 = now.getTime() - 1_200_000;
+    const t1 = now.getTime() - 900_000;
+    const tStop = now.getTime() - 300_000;
+    const tResume = now.getTime() - 60_000;
+
+    const elapsedOnly = {
+      ...createInitialDailyState(now),
+      sharedElapsedStartedAt: t0,
+    };
+    assert.equal(hasMeaningfulDailyState(elapsedOnly), true);
+
+    // Explicit Save & Stop on cloud beats a stale open local copy without newer resumed work
+    const stoppedWins = mergeDailyStatesForSignIn({
+      cloudState: {
+        ...createInitialDailyState(now),
+        sharedElapsedStartedAt: t1,
+        sharedElapsedStoppedAt: tStop,
+      },
+      cloudExists: true,
+      localState: elapsedOnly,
+      now,
+    });
+    assert.equal(stoppedWins.mergedState.sharedElapsedStartedAt, t0);
+    assert.equal(stoppedWins.mergedState.sharedElapsedStoppedAt, tStop);
+
+    // Newer active task resumed/started after stop clears sharedElapsedStoppedAt
+    const newerResumeWins = mergeDailyStatesForSignIn({
+      cloudState: {
+        ...createInitialDailyState(now),
+        sharedElapsedStartedAt: t0,
+        sharedElapsedStoppedAt: tStop,
+      },
+      cloudExists: true,
+      localState: {
+        ...createInitialDailyState(now),
+        sharedElapsedStartedAt: t1,
+        studyTasks: [
+          {
+            id: 'task_new',
+            title: 'Resumed offline',
+            completed: false,
+            timerStartedAt: tResume,
+            focusResumedAt: tResume,
+            focusAccumulatedSec: 0,
+          },
+        ],
+      },
+      now,
+    });
+    assert.equal(newerResumeWins.mergedState.sharedElapsedStartedAt, t0);
+    assert.equal('sharedElapsedStoppedAt' in newerResumeWins.mergedState, false);
+  });
 });

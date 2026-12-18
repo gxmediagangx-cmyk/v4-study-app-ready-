@@ -33,11 +33,13 @@ import {
   sanitizeMistakeEntry,
   sanitizeNote,
   sanitizeOtherStuffItem,
+  sanitizeRetainedTaskTimers,
   sanitizeScheduleEvent,
   sanitizeStopwatchLogEntry,
   sanitizeStudyTasks,
   sanitizeStudyTemplate,
   sanitizeText,
+  sanitizeTimerEpochMs,
   sortBacklogJobs,
   type BacklogJob,
   type DailyMissionHistoryEntry,
@@ -142,6 +144,9 @@ function serializeDailyStatePayload(uid: string, state: DailyState) {
     dayLabel: clean.dayLabel,
     dateKey: clean.dateKey,
     studyTasks: clean.studyTasks,
+    retainedTaskTimers: clean.retainedTaskTimers ?? [],
+    sharedElapsedStartedAt: clean.sharedElapsedStartedAt ?? 0,
+    sharedElapsedStoppedAt: clean.sharedElapsedStoppedAt ?? 0,
     prayers: clean.prayers,
     physicalActivity: clean.physicalActivity,
     reviewVideo: clean.reviewVideo,
@@ -158,6 +163,7 @@ function serializeRecordCreatePayload(uid: string, archivedRecord: DailyRecord) 
     dayLabel: archivedRecord.dayLabel,
     dateKey: archivedRecord.dateKey,
     studyTasks: archivedRecord.studyTasks,
+    retainedTaskTimers: archivedRecord.retainedTaskTimers,
     prayers: archivedRecord.prayers,
     physicalActivity: {
       completed: archivedRecord.physicalDone,
@@ -197,6 +203,9 @@ function serializeRecordCreatePayload(uid: string, archivedRecord: DailyRecord) 
     friendsCalledDone: summary.friendsCalledDone,
     overallScore: summary.overallScore,
     studyTasks: cleanArchiveState.studyTasks,
+    ...(cleanArchiveState.retainedTaskTimers && cleanArchiveState.retainedTaskTimers.length > 0
+      ? { retainedTaskTimers: cleanArchiveState.retainedTaskTimers }
+      : {}),
     prayers: cleanArchiveState.prayers,
     physicalNote: sanitizeNote(cleanArchiveState.physicalActivity.note, LIMITS.MAX_NOTE_LEN),
     videoNote: sanitizeNote(cleanArchiveState.reviewVideo.note, LIMITS.MAX_NOTE_LEN),
@@ -517,6 +526,11 @@ export function subscribeToDailyState(
         dayLabel: String(raw.dayLabel ?? ''),
         dateKey: String(raw.dateKey ?? ''),
         studyTasks: Array.isArray(raw.studyTasks) ? raw.studyTasks : [],
+        retainedTaskTimers: Array.isArray(raw.retainedTaskTimers)
+          ? raw.retainedTaskTimers
+          : undefined,
+        sharedElapsedStartedAt: sanitizeTimerEpochMs(raw.sharedElapsedStartedAt),
+        sharedElapsedStoppedAt: sanitizeTimerEpochMs(raw.sharedElapsedStoppedAt),
         prayers: raw.prayers ?? createInitialDailyState().prayers,
         physicalActivity: raw.physicalActivity ?? { completed: false, note: '' },
         reviewVideo: raw.reviewVideo ?? { completed: false, note: '' },
@@ -621,7 +635,7 @@ async function diagnoseDailyStateRuleIssues(
       const allowedTaskKeys = [
         'id', 'title', 'completed', 'subject', 'subtasks', 'isBonus', 'plannedMinutes', 'actualMinutes',
         'timerStartedAt', 'focusAccumulatedSec', 'focusResumedAt', 'timerFinishedAt',
-        'focusCheckpointSec', 'focusSplits',
+        'focusCheckpointSec', 'focusSplits', 'focusSplitLabels',
       ];
       checkMapKeys('tasks[0]', t0, ['id', 'title', 'completed'], allowedTaskKeys);
       if (typeof t0.id !== 'string' || t0.id.length < 1 || t0.id.length > 64) issues.push(`tasks[0].id="${String(t0.id)}"`);
@@ -641,6 +655,19 @@ async function diagnoseDailyStateRuleIssues(
           issues.push(`tasks[0].focusSplits len`);
         } else if (t0.focusSplits.length > 0 && !isNumInRange(t0.focusSplits[0], 0, 604800)) {
           issues.push(`tasks[0].focusSplits[0]=${String(t0.focusSplits[0])}`);
+        }
+      }
+      if (t0.focusSplitLabels !== undefined) {
+        if (
+          !Array.isArray(t0.focusSplitLabels) ||
+          t0.focusSplitLabels.length > LIMITS.MAX_FOCUS_SPLITS
+        ) {
+          issues.push(`tasks[0].focusSplitLabels len`);
+        } else if (
+          t0.focusSplitLabels.length > 0 &&
+          (typeof t0.focusSplitLabels[0] !== 'string' || utf8Len(t0.focusSplitLabels[0]) > 200)
+        ) {
+          issues.push(`tasks[0].focusSplitLabels[0]`);
         }
       }
       if (Array.isArray(t0.subtasks)) {
@@ -671,7 +698,8 @@ async function diagnoseDailyStateRuleIssues(
       const raw = snap.data();
       const rawKeys = Object.keys(raw).sort().join(',');
       const allowedTop = new Set([
-        'ownerId', 'dayLabel', 'dateKey', 'studyTasks', 'prayers',
+        'ownerId', 'dayLabel', 'dateKey', 'studyTasks', 'retainedTaskTimers',
+        'sharedElapsedStartedAt', 'sharedElapsedStoppedAt', 'prayers',
         'physicalActivity', 'reviewVideo', 'socialConnections', 'dayNote', 'createdAt', 'updatedAt',
       ]);
       const extraKeys = Object.keys(raw).filter((k) => !allowedTop.has(k));
@@ -721,6 +749,9 @@ export async function saveDailyState(
     dayLabel: payload.dayLabel,
     dateKey: payload.dateKey,
     studyTasks: payload.studyTasks,
+    retainedTaskTimers: payload.retainedTaskTimers,
+    sharedElapsedStartedAt: payload.sharedElapsedStartedAt,
+    sharedElapsedStoppedAt: payload.sharedElapsedStoppedAt,
     prayers: payload.prayers,
     physicalActivity: payload.physicalActivity,
     reviewVideo: payload.reviewVideo,
@@ -789,6 +820,12 @@ export function subscribeToRecords(
           friendsCalledDone: Boolean(raw.friendsCalledDone),
           overallScore: Number(raw.overallScore ?? 0),
           studyTasks: sanitizeStudyTasks(Array.isArray(raw.studyTasks) ? raw.studyTasks : []),
+          ...(() => {
+            const retained = sanitizeRetainedTaskTimers(
+              Array.isArray(raw.retainedTaskTimers) ? raw.retainedTaskTimers : []
+            );
+            return retained.length > 0 ? { retainedTaskTimers: retained } : {};
+          })(),
           prayers: raw.prayers ?? createInitialDailyState().prayers,
           physicalNote: String(raw.physicalNote ?? ''),
           videoNote: String(raw.videoNote ?? ''),
@@ -872,6 +909,9 @@ export async function archiveDayAtomic(
         dayLabel: nextPayload.dayLabel,
         dateKey: nextPayload.dateKey,
         studyTasks: nextPayload.studyTasks,
+        retainedTaskTimers: nextPayload.retainedTaskTimers,
+        sharedElapsedStartedAt: nextPayload.sharedElapsedStartedAt,
+        sharedElapsedStoppedAt: nextPayload.sharedElapsedStoppedAt,
         prayers: nextPayload.prayers,
         physicalActivity: nextPayload.physicalActivity,
         reviewVideo: nextPayload.reviewVideo,
@@ -1396,11 +1436,18 @@ export function subscribeToStopwatchLogs(
               typeof raw.subtaskTitle === 'string' && raw.subtaskTitle.trim()
                 ? raw.subtaskTitle
                 : undefined,
+            splitName:
+              typeof raw.splitName === 'string' && raw.splitName.trim()
+                ? raw.splitName
+                : undefined,
             focusedSec: Number(raw.focusedSec ?? 0),
             elapsedSec: Number(raw.elapsedSec ?? 0),
             splitSec: Number(raw.splitSec ?? 0),
             loggedMinutes: Number(raw.loggedMinutes ?? 0),
             splits: Array.isArray(raw.splits) ? raw.splits.map((n: unknown) => Number(n ?? 0)) : [],
+            splitLabels: Array.isArray(raw.splitLabels)
+              ? raw.splitLabels.map((l: unknown) => (typeof l === 'string' ? l : ''))
+              : undefined,
           },
           d.id
         );
@@ -1449,15 +1496,46 @@ export async function saveStopwatchLogToCloud(
       taskTitle: clean.taskTitle,
       subject: clean.subject,
       subtaskTitle: clean.subtaskTitle ?? '',
+      ...(clean.splitName ? { splitName: clean.splitName } : {}),
       focusedSec: clean.focusedSec,
       elapsedSec: clean.elapsedSec,
       splitSec: clean.splitSec ?? 0,
       loggedMinutes: clean.loggedMinutes ?? 0,
       splits: clean.splits ?? [],
+      ...(clean.splitLabels && clean.splitLabels.some(Boolean)
+        ? { splitLabels: clean.splitLabels }
+        : {}),
       createdAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function clearStopwatchLogFocusInCloud(
+  uid: string,
+  logId: string,
+  options?: { clearSplitMeta?: boolean }
+): Promise<boolean> {
+  const safeId = logId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  if (!safeId) return true;
+  const path = `users/${uid}/stopwatchLogs/${safeId}`;
+  const ref = doc(db, 'users', uid, 'stopwatchLogs', safeId);
+  try {
+    await updateDoc(ref, {
+      focusedSec: 0,
+      splitSec: 0,
+      loggedMinutes: 0,
+      splits: [],
+      ...(options?.clearSplitMeta ? { splitName: '', splitLabels: [] } : {}),
+    });
+    return true;
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      return false;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    return false;
   }
 }
 

@@ -9,6 +9,7 @@ import {
   sanitizeMissionRoutineTemplates,
   sanitizeMistakesList,
   sanitizeOtherStuffList,
+  sanitizeRetainedTaskTimers,
   sanitizeScheduleEvents,
   sanitizeStopwatchLogsList,
   sanitizeStudyTemplates,
@@ -42,6 +43,7 @@ const STORAGE_CODEX_PAIRING_KEY = 'ruvo_codex_pairing_v1';
 const STORAGE_AVATAR_KEY = 'ruvo_selected_avatar_v1';
 const STORAGE_NEXT_FOCUS_KEY = 'ruvo_next_study_focus_v1';
 const STORAGE_STOPWATCH_LOGS_KEY = 'ruvo_stopwatch_logs_v1';
+const STORAGE_PENDING_CLEARED_STOPWATCH_LOGS_KEY = 'ruvo_pending_cleared_stopwatch_logs_v1';
 const STORAGE_STOPWATCH_HISTORY_VISIBLE_KEY = 'ruvo_stopwatch_history_visible_v1';
 
 export interface LocalCodexPairing {
@@ -102,13 +104,22 @@ export function loadLocalRecords(): DailyRecord[] {
     if (!Array.isArray(parsed)) return [];
     return (parsed as (DailyRecord & { isSample?: boolean })[])
       .filter((r) => !r.isSample)
-      .map((r) => ({
-        ...r,
-        friendsTalkedDone: Boolean(r.friendsTalkedDone),
-        friendsCalledDone: Boolean(r.friendsCalledDone),
-        friendsTalkedNote: String(r.friendsTalkedNote ?? ''),
-        friendsCalledNote: String(r.friendsCalledNote ?? ''),
-      }));
+      .map((r) => {
+        const retained = sanitizeRetainedTaskTimers(r.retainedTaskTimers);
+        const mapped: DailyRecord = {
+          ...r,
+          friendsTalkedDone: Boolean(r.friendsTalkedDone),
+          friendsCalledDone: Boolean(r.friendsCalledDone),
+          friendsTalkedNote: String(r.friendsTalkedNote ?? ''),
+          friendsCalledNote: String(r.friendsCalledNote ?? ''),
+        };
+        if (retained.length > 0) {
+          mapped.retainedTaskTimers = retained;
+        } else {
+          delete mapped.retainedTaskTimers;
+        }
+        return mapped;
+      });
   } catch {
     return [];
   }
@@ -305,6 +316,67 @@ export function clearLocalStopwatchLogsCopy(): void {
   } catch {
     // Ignore storage errors gracefully
   }
+}
+
+export function loadPendingClearedStopwatchLogIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_PENDING_CLEARED_STOPWATCH_LOGS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(
+        parsed
+          .filter((v): v is string => typeof v === 'string')
+          .map((id) => id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128))
+          .filter((id) => id.length > 0)
+      )
+    ).slice(0, 500);
+  } catch {
+    return [];
+  }
+}
+
+function savePendingClearedStopwatchLogIds(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (ids.length === 0) {
+      window.localStorage.removeItem(STORAGE_PENDING_CLEARED_STOPWATCH_LOGS_KEY);
+    } else {
+      window.localStorage.setItem(
+        STORAGE_PENDING_CLEARED_STOPWATCH_LOGS_KEY,
+        JSON.stringify(ids.slice(0, 500))
+      );
+    }
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function addPendingClearedStopwatchLogIds(ids: string[]): void {
+  if (ids.length === 0) return;
+  const existing = loadPendingClearedStopwatchLogIds();
+  const merged = Array.from(
+    new Set([
+      ...existing,
+      ...ids
+        .map((id) => id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128))
+        .filter((id) => id.length > 0),
+    ])
+  );
+  savePendingClearedStopwatchLogIds(merged);
+}
+
+export function removePendingClearedStopwatchLogIds(ids: string[]): void {
+  if (ids.length === 0) return;
+  const removeSet = new Set(ids);
+  const next = loadPendingClearedStopwatchLogIds().filter((id) => !removeSet.has(id));
+  savePendingClearedStopwatchLogIds(next);
+}
+
+export function clearPendingClearedStopwatchLogIds(): void {
+  savePendingClearedStopwatchLogIds([]);
 }
 
 export function loadStopwatchHistoryVisible(): boolean {

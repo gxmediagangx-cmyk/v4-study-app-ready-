@@ -118,7 +118,19 @@
         },
         "studyTasks": {
           "type": "array",
-          "description": "Bounded list of up to 50 daily study tasks, each with optional subject (<= 48 chars), optional isBonus bool, optional plannedMinutes/actualMinutes (>0..1440, decimals allowed e.g. 4.5), optional dual-timer integers (timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits up to 100), and up to 100 subtasks (with optional cancelled/isBonus bools and optional plannedMinutes/actualMinutes >0..1440)."
+          "description": "Bounded list of up to 50 daily study tasks, each with optional subject (<= 48 chars), optional isBonus bool, optional plannedMinutes/actualMinutes (>0..1440, decimals allowed e.g. 4.5), optional dual-timer integers (timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits up to 100, optional parallel focusSplitLabels up to 100 strings <= 200 chars), and up to 100 subtasks (with optional cancelled/isBonus bools and optional plannedMinutes/actualMinutes >0..1440)."
+        },
+        "retainedTaskTimers": {
+          "type": "array",
+          "description": "Optional bounded list of up to 50 timer snapshots preserved for deleted study tasks (taskId, taskTitle, subject, timerStartedAt, optional timerFinishedAt omitted while the shared elapsed timer keeps running independently, focusedSec, deletedAtMs) so the shared elapsed clock and retained focus totals are never lost."
+        },
+        "sharedElapsedStartedAt": {
+          "type": "number",
+          "description": "Optional epoch milliseconds (0..9999999999999, 0 when unset) marking when the independent day-level shared elapsed timer started so deleting, finishing, or resetting individual tasks never stops or resets it."
+        },
+        "sharedElapsedStoppedAt": {
+          "type": "number",
+          "description": "Optional epoch milliseconds (0..9999999999999, 0 when unset/running) marking when the user explicitly pressed Save & Stop to freeze the independent shared elapsed timer."
         },
         "prayers": {
           "type": "object",
@@ -233,7 +245,11 @@
         },
         "studyTasks": {
           "type": "array",
-          "description": "Snapshot of study tasks for that day (including optional dual-timer fields timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits)."
+          "description": "Snapshot of study tasks for that day (including optional dual-timer fields timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits, and optional parallel focusSplitLabels)."
+        },
+        "retainedTaskTimers": {
+          "type": "array",
+          "description": "Optional bounded list of up to 50 retained timer entries for study tasks deleted before the day was archived (taskId, taskTitle, subject, timerStartedAt, optional timerFinishedAt sealed on archive, focusedSec, deletedAtMs)."
         },
         "prayers": {
           "type": "object",
@@ -653,6 +669,11 @@
           "description": "Optional subtask title or empty string.",
           "maxLength": 200
         },
+        "splitName": {
+          "type": "string",
+          "description": "Optional label for a standalone named split (omitted when saved as a subtask or unnamed).",
+          "maxLength": 200
+        },
         "focusedSec": {
           "type": "number",
           "description": "Focused clock reading in seconds (0..604800)."
@@ -672,6 +693,10 @@
         "splits": {
           "type": "array",
           "description": "Bounded list of up to 100 session split durations in seconds."
+        },
+        "splitLabels": {
+          "type": "array",
+          "description": "Optional parallel list of up to 100 labels (<= 200 chars each, empty string when unnamed) matching splits."
         },
         "createdAt": {
           "type": "string",

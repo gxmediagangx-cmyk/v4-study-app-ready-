@@ -22,6 +22,7 @@ import {
   mergeDailyStatesForSignIn,
 } from '@/lib/cloud-merge';
 import {
+  clearStopwatchLogFocusInCloud,
   saveArchivedRecordToCloud,
   saveBacklogJobToCloud,
   saveDailyState,
@@ -46,7 +47,9 @@ import {
   createEmptyNextStudyFocus,
   createHydrationSafeState,
   createInitialDailyState,
+  hasStopwatchLogFocusData,
   LIMITS,
+  stripStopwatchLogFocus,
   type BacklogJob,
   type DailyMissionHistoryEntry,
   type DailyRecord,
@@ -83,7 +86,9 @@ import {
   loadLocalState,
   loadLocalStopwatchLogs,
   loadLocalTemplates,
+  loadPendingClearedStopwatchLogIds,
   loadSelectedAvatarId,
+  removePendingClearedStopwatchLogIds,
   saveLocalBacklogPreferences,
   saveLocalBacklogSubjectPreferences,
   saveLocalMissionHistory,
@@ -460,6 +465,7 @@ export function useRuvoAuthAndSync() {
     let otherStuffMerged = false;
     let backlogMerged = false;
     let stopwatchLogsMerged = false;
+    const attemptedClearedLogIds = new Set<string>();
     let prefsMerged = false;
 
     const unsubState = subscribeToDailyState(
@@ -877,11 +883,25 @@ export function useRuvoAuthAndSync() {
       (cloudLogs, fromCache) => {
         if (cancelled) return;
         if (!fromCache) markTargetSynced('stopwatchLogs');
-        setStopwatchLogs(cloudLogs);
+        const pendingClearedIds = loadPendingClearedStopwatchLogIds();
+        const pendingClearedSet = new Set(pendingClearedIds);
+        const maskedCloudLogs =
+          pendingClearedSet.size > 0
+            ? cloudLogs.map((entry) =>
+                pendingClearedSet.has(entry.id) ? stripStopwatchLogFocus(entry) : entry
+              )
+            : cloudLogs;
+        setStopwatchLogs(maskedCloudLogs);
         if (!stopwatchLogsMerged && !fromCache) {
           stopwatchLogsMerged = true;
+          const localLogs =
+            pendingClearedSet.size > 0
+              ? loadLocalStopwatchLogs().map((entry) =>
+                  pendingClearedSet.has(entry.id) ? stripStopwatchLogFocus(entry) : entry
+                )
+              : loadLocalStopwatchLogs();
           const missing = findLocalItemsMissingFromCloud(
-            loadLocalStopwatchLogs(),
+            localLogs,
             cloudLogs,
             LIMITS.MAX_STOPWATCH_LOGS
           );
@@ -895,6 +915,41 @@ export function useRuvoAuthAndSync() {
               });
           } else {
             clearLocalStopwatchLogsCopy();
+          }
+        }
+        if (!fromCache && pendingClearedIds.length > 0) {
+          const cloudById = new Map(cloudLogs.map((entry) => [entry.id, entry]));
+          const localIdSet = new Set(loadLocalStopwatchLogs().map((entry) => entry.id));
+          const resolvedIds: string[] = [];
+          const toClearIds: string[] = [];
+          for (const id of pendingClearedIds) {
+            const cloudEntry = cloudById.get(id);
+            if (!cloudEntry) {
+              if (!localIdSet.has(id)) {
+                resolvedIds.push(id);
+              }
+              continue;
+            }
+            if (!hasStopwatchLogFocusData(cloudEntry)) {
+              resolvedIds.push(id);
+            } else if (!attemptedClearedLogIds.has(id)) {
+              attemptedClearedLogIds.add(id);
+              toClearIds.push(id);
+            }
+          }
+          if (resolvedIds.length > 0) {
+            removePendingClearedStopwatchLogIds(resolvedIds);
+          }
+          for (const id of toClearIds) {
+            void clearStopwatchLogFocusInCloud(user.uid, id)
+              .then((cleared) => {
+                if (cleared) {
+                  removePendingClearedStopwatchLogIds([id]);
+                }
+              })
+              .catch((err) => {
+                if (!cancelled) reportTargetSyncError('stopwatchLogs', err);
+              });
           }
         }
       },

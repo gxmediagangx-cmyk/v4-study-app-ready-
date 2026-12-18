@@ -4,6 +4,7 @@ import {
   adjustTaskFocusForManualMinutesDelta,
   appendTemplateSubtasks,
   archiveAndResetDay,
+  buildRetainedTaskTimer,
   buildSubtasksFromTemplate,
   computeAchievements,
   computeBacklogPacePlan,
@@ -36,17 +37,24 @@ import {
   getTemplatesForSubject,
   getWeekDateDays,
   groupTemplatesBySubject,
+  hasStopwatchLogFocusData,
+  isSharedElapsedActive,
   LIMITS,
+  mergeRetainedTaskTimers,
   reorderStudySubtask,
   reorderStudyTask,
   resolveEquippedAvatar,
   resolveNextDayDate,
   resolveTaskDuration,
   sanitizeDailyState,
+  sanitizeFocusSplitsWithLabels,
   sanitizeMultilineTitle,
+  sanitizeRetainedTaskTimers,
   sanitizeScheduleEvent,
+  sanitizeStudyTasks,
   sanitizeStudyTemplate,
   sanitizeStudyTemplates,
+  sealRetainedTaskTimers,
   shiftDateKey,
   createEmptyNextStudyFocus,
   sanitizeNextStudyFocus,
@@ -67,6 +75,7 @@ import {
   continueStudyTaskFocus,
   finishStudyTaskTimer,
   stopAndSaveStudyTaskTimer,
+  stripStopwatchLogFocus,
   computeStudyTaskTimings,
   formatSavedStudyDuration,
   formatLiveTimerClock,
@@ -3074,6 +3083,505 @@ test('Two-way Backlog <-> Study Plan sync mirrors metadata, clearing minutes, ne
   assert.equal(syncedTask.plannedMinutes, undefined);
   assert.equal(syncedTask.subtasks?.find((s) => s.backlogStepId === 'bs_new_3')?.plannedMinutes, undefined);
 });
+
+test('Deleted task timers preserve shared elapsed start time, task identity, and optional focus removal', () => {
+  const t0 = 1_770_000_000_000;
+  const t1 = t0 + 300_000; // +5 min
+  const t2 = t0 + 600_000; // +10 min
+  const t3 = t0 + 900_000; // +15 min
+
+  let taskA = startStudyTaskTimer(
+    { id: 'task_a', title: 'Organic Mechanisms', completed: false, subject: 'Chemistry' },
+    t0
+  );
+  taskA = pauseStudyTaskFocus(taskA, t1); // 300s focus
+  const taskB = startStudyTaskTimer(
+    { id: 'task_b', title: 'Wave Optics', completed: false, subject: 'Physics' },
+    t1
+  );
+
+  // 1. Deleting Task A while keeping focus preserves earliest start time, identity, and subject totals
+  const retainedKeep = buildRetainedTaskTimer(taskA, { keepFocus: true, nowMs: t2 });
+  assert.ok(retainedKeep);
+  assert.equal(retainedKeep.taskId, 'task_a');
+  assert.equal(retainedKeep.taskTitle, 'Organic Mechanisms');
+  assert.equal(retainedKeep.subject, 'Chemistry');
+  assert.equal(retainedKeep.timerStartedAt, t0);
+  assert.equal(retainedKeep.focusedSec, 300);
+  assert.equal(retainedKeep.timerFinishedAt, undefined);
+  assert.equal('timerFinishedAt' in retainedKeep, false);
+
+  const sharedKeep = computeSharedStudySessionStats([taskB], t2, [retainedKeep]);
+  assert.equal(sharedKeep.elapsedStartedAt, t0);
+  assert.equal(sharedKeep.sharedElapsedSec, 600);
+  assert.equal(sharedKeep.totalFocusedSec, 600);
+  assert.equal(sharedKeep.elapsedStatus, 'running');
+
+  const subjectStatsKeep = computeSubjectTimeStats([taskB], t2, [retainedKeep]);
+  assert.equal(subjectStatsKeep.Chemistry?.focusedSec, 300);
+  assert.equal(subjectStatsKeep.Physics?.focusedSec, 300);
+
+  // Live task with same ID is not double-counted against retained anchor
+  const noDoubleCount = computeSharedStudySessionStats([taskA, taskB], t2, [retainedKeep]);
+  assert.equal(noDoubleCount.totalFocusedSec, 600);
+
+  // 2. Deleting Task A while dropping focus preserves shared elapsed start time without counting its focus
+  const retainedDrop = buildRetainedTaskTimer(taskA, { keepFocus: false, nowMs: t2 });
+  assert.ok(retainedDrop);
+  assert.equal(retainedDrop.focusedSec, 0);
+  assert.equal(retainedDrop.timerStartedAt, t0);
+  assert.equal('timerFinishedAt' in retainedDrop, false);
+  const sharedDrop = computeSharedStudySessionStats([taskB], t2, [retainedDrop]);
+  assert.equal(sharedDrop.elapsedStartedAt, t0);
+  assert.equal(sharedDrop.sharedElapsedSec, 600);
+  assert.equal(sharedDrop.totalFocusedSec, 300);
+
+  // 3. Deleting the sole active task keeps shared elapsed running independently until sealed
+  const soleRunning = computeSharedStudySessionStats([], t3, [retainedKeep]);
+  assert.equal(soleRunning.elapsedStartedAt, t0);
+  assert.equal(soleRunning.sharedElapsedSec, 900);
+  assert.equal(soleRunning.elapsedStatus, 'paused');
+  assert.equal(soleRunning.totalFocusedSec, 300);
+
+  // Sealing via Save & Stop / Finish stops the independent shared elapsed clock
+  const sealed = sealRetainedTaskTimers([retainedKeep], t3);
+  assert.equal(sealed[0].timerFinishedAt, t3);
+  const soleSealed = computeSharedStudySessionStats([], t3 + 300_000, sealed);
+  assert.equal(soleSealed.sharedElapsedSec, 900);
+  assert.equal(soleSealed.elapsedStatus, 'finished');
+
+  // Deleting an already-finished/saved task preserves its timerFinishedAt and stays frozen
+  const savedTaskA = stopAndSaveStudyTaskTimer(taskA, t1);
+  const retainedSaved = buildRetainedTaskTimer(savedTaskA, { keepFocus: true, nowMs: t2 });
+  assert.ok(retainedSaved);
+  assert.equal(retainedSaved.timerFinishedAt, t1);
+  const savedFrozen = computeSharedStudySessionStats([], t3, [retainedSaved]);
+  assert.equal(savedFrozen.sharedElapsedSec, 300);
+  assert.equal(savedFrozen.elapsedStatus, 'finished');
+
+  const taskC = startStudyTaskTimer(
+    { id: 'task_c', title: 'Integration Practice', completed: false, subject: 'Math' },
+    t2 + 60_000
+  );
+  const resumedShared = computeSharedStudySessionStats([taskC], t3, [retainedKeep]);
+  assert.equal(resumedShared.elapsedStartedAt, t0);
+  assert.equal(resumedShared.sharedElapsedSec, 900);
+  assert.equal(resumedShared.elapsedStatus, 'running');
+
+  // 4. Stripping focus from a combined stopwatch log preserves elapsed time and original identity
+  const combinedLog = {
+    id: 'swlog_1',
+    dateKey: '2026-12-17',
+    recordedAtMs: t1,
+    action: 'save-stop' as const,
+    taskId: 'task_a',
+    taskTitle: 'Organic Mechanisms',
+    subject: 'Chemistry',
+    subtaskTitle: 'Part 1',
+    focusedSec: 300,
+    elapsedSec: 420,
+    splitSec: 120,
+    loggedMinutes: 5,
+    splits: [120, 180],
+  };
+  assert.equal(hasStopwatchLogFocusData(combinedLog), true);
+  const stripped = stripStopwatchLogFocus(combinedLog);
+  assert.equal(hasStopwatchLogFocusData(stripped), false);
+  assert.equal(stripped.focusedSec, 0);
+  assert.equal(stripped.elapsedSec, 420);
+  assert.equal(stripped.taskId, 'task_a');
+  assert.equal(stripped.taskTitle, 'Organic Mechanisms');
+  assert.equal(stripped.subject, 'Chemistry');
+  assert.equal(stripped.splitSec, undefined);
+  assert.equal(stripped.loggedMinutes, undefined);
+  assert.equal(stripped.splits, undefined);
+
+  const dayFromLogs = computeDayFocusFromLogs([stripped], '2026-12-17');
+  assert.equal(dayFromLogs.focusedSec, 0);
+  assert.equal(dayFromLogs.elapsedSec, 420);
+
+  // Keeping focus on deletion and later recording an elapsed-only stop log does not double-count focus
+  const dayWithRetainedStop = computeDayFocusFromLogs(
+    [
+      { ...combinedLog, id: 'swlog_keep', recordedAtMs: t1, focusedSec: 300, elapsedSec: 300 },
+      {
+        id: 'swlog_stop',
+        dateKey: '2026-12-17',
+        recordedAtMs: t3,
+        action: 'save-stop' as const,
+        taskId: 'task_a',
+        taskTitle: 'Organic Mechanisms',
+        subject: 'Chemistry',
+        focusedSec: 0,
+        elapsedSec: 900,
+      },
+    ],
+    '2026-12-17'
+  );
+  assert.equal(dayWithRetainedStop.focusedSec, 300);
+  assert.equal(dayWithRetainedStop.elapsedSec, 900);
+
+  // 5. Merge (0 focus wins, earliest start wins, open omits timerFinishedAt, stopped wins), sanitize, archive, and dropAndJumpToToday
+  const mergedOpen = mergeRetainedTaskTimers([retainedKeep], [retainedDrop]);
+  assert.equal(mergedOpen.length, 1);
+  assert.equal(mergedOpen[0].focusedSec, 0);
+  assert.equal(mergedOpen[0].timerStartedAt, t0);
+  assert.equal('timerFinishedAt' in mergedOpen[0], false);
+
+  const mergedStopped = mergeRetainedTaskTimers(
+    [retainedKeep],
+    [{ ...retainedDrop, timerFinishedAt: t2 }]
+  );
+  assert.equal(mergedStopped.length, 1);
+  assert.equal(mergedStopped[0].focusedSec, 0);
+  assert.equal(mergedStopped[0].timerFinishedAt, t2);
+
+  assert.equal(sanitizeRetainedTaskTimers([{ ...retainedKeep, timerStartedAt: 0 }]).length, 0);
+
+  const emptySanitized = sanitizeDailyState(
+    { ...createInitialDailyState(new Date(t2)), retainedTaskTimers: [] },
+    new Date(t2)
+  );
+  assert.equal('retainedTaskTimers' in emptySanitized, false);
+
+  const dayWithRetained = sanitizeDailyState(
+    {
+      ...createInitialDailyState(new Date(t2)),
+      dateKey: '2026-12-17',
+      studyTasks: [taskB],
+      retainedTaskTimers: [retainedKeep],
+    },
+    new Date(t2)
+  );
+  const { archivedRecord, nextDayState } = archiveAndResetDay(dayWithRetained, {
+    now: new Date(t2),
+  });
+  assert.equal(archivedRecord.retainedTaskTimers?.length, 1);
+  assert.equal(archivedRecord.retainedTaskTimers?.[0].taskId, 'task_a');
+  assert.equal(archivedRecord.retainedTaskTimers?.[0].timerFinishedAt, t2);
+  assert.equal('retainedTaskTimers' in nextDayState, false);
+
+  const dropped = dropAndJumpToToday(dayWithRetained, { now: new Date(t2) });
+  assert.equal('retainedTaskTimers' in dropped, false);
+});
+
+test('Named Mark Split keeps name and time paired, optionally adds incomplete subtask, preserves timer, and counts time once', () => {
+  const t0 = Date.parse('2026-12-17T08:00:00Z');
+  const baseTask: StudyTask = {
+    id: 'task_split',
+    title: 'Organic Chemistry',
+    subject: 'Chemistry',
+    completed: false,
+    backlogJobId: 'job_1',
+  };
+
+  // 1) Named split without subtask on a running task with no subtasks (including 15s delay while typing)
+  const running = startStudyTaskTimer(baseTask, t0);
+  const tPress1 = t0 + 300_000;
+  const tConfirm1 = t0 + 315_000;
+  const res1 = recordStudyTaskFocusSplit(running, tConfirm1, {
+    splitName: '  Reading intro  ',
+    addAsSubtask: false,
+    maxFocusedSec: 300,
+  });
+  assert.equal(res1.splitSec, 300);
+  assert.equal(res1.loggedMinutes, 5);
+  assert.equal(res1.createdSubtask, undefined);
+  assert.equal(res1.task.subtasks, undefined);
+  assert.deepEqual(res1.task.focusSplits, [300]);
+  assert.deepEqual(res1.task.focusSplitLabels, ['Reading intro']);
+  assert.equal(res1.task.actualMinutes, 5);
+  assert.equal(res1.task.focusCheckpointSec, 300);
+  assert.equal(res1.task.timerStartedAt, running.timerStartedAt);
+  assert.equal(res1.task.focusAccumulatedSec, running.focusAccumulatedSec);
+  assert.equal(res1.task.focusResumedAt, running.focusResumedAt);
+  assert.equal(res1.task.timerFinishedAt, running.timerFinishedAt);
+  assert.equal(computeCurrentFocusSplitSec(res1.task, tConfirm1), 15);
+  assert.equal(computeStudyTaskTimings(res1.task, tConfirm1).focusedSec, 315);
+
+  // 2) Add split as an incomplete subtask on a fresh running task (counts time only once)
+  const freshRunning = startStudyTaskTimer({ ...baseTask, id: 'task_sub_split' }, t0);
+  const resSub = recordStudyTaskFocusSplit(freshRunning, t0 + 300_000, {
+    splitName: 'Practice set A',
+    addAsSubtask: true,
+    newSubtaskId: 'sub_split_1',
+    maxFocusedSec: 300,
+  });
+  assert.equal(resSub.splitSec, 300);
+  assert.equal(resSub.loggedMinutes, 5);
+  assert.ok(resSub.createdSubtask);
+  assert.equal(resSub.createdSubtask.id, 'sub_split_1');
+  assert.equal(resSub.createdSubtask.title, 'Practice set A');
+  assert.equal(resSub.createdSubtask.completed, false);
+  assert.equal(resSub.createdSubtask.actualMinutes, 5);
+  assert.equal(resSub.createdSubtask.backlogStepId, 'bs_sub_split_1');
+  assert.equal(resSub.task.completed, false);
+  assert.equal(resSub.task.actualMinutes, undefined);
+  assert.equal(resolveTaskDuration(resSub.task).actualMinutes, 5);
+  assert.deepEqual(resSub.task.focusSplits, [300]);
+  assert.deepEqual(resSub.task.focusSplitLabels, ['Practice set A']);
+  assert.equal(computeStudyTaskTimings(resSub.task, t0 + 600_000).focusedSec, 600);
+
+  // 3) Named split WITHOUT adding as subtask when task already has subtasks must NOT mutate existing subtasks
+  const resNamedOnly = recordStudyTaskFocusSplit(resSub.task, t0 + 480_000, {
+    splitName: 'Quick review',
+    addAsSubtask: false,
+    maxFocusedSec: 480,
+  });
+  assert.equal(resNamedOnly.splitSec, 180);
+  assert.equal(resNamedOnly.createdSubtask, undefined);
+  assert.equal(resNamedOnly.task.subtasks?.length, 1);
+  assert.equal(resNamedOnly.task.subtasks?.[0].actualMinutes, 5);
+  assert.deepEqual(resNamedOnly.task.focusSplits, [300, 180]);
+  assert.deepEqual(resNamedOnly.task.focusSplitLabels, ['Practice set A', 'Quick review']);
+  assert.equal(resNamedOnly.task.focusCheckpointSec, 480);
+
+  // 4) Adding a second split as a subtask on a paused task does not resume, reset, or finish the timer
+  const paused = pauseStudyTaskFocus(resNamedOnly.task, t0 + 600_000);
+  const resPaused = recordStudyTaskFocusSplit(paused, t0 + 620_000, {
+    splitName: 'Error log',
+    addAsSubtask: true,
+    newSubtaskId: 'sub_split_2',
+    maxFocusedSec: 600,
+  });
+  assert.equal(resPaused.splitSec, 120);
+  assert.equal(resPaused.task.focusResumedAt, undefined);
+  assert.equal(resPaused.task.timerFinishedAt, undefined);
+  assert.equal(resPaused.task.focusAccumulatedSec, 600);
+  assert.equal(resPaused.task.subtasks?.length, 2);
+  assert.equal(resPaused.task.subtasks?.[1].completed, false);
+  assert.equal(resPaused.task.subtasks?.[1].actualMinutes, 2);
+  assert.equal(resolveTaskDuration(resPaused.task).actualMinutes, 7);
+
+  // 5) Trailing unnamed split on stopAndSave keeps focusSplitLabels aligned
+  const resumed = resumeStudyTaskFocus(resPaused.task, t0 + 700_000);
+  const stopped = stopAndSaveStudyTaskTimer(resumed, t0 + 790_000);
+  assert.deepEqual(stopped.focusSplits, [300, 180, 120, 90]);
+  assert.deepEqual(stopped.focusSplitLabels, ['Practice set A', 'Quick review', 'Error log', '']);
+
+  // 6) Unnamed-only split omits focusSplitLabels; overflow beyond MAX_FOCUS_SPLITS stays aligned (UTF-8 / emoji safe)
+  const unnamedRes = recordStudyTaskFocusSplit(running, tPress1);
+  assert.equal('focusSplitLabels' in unnamedRes.task, false);
+
+  const manySplits = Array.from({ length: LIMITS.MAX_FOCUS_SPLITS }, (_, i) => i + 10);
+  const manyLabels = Array.from({ length: LIMITS.MAX_FOCUS_SPLITS }, (_, i) => `Step ${i + 1}`);
+  const fullTask: StudyTask = {
+    ...startStudyTaskTimer({ ...baseTask, id: 'task_full' }, t0),
+    focusSplits: manySplits,
+    focusSplitLabels: manyLabels,
+    focusCheckpointSec: 1000,
+    focusAccumulatedSec: 1000,
+  };
+  const overflowRes = recordStudyTaskFocusSplit(fullTask, t0 + 60_000, {
+    splitName: 'مراجعة نهائية ✅',
+  });
+  assert.equal(overflowRes.task.focusSplits?.length, LIMITS.MAX_FOCUS_SPLITS);
+  assert.equal(overflowRes.task.focusSplitLabels?.length, LIMITS.MAX_FOCUS_SPLITS);
+  assert.equal(overflowRes.task.focusSplits?.[0], 11);
+  assert.equal(overflowRes.task.focusSplitLabels?.[0], 'Step 2');
+  assert.equal(overflowRes.task.focusSplits?.[LIMITS.MAX_FOCUS_SPLITS - 1], 60);
+  assert.equal(overflowRes.task.focusSplitLabels?.[LIMITS.MAX_FOCUS_SPLITS - 1], 'مراجعة نهائية ✅');
+
+  // 7) sanitizeStudyTasks / sanitizeFocusSplitsWithLabels drop invalid (non-finite) split/label pairs without shifting; start/reset clear labels
+  const paired = sanitizeFocusSplitsWithLabels(
+    [120, Number.NaN, 240, null, 60],
+    ['First', 'Drop me', 'Second', 'Drop 2', '']
+  );
+  assert.deepEqual(paired, { splits: [120, 240, 60], labels: ['First', 'Second', ''] });
+
+  const [sanitizedTask] = sanitizeStudyTasks([
+    {
+      ...baseTask,
+      timerStartedAt: t0,
+      focusSplits: [120, Number.NaN, 240],
+      focusSplitLabels: ['First', 'Drop me', 'Second'],
+    },
+  ]);
+  assert.deepEqual(sanitizedTask.focusSplits, [120, 240]);
+  assert.deepEqual(sanitizedTask.focusSplitLabels, ['First', 'Second']);
+
+  const [sanitizedEmptyLabels] = sanitizeStudyTasks([
+    {
+      ...baseTask,
+      timerStartedAt: t0,
+      focusSplits: [120],
+      focusSplitLabels: ['   '],
+    },
+  ]);
+  assert.equal('focusSplitLabels' in sanitizedEmptyLabels, false);
+
+  const restarted = startStudyTaskTimer(sanitizedTask, t0 + 900_000);
+  assert.equal('focusSplitLabels' in restarted, false);
+  const reset = resetStudyTaskTimer(sanitizedTask);
+  assert.equal('focusSplitLabels' in reset, false);
+
+  // 8) Stopwatch log sanitization preserves splitName & paired splitLabels, omits when empty, and stripStopwatchLogFocus removes both
+  const logWithMeta = sanitizeStopwatchLogEntry({
+    id: 'log_split_1',
+    dateKey: '2026-12-17',
+    recordedAtMs: tConfirm1,
+    action: 'split',
+    taskId: 'task_split',
+    taskTitle: 'Organic Chemistry',
+    subject: 'Chemistry',
+    focusedSec: 315,
+    elapsedSec: 400,
+    splitName: '  Reading intro  ',
+    splitSec: 300,
+    loggedMinutes: 5,
+    splits: [300, Number.NaN, 180],
+    splitLabels: ['Reading intro', 'Dropped', ''],
+    subtaskTitle: 'Existing sub',
+  });
+  assert.ok(logWithMeta);
+  assert.equal(logWithMeta.splitName, 'Reading intro');
+  assert.deepEqual(logWithMeta.splits, [300, 180]);
+  assert.deepEqual(logWithMeta.splitLabels, ['Reading intro', '']);
+
+  const logNoSplits = sanitizeStopwatchLogEntry({
+    id: 'log_split_2',
+    dateKey: '2026-12-17',
+    recordedAtMs: tConfirm1,
+    action: 'split',
+    taskId: 'task_split',
+    taskTitle: 'Organic Chemistry',
+    focusedSec: 300,
+    elapsedSec: 300,
+    splits: [],
+    splitLabels: ['Orphan'],
+  });
+  assert.ok(logNoSplits);
+  assert.equal('splitLabels' in logNoSplits, false);
+  assert.equal('splitName' in logNoSplits, false);
+
+  const strippedLog = stripStopwatchLogFocus(logWithMeta);
+  assert.equal(strippedLog.focusedSec, 0);
+  assert.equal(strippedLog.elapsedSec, 400);
+  assert.equal(strippedLog.subtaskTitle, 'Existing sub');
+  assert.equal('splitName' in strippedLog, false);
+  assert.equal('splitLabels' in strippedLog, false);
+  assert.equal('splits' in strippedLog, false);
+  assert.equal('splitSec' in strippedLog, false);
+  assert.equal('loggedMinutes' in strippedLog, false);
+});
+
+test('independent shared elapsed session keeps running across finish, delete, and reset-time until Save & Stop', () => {
+  const t0 = 1_765_000_000_000;
+  const t1 = t0 + 180_000; // +3m
+  const t2 = t0 + 420_000; // +7m
+  const t3 = t0 + 600_000; // +10m (Save & Stop)
+  const t4 = t0 + 900_000; // +15m (later check)
+
+  const baseTask: StudyTask = {
+    id: 'task_solo',
+    title: 'Electrochemistry',
+    completed: false,
+    subject: 'Chemistry',
+  };
+  const started = startStudyTaskTimer(baseTask, t0);
+  const runningSession = { startedAt: t0 };
+
+  assert.equal(isSharedElapsedActive([started], [], runningSession), true);
+
+  // Finishing the sole task ends its focus timer, but independent shared elapsed keeps ticking
+  const finished = finishStudyTaskTimer(started, t1);
+  assert.equal(isSharedElapsedActive([finished], [], runningSession), true);
+  const afterFinish = computeSharedStudySessionStats([finished], t2, [], runningSession);
+  assert.equal(afterFinish.elapsedStartedAt, t0);
+  assert.equal(afterFinish.sharedElapsedSec, 420);
+  assert.equal(afterFinish.totalFocusedSec, 180);
+  assert.equal(afterFinish.elapsedStatus, 'paused');
+
+  const subjAfterFinish = computeSubjectTimeStats([finished], t2, [], runningSession);
+  assert.equal(subjAfterFinish['Chemistry'].elapsedSec, 420);
+  assert.equal(subjAfterFinish['Chemistry'].focusedSec, 180);
+
+  // Deleting the sole task (keep or drop focus) preserves original identity and keeps elapsed running
+  const retainedKeep = buildRetainedTaskTimer(finished, { keepFocus: true, nowMs: t2 });
+  assert.ok(retainedKeep);
+  assert.equal(isSharedElapsedActive([], [retainedKeep], runningSession), true);
+  const afterDeleteKeep = computeSharedStudySessionStats([], t3, [retainedKeep], runningSession);
+  assert.equal(afterDeleteKeep.sharedElapsedSec, 600);
+  assert.equal(afterDeleteKeep.totalFocusedSec, 180);
+
+  const retainedDrop = buildRetainedTaskTimer(finished, { keepFocus: false, nowMs: t2 });
+  assert.ok(retainedDrop);
+  assert.equal(retainedDrop.focusedSec, 0);
+  assert.equal(retainedDrop.taskTitle, 'Electrochemistry');
+  assert.equal(retainedDrop.subject, 'Chemistry');
+  const afterDeleteDrop = computeSharedStudySessionStats([], t3, [retainedDrop], runningSession);
+  assert.equal(afterDeleteDrop.sharedElapsedSec, 600);
+  assert.equal(afterDeleteDrop.totalFocusedSec, 0);
+
+  // Clearing a single task's time (Delete Time / Reset Everything) keeps elapsed running via session
+  const clearedTask = resetStudyTaskTimer(started, { clearLoggedTime: true, resetCompletion: false });
+  assert.equal(clearedTask.timerStartedAt, undefined);
+  assert.equal(isSharedElapsedActive([clearedTask], [], runningSession), true);
+  const afterClear = computeSharedStudySessionStats([clearedTask], t2, [], runningSession);
+  assert.equal(afterClear.sharedElapsedSec, 420);
+  assert.equal(afterClear.totalFocusedSec, 0);
+
+  // Save & Stop sets sharedElapsedStoppedAt and freezes elapsed even when tasks/retained ended earlier
+  const stoppedSession = { startedAt: t0, stoppedAt: t3 };
+  assert.equal(isSharedElapsedActive([], [retainedKeep], stoppedSession), false);
+  const afterStop = computeSharedStudySessionStats([], t4, [retainedKeep], stoppedSession);
+  assert.equal(afterStop.sharedElapsedSec, 600);
+  assert.equal(afterStop.elapsedStatus, 'finished');
+  assert.equal(afterStop.totalFocusedSec, 180);
+
+  // Stopping with a previously paused task also stopped freezes elapsed
+  const pausedA = pauseStudyTaskFocus(started, t1);
+  const taskB = startStudyTaskTimer(
+    { id: 'task_b', title: 'Optics', completed: false, subject: 'Physics' },
+    t1
+  );
+  const stoppedA = stopAndSaveStudyTaskTimer(pausedA, t3);
+  const stoppedB = stopAndSaveStudyTaskTimer(taskB, t3);
+  assert.equal(isSharedElapsedActive([stoppedA, stoppedB], [], stoppedSession), false);
+  const bothStopped = computeSharedStudySessionStats([stoppedA, stoppedB], t4, [], stoppedSession);
+  assert.equal(bothStopped.sharedElapsedSec, 600);
+  assert.equal(bothStopped.elapsedStatus, 'finished');
+
+  // sanitizeDailyState drops 0/invalid start, drops orphan stop, and clamps stop >= start
+  const baseDate = new Date(2026, 11, 17, 12, 0, 0);
+  const cleanZero = sanitizeDailyState(
+    {
+      ...createInitialDailyState(baseDate),
+      sharedElapsedStartedAt: 0,
+      sharedElapsedStoppedAt: t3,
+    },
+    baseDate
+  );
+  assert.equal('sharedElapsedStartedAt' in cleanZero, false);
+  assert.equal('sharedElapsedStoppedAt' in cleanZero, false);
+
+  const cleanClamped = sanitizeDailyState(
+    {
+      ...createInitialDailyState(baseDate),
+      sharedElapsedStartedAt: t2,
+      sharedElapsedStoppedAt: t1,
+    },
+    baseDate
+  );
+  assert.equal(cleanClamped.sharedElapsedStartedAt, t2);
+  assert.equal(cleanClamped.sharedElapsedStoppedAt, t2);
+
+  // archiveAndResetDay and dropAndJumpToToday clear shared elapsed fields on nextDayState
+  const activeState = {
+    ...createInitialDailyState(baseDate),
+    sharedElapsedStartedAt: t0,
+    sharedElapsedStoppedAt: t3,
+  };
+  const { nextDayState } = archiveAndResetDay(activeState, { now: baseDate });
+  assert.equal('sharedElapsedStartedAt' in nextDayState, false);
+  assert.equal('sharedElapsedStoppedAt' in nextDayState, false);
+
+  const jumpedState = dropAndJumpToToday(activeState, { now: baseDate });
+  assert.equal('sharedElapsedStartedAt' in jumpedState, false);
+  assert.equal('sharedElapsedStoppedAt' in jumpedState, false);
+});
+
+
 
 
 

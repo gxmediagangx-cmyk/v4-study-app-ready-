@@ -143,7 +143,11 @@ export function FocusTimeInsightsCard({
 
     const mapped: DailyFocusPoint[] = sorted.map((rec) => {
       const refNowMs = rec.archivedAtMs > 0 ? rec.archivedAtMs : undefined;
-      const stats = computeSharedStudySessionStats(rec.studyTasks ?? [], refNowMs);
+      const stats = computeSharedStudySessionStats(
+        rec.studyTasks ?? [],
+        refNowMs,
+        rec.retainedTaskTimers ?? []
+      );
       const fromLogs = computeDayFocusFromLogs(stopwatchLogs, rec.dateKey);
       const focusedSec = Math.min(MAX_DAY_SEC, Math.max(0, stats.totalFocusedSec, fromLogs.focusedSec));
       const elapsedSec = Math.min(
@@ -168,7 +172,15 @@ export function FocusTimeInsightsCard({
     });
 
     if (includeToday) {
-      const todayStats = computeSharedStudySessionStats(dailyState.studyTasks ?? []);
+      const todayStats = computeSharedStudySessionStats(
+        dailyState.studyTasks ?? [],
+        undefined,
+        dailyState.retainedTaskTimers ?? [],
+        {
+          startedAt: dailyState.sharedElapsedStartedAt,
+          stoppedAt: dailyState.sharedElapsedStoppedAt,
+        }
+      );
       const todayFromLogs = computeDayFocusFromLogs(stopwatchLogs, dailyState.dateKey);
       const rawFocused = Math.max(todayStats.totalFocusedSec, todayFromLogs.focusedSec);
       const rawElapsed = Math.max(todayStats.sharedElapsedSec, todayFromLogs.elapsedSec, rawFocused);

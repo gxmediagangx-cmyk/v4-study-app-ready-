@@ -16,6 +16,8 @@ import {
   type DailyState,
   type DaySummary,
   type PrayersMap,
+  type RetainedDeletedTaskTimer,
+  type SharedElapsedSession,
   type SocialConnectionsMap,
   type StopwatchLogEntry,
   type StudyBreakdown,
@@ -733,16 +735,31 @@ export function sanitizeFocusSeconds(raw: unknown): number | undefined {
   return Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, floored);
 }
 
-export function sanitizeFocusSplits(raw: unknown): number[] {
-  if (!Array.isArray(raw)) return [];
-  const clean: number[] = [];
-  for (const item of raw.slice(0, LIMITS.MAX_FOCUS_SPLITS)) {
-    const sec = sanitizeFocusSeconds(item);
+export function sanitizeFocusSplitsWithLabels(
+  rawSplits: unknown,
+  rawLabels?: unknown
+): { splits: number[]; labels: string[] } {
+  if (!Array.isArray(rawSplits)) return { splits: [], labels: [] };
+  const labelsArr = Array.isArray(rawLabels) ? rawLabels : [];
+  const splits: number[] = [];
+  const labels: string[] = [];
+  for (let i = 0; i < rawSplits.length && splits.length < LIMITS.MAX_FOCUS_SPLITS; i++) {
+    const sec = sanitizeFocusSeconds(rawSplits[i]);
     if (sec !== undefined) {
-      clean.push(sec);
+      splits.push(sec);
+      const rawLabel = labelsArr[i];
+      labels.push(
+        typeof rawLabel === 'string'
+          ? sanitizeText(rawLabel, LIMITS.MAX_TASK_TITLE_LEN)
+          : ''
+      );
     }
   }
-  return clean;
+  return { splits, labels };
+}
+
+export function sanitizeFocusSplits(raw: unknown): number[] {
+  return sanitizeFocusSplitsWithLabels(raw).splits;
 }
 
 export function sanitizeStudyTasks(tasks: StudyTask[]): StudyTask[] {
@@ -791,9 +808,15 @@ export function sanitizeStudyTasks(tasks: StudyTask[]): StudyTask[] {
         if (focusCheckpointSec !== undefined) {
           cleanTask.focusCheckpointSec = focusCheckpointSec;
         }
-        const focusSplits = sanitizeFocusSplits(task.focusSplits);
+        const { splits: focusSplits, labels: focusSplitLabels } = sanitizeFocusSplitsWithLabels(
+          task.focusSplits,
+          task.focusSplitLabels
+        );
         if (focusSplits.length > 0) {
           cleanTask.focusSplits = focusSplits;
+          if (focusSplitLabels.some(Boolean)) {
+            cleanTask.focusSplitLabels = focusSplitLabels;
+          }
         }
         const timerFinishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
         if (timerFinishedAt !== undefined) {
@@ -827,6 +850,139 @@ export function sanitizeSocialConnections(
   };
 }
 
+export function sanitizeRetainedTaskTimers(
+  raw: unknown
+): RetainedDeletedTaskTimer[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RetainedDeletedTaskTimer[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length && out.length < LIMITS.MAX_RETAINED_TASK_TIMERS; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<RetainedDeletedTaskTimer>;
+    const timerStartedAt = sanitizeTimerEpochMs(rec.timerStartedAt);
+    if (timerStartedAt === undefined) continue;
+    const taskId =
+      String(rec.taskId || `deleted-${i}`)
+        .replace(/[^a-zA-Z0-9_\-]/g, '')
+        .slice(0, LIMITS.MAX_TASK_ID_LEN) || `deleted-${i}`;
+    if (seen.has(taskId)) continue;
+    const taskTitle = sanitizeText(rec.taskTitle ?? '', LIMITS.MAX_TASK_TITLE_LEN);
+    if (!taskTitle) continue;
+    const subject = normalizeSubject(rec.subject);
+    const rawFinished = sanitizeTimerEpochMs(rec.timerFinishedAt);
+    const timerFinishedAt =
+      rawFinished !== undefined ? Math.max(timerStartedAt, rawFinished) : undefined;
+    const rawDeleted = sanitizeTimerEpochMs(rec.deletedAtMs);
+    const deletedAtMs = Math.max(timerStartedAt, rawDeleted ?? timerFinishedAt ?? timerStartedAt);
+    const focusedSec = sanitizeFocusSeconds(rec.focusedSec) ?? 0;
+    seen.add(taskId);
+    const cleanEntry: RetainedDeletedTaskTimer = {
+      taskId,
+      taskTitle,
+      subject,
+      timerStartedAt,
+      focusedSec,
+      deletedAtMs,
+    };
+    if (timerFinishedAt !== undefined) {
+      cleanEntry.timerFinishedAt = timerFinishedAt;
+    }
+    out.push(cleanEntry);
+  }
+  return out;
+}
+
+export function mergeRetainedTaskTimers(
+  primary: RetainedDeletedTaskTimer[] | undefined,
+  secondary: RetainedDeletedTaskTimer[] | undefined
+): RetainedDeletedTaskTimer[] {
+  const byId = new Map<string, RetainedDeletedTaskTimer>();
+  for (const list of [sanitizeRetainedTaskTimers(primary), sanitizeRetainedTaskTimers(secondary)]) {
+    for (const entry of list) {
+      const existing = byId.get(entry.taskId);
+      if (!existing) {
+        byId.set(entry.taskId, entry);
+      } else {
+        const timerStartedAt = Math.min(existing.timerStartedAt, entry.timerStartedAt);
+        let timerFinishedAt: number | undefined;
+        if (existing.timerFinishedAt !== undefined && entry.timerFinishedAt !== undefined) {
+          timerFinishedAt = Math.max(
+            timerStartedAt,
+            existing.timerFinishedAt,
+            entry.timerFinishedAt
+          );
+        } else if (existing.timerFinishedAt !== undefined) {
+          timerFinishedAt = Math.max(timerStartedAt, existing.timerFinishedAt);
+        } else if (entry.timerFinishedAt !== undefined) {
+          timerFinishedAt = Math.max(timerStartedAt, entry.timerFinishedAt);
+        }
+        const deletedAtMs = Math.max(timerStartedAt, existing.deletedAtMs, entry.deletedAtMs);
+        // Prefer the lower focusedSec so an explicit "delete focus time" (0) wins over stale copies.
+        const focusedSec = Math.min(existing.focusedSec, entry.focusedSec);
+        const merged: RetainedDeletedTaskTimer = {
+          taskId: existing.taskId,
+          taskTitle: existing.taskTitle,
+          subject: existing.subject,
+          timerStartedAt,
+          deletedAtMs,
+          focusedSec,
+        };
+        if (timerFinishedAt !== undefined) {
+          merged.timerFinishedAt = timerFinishedAt;
+        }
+        byId.set(entry.taskId, merged);
+      }
+    }
+  }
+  return Array.from(byId.values()).slice(0, LIMITS.MAX_RETAINED_TASK_TIMERS);
+}
+
+export function sealRetainedTaskTimers(
+  timers: RetainedDeletedTaskTimer[] | undefined,
+  nowMs: number = Date.now()
+): RetainedDeletedTaskTimer[] {
+  const safeNow = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  return sanitizeRetainedTaskTimers(timers).map((entry) => {
+    if (entry.timerFinishedAt !== undefined) return entry;
+    return {
+      ...entry,
+      timerFinishedAt: Math.max(entry.timerStartedAt, safeNow),
+    };
+  });
+}
+
+export function buildRetainedTaskTimer(
+  task: StudyTask,
+  options: { keepFocus: boolean; nowMs?: number }
+): RetainedDeletedTaskTimer | null {
+  const timerStartedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+  if (timerStartedAt === undefined) return null;
+  const safeNow = sanitizeTimerEpochMs(options.nowMs) ?? Math.floor(Date.now());
+  const snap = computeStudyTaskTimings(task, safeNow);
+  const existingFinished = sanitizeTimerEpochMs(task.timerFinishedAt);
+  const deletedAtMs = Math.max(timerStartedAt, safeNow);
+  const taskId =
+    String(task.id || `deleted_${safeNow}`)
+      .replace(/[^a-zA-Z0-9_\-]/g, '')
+      .slice(0, LIMITS.MAX_TASK_ID_LEN) || `deleted_${safeNow}`;
+  const taskTitle = sanitizeText(task.title ?? '', LIMITS.MAX_TASK_TITLE_LEN) || 'Deleted task';
+  const entry: RetainedDeletedTaskTimer = {
+    taskId,
+    taskTitle,
+    subject: normalizeSubject(task.subject),
+    timerStartedAt,
+    focusedSec: options.keepFocus ? snap.focusedSec : 0,
+    deletedAtMs,
+  };
+  // Preserve timerFinishedAt if the task was already stopped/finished; omit while active so
+  // the shared elapsed clock continues running independently until Save & Stop or Finish.
+  if (existingFinished !== undefined) {
+    entry.timerFinishedAt = Math.max(timerStartedAt, existingFinished);
+  }
+  return entry;
+}
+
 export function sanitizeDailyState(
   state: DailyState,
   fallbackDate: Date = new Date()
@@ -836,8 +992,9 @@ export function sanitizeDailyState(
     : getLocalDateKey(fallbackDate);
   const dayLabel =
     sanitizeText(state.dayLabel, LIMITS.MAX_DAY_LABEL_LEN) || formatHumanDayLabel(fallbackDate);
+  const retainedTaskTimers = sanitizeRetainedTaskTimers(state.retainedTaskTimers);
 
-  return {
+  const clean: DailyState = {
     dayLabel,
     dateKey,
     studyTasks: sanitizeStudyTasks(Array.isArray(state.studyTasks) ? state.studyTasks : []),
@@ -859,6 +1016,21 @@ export function sanitizeDailyState(
     socialConnections: sanitizeSocialConnections(state.socialConnections),
     dayNote: sanitizeNote(state.dayNote ?? '', LIMITS.MAX_DAY_NOTE_LEN),
   };
+
+  if (retainedTaskTimers.length > 0) {
+    clean.retainedTaskTimers = retainedTaskTimers;
+  }
+
+  const sharedElapsedStartedAt = sanitizeTimerEpochMs(state.sharedElapsedStartedAt);
+  if (sharedElapsedStartedAt !== undefined) {
+    clean.sharedElapsedStartedAt = sharedElapsedStartedAt;
+    const rawSharedStoppedAt = sanitizeTimerEpochMs(state.sharedElapsedStoppedAt);
+    if (rawSharedStoppedAt !== undefined) {
+      clean.sharedElapsedStoppedAt = Math.max(sharedElapsedStartedAt, rawSharedStoppedAt);
+    }
+  }
+
+  return clean;
 }
 
 export function computeSubtaskStats(tasks: StudyTask[]): SubtaskStats {
@@ -1089,6 +1261,13 @@ export function archiveAndResetDay(
     archivedAtMs: now.getTime(),
   };
 
+  if (cleanState.retainedTaskTimers && cleanState.retainedTaskTimers.length > 0) {
+    archivedRecord.retainedTaskTimers = sealRetainedTaskTimers(
+      cleanState.retainedTaskTimers,
+      now.getTime()
+    );
+  }
+
   const carriedTasks: StudyTask[] = options.carryOverUnfinishedStudy
     ? buildCarriedOverTasks(cleanState.studyTasks, now.getTime())
     : [];
@@ -1299,6 +1478,7 @@ export function startStudyTaskTimer(task: StudyTask, nowMs: number = Date.now())
   delete next.timerFinishedAt;
   delete next.focusCheckpointSec;
   delete next.focusSplits;
+  delete next.focusSplitLabels;
   return next;
 }
 
@@ -1382,6 +1562,7 @@ export function resetStudyTaskTimer(
   delete next.timerFinishedAt;
   delete next.focusCheckpointSec;
   delete next.focusSplits;
+  delete next.focusSplitLabels;
 
   if (options?.clearLoggedTime) {
     delete next.actualMinutes;
@@ -1599,8 +1780,17 @@ export function finishStudyTaskTimer(
   );
   const trailingSplitSec = Math.max(0, finalFocusSec - prevCheckpoint);
   if (trailingSplitSec > 0) {
-    const existingSplits = sanitizeFocusSplits(task.focusSplits);
+    const { splits: existingSplits, labels: existingLabels } = sanitizeFocusSplitsWithLabels(
+      task.focusSplits,
+      task.focusSplitLabels
+    );
     next.focusSplits = [...existingSplits, trailingSplitSec].slice(-LIMITS.MAX_FOCUS_SPLITS);
+    const nextLabels = [...existingLabels, ''].slice(-LIMITS.MAX_FOCUS_SPLITS);
+    if (nextLabels.some(Boolean)) {
+      next.focusSplitLabels = nextLabels;
+    } else {
+      delete next.focusSplitLabels;
+    }
     next.focusCheckpointSec = finalFocusSec;
 
     const trailingMinutes = splitSecondsToLoggedMinutes(trailingSplitSec);
@@ -1691,9 +1881,40 @@ export interface SharedStudySessionStats {
   focusRatioPct: number | null;
 }
 
+export function isSharedElapsedActive(
+  tasks: StudyTask[],
+  retainedTimers: RetainedDeletedTaskTimer[] = [],
+  session?: SharedElapsedSession
+): boolean {
+  const liveTaskIds = new Set<string>();
+  for (const task of tasks) {
+    liveTaskIds.add(task.id);
+    if (
+      sanitizeTimerEpochMs(task.timerStartedAt) !== undefined &&
+      sanitizeTimerEpochMs(task.timerFinishedAt) === undefined
+    ) {
+      return true;
+    }
+  }
+  for (const entry of retainedTimers) {
+    if (!entry || liveTaskIds.has(entry.taskId)) continue;
+    if (
+      sanitizeTimerEpochMs(entry.timerStartedAt) !== undefined &&
+      sanitizeTimerEpochMs(entry.timerFinishedAt) === undefined
+    ) {
+      return true;
+    }
+  }
+  const sessionStartedAt = sanitizeTimerEpochMs(session?.startedAt);
+  const sessionStoppedAt = sanitizeTimerEpochMs(session?.stoppedAt);
+  return sessionStartedAt !== undefined && sessionStoppedAt === undefined;
+}
+
 export function computeSharedStudySessionStats(
   tasks: StudyTask[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  retainedTimers: RetainedDeletedTaskTimer[] = [],
+  session?: SharedElapsedSession
 ): SharedStudySessionStats {
   let earliestStartedAt: number | undefined;
   let latestFinishedAt: number | undefined;
@@ -1701,8 +1922,10 @@ export function computeSharedStudySessionStats(
   let hasActive = false;
   let hasRunning = false;
   let totalFocusedSec = 0;
+  const liveTaskIds = new Set<string>();
 
   for (const task of tasks) {
+    liveTaskIds.add(task.id);
     totalFocusedSec += computeTaskTotalFocusedSec(task, nowMs);
     const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
     if (startedAt === undefined) continue;
@@ -1721,6 +1944,41 @@ export function computeSharedStudySessionStats(
     } else {
       latestFinishedAt =
         latestFinishedAt === undefined ? finishedAt : Math.max(latestFinishedAt, finishedAt);
+    }
+  }
+
+  for (const entry of retainedTimers) {
+    if (!entry || liveTaskIds.has(entry.taskId)) continue;
+    totalFocusedSec += sanitizeFocusSeconds(entry.focusedSec) ?? 0;
+    const startedAt = sanitizeTimerEpochMs(entry.timerStartedAt);
+    if (startedAt === undefined) continue;
+
+    earliestStartedAt =
+      earliestStartedAt === undefined ? startedAt : Math.min(earliestStartedAt, startedAt);
+
+    const rawFinished = sanitizeTimerEpochMs(entry.timerFinishedAt);
+    if (rawFinished === undefined) {
+      hasActive = true;
+    } else {
+      const finishedAt = Math.max(startedAt, rawFinished);
+      latestFinishedAt =
+        latestFinishedAt === undefined ? finishedAt : Math.max(latestFinishedAt, finishedAt);
+    }
+  }
+
+  const sessionStartedAt = sanitizeTimerEpochMs(session?.startedAt);
+  if (sessionStartedAt !== undefined) {
+    earliestStartedAt =
+      earliestStartedAt === undefined
+        ? sessionStartedAt
+        : Math.min(earliestStartedAt, sessionStartedAt);
+    const rawSessionStopped = sanitizeTimerEpochMs(session?.stoppedAt);
+    if (rawSessionStopped === undefined) {
+      hasActive = true;
+    } else {
+      const stoppedAt = Math.max(sessionStartedAt, rawSessionStopped);
+      latestFinishedAt =
+        latestFinishedAt === undefined ? stoppedAt : Math.max(latestFinishedAt, stoppedAt);
     }
   }
 
@@ -1775,11 +2033,15 @@ export interface SubjectTimeStats {
 
 export function computeSubjectTimeStats(
   tasks: StudyTask[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  retainedTimers: RetainedDeletedTaskTimer[] = [],
+  session?: SharedElapsedSession
 ): Record<string, SubjectTimeStats> {
-  const shared = computeSharedStudySessionStats(tasks, nowMs);
+  const shared = computeSharedStudySessionStats(tasks, nowMs, retainedTimers, session);
   const out: Record<string, SubjectTimeStats> = {};
+  const liveTaskIds = new Set<string>();
   for (const task of tasks) {
+    liveTaskIds.add(task.id);
     const subj = normalizeSubject(task.subject);
     if (!out[subj]) {
       out[subj] = { focusedSec: 0, elapsedSec: shared.sharedElapsedSec, loggedMinutes: 0 };
@@ -1791,6 +2053,16 @@ export function computeSubjectTimeStats(
         out[subj].loggedMinutes + resolved.actualMinutes
       );
     }
+  }
+  for (const entry of retainedTimers) {
+    if (!entry || liveTaskIds.has(entry.taskId)) continue;
+    const focusedSec = sanitizeFocusSeconds(entry.focusedSec) ?? 0;
+    if (focusedSec <= 0) continue;
+    const subj = normalizeSubject(entry.subject);
+    if (!out[subj]) {
+      out[subj] = { focusedSec: 0, elapsedSec: shared.sharedElapsedSec, loggedMinutes: 0 };
+    }
+    out[subj].focusedSec += focusedSec;
   }
   return out;
 }
@@ -1915,8 +2187,15 @@ export function computeCurrentFocusSplitSec(
 export function recordStudyTaskFocusSplit(
   task: StudyTask,
   nowMs: number = Date.now(),
-  options?: { subtaskId?: string; minAutoMinutes?: boolean }
-): { task: StudyTask; splitSec: number; loggedMinutes?: number } {
+  options?: {
+    subtaskId?: string;
+    minAutoMinutes?: boolean;
+    splitName?: string;
+    addAsSubtask?: boolean;
+    newSubtaskId?: string;
+    maxFocusedSec?: number;
+  }
+): { task: StudyTask; splitSec: number; loggedMinutes?: number; createdSubtask?: StudySubtask } {
   const snap = computeStudyTaskTimings(task, nowMs);
   if (snap.status !== 'running' && snap.status !== 'paused') {
     return { task, splitSec: 0 };
@@ -1925,20 +2204,53 @@ export function recordStudyTaskFocusSplit(
     snap.focusedSec,
     sanitizeFocusSeconds(task.focusCheckpointSec) ?? 0
   );
-  const splitSec = Math.max(0, snap.focusedSec - prevCheckpoint);
+  const effectiveFocusedSec =
+    options?.maxFocusedSec !== undefined && Number.isFinite(options.maxFocusedSec)
+      ? Math.min(snap.focusedSec, Math.max(prevCheckpoint, Math.floor(options.maxFocusedSec)))
+      : snap.focusedSec;
+  const splitSec = Math.max(0, effectiveFocusedSec - prevCheckpoint);
   if (splitSec <= 0) {
     return { task, splitSec: 0 };
   }
-  const existingSplits = sanitizeFocusSplits(task.focusSplits);
+  const cleanSplitName = options?.splitName
+    ? sanitizeText(options.splitName, LIMITS.MAX_TASK_TITLE_LEN)
+    : '';
+  const { splits: existingSplits, labels: existingLabels } = sanitizeFocusSplitsWithLabels(
+    task.focusSplits,
+    task.focusSplitLabels
+  );
   const nextSplits = [...existingSplits, splitSec].slice(-LIMITS.MAX_FOCUS_SPLITS);
+  const nextLabels = [...existingLabels, cleanSplitName].slice(-LIMITS.MAX_FOCUS_SPLITS);
   const rawLoggedMinutes = splitSecondsToLoggedMinutes(splitSec);
 
   let nextSubtasks = task.subtasks;
   let loggedMinutes = rawLoggedMinutes;
   const hasActiveSubs = (task.subtasks ?? []).some((s) => !s.cancelled);
   let nextTaskActual = task.actualMinutes;
+  let nextCompleted = task.completed;
+  let createdSubtask: StudySubtask | undefined;
 
-  if (options?.subtaskId && nextSubtasks && rawLoggedMinutes !== undefined) {
+  if (
+    options?.addAsSubtask &&
+    cleanSplitName &&
+    (task.subtasks ?? []).length < LIMITS.MAX_SUBTASKS
+  ) {
+    const rawStepId = options.newSubtaskId
+      ? String(options.newSubtaskId).replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, LIMITS.MAX_TASK_ID_LEN)
+      : '';
+    const stepId =
+      rawStepId || `sub_${Math.floor(nowMs)}_${Math.random().toString(36).slice(2, 6)}`;
+    const newSub: StudySubtask = {
+      id: stepId,
+      title: cleanSplitName,
+      completed: false,
+      ...(task.backlogJobId ? { backlogStepId: `bs_${stepId}` } : {}),
+      ...(rawLoggedMinutes !== undefined ? { actualMinutes: rawLoggedMinutes } : {}),
+    };
+    nextSubtasks = [...(task.subtasks ?? []), newSub];
+    createdSubtask = newSub;
+    nextCompleted = computeTaskCompletionFromSubtasks(nextSubtasks, false);
+  } else if (options?.subtaskId && nextSubtasks && rawLoggedMinutes !== undefined) {
     let appliedToSubtask = false;
     nextSubtasks = nextSubtasks.map((sub) => {
       if (sub.id !== options.subtaskId || sub.cancelled) return sub;
@@ -1963,16 +2275,25 @@ export function recordStudyTaskFocusSplit(
     nextTaskActual = addLoggedMinutes(task.actualMinutes, rawLoggedMinutes);
   }
 
+  const nextTask: StudyTask = {
+    ...task,
+    completed: nextCompleted,
+    ...(nextSubtasks ? { subtasks: nextSubtasks } : {}),
+    ...(nextTaskActual !== undefined ? { actualMinutes: nextTaskActual } : {}),
+    focusCheckpointSec: effectiveFocusedSec,
+    focusSplits: nextSplits,
+  };
+  if (nextLabels.some(Boolean)) {
+    nextTask.focusSplitLabels = nextLabels;
+  } else {
+    delete nextTask.focusSplitLabels;
+  }
+
   return {
-    task: {
-      ...task,
-      ...(nextSubtasks ? { subtasks: nextSubtasks } : {}),
-      ...(nextTaskActual !== undefined ? { actualMinutes: nextTaskActual } : {}),
-      focusCheckpointSec: snap.focusedSec,
-      focusSplits: nextSplits,
-    },
+    task: nextTask,
     splitSec,
     loggedMinutes,
+    ...(createdSubtask ? { createdSubtask } : {}),
   };
 }
 

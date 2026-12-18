@@ -726,6 +726,7 @@ export function sanitizeIncomingRecords(raw: unknown, fallbackDateKey: string): 
       dayLabel: String(rec.dayLabel ?? ''),
       dateKey: String(rec.dateKey ?? fallbackDateKey),
       studyTasks: cleanTasks,
+      retainedTaskTimers: Array.isArray(rec.retainedTaskTimers) ? rec.retainedTaskTimers : undefined,
       prayers: rec.prayers ?? createInitialDailyState().prayers,
       physicalActivity: {
         completed: Boolean(rec.physicalDone),
@@ -769,6 +770,9 @@ export function sanitizeIncomingRecords(raw: unknown, fallbackDateKey: string): 
       friendsCalledDone: summary.friendsCalledDone,
       overallScore: summary.overallScore,
       studyTasks: cleanState.studyTasks,
+      ...(cleanState.retainedTaskTimers && cleanState.retainedTaskTimers.length > 0
+        ? { retainedTaskTimers: cleanState.retainedTaskTimers }
+        : {}),
       prayers: cleanState.prayers,
       physicalNote: sanitizeNote(cleanState.physicalActivity.note, LIMITS.MAX_NOTE_LEN),
       videoNote: sanitizeNote(cleanState.reviewVideo.note, LIMITS.MAX_NOTE_LEN),
@@ -807,6 +811,9 @@ export function sanitizeSnapshotBody(body: unknown): RuvoCodexSnapshot {
     dayLabel: String(rawState.dayLabel ?? fallback.dayLabel),
     dateKey: String(rawState.dateKey ?? fallback.dateKey),
     studyTasks: Array.isArray(rawState.studyTasks) ? rawState.studyTasks : [],
+    retainedTaskTimers: Array.isArray(rawState.retainedTaskTimers)
+      ? rawState.retainedTaskTimers
+      : undefined,
     prayers: rawState.prayers ?? fallback.prayers,
     physicalActivity: rawState.physicalActivity ?? fallback.physicalActivity,
     reviewVideo: rawState.reviewVideo ?? fallback.reviewVideo,

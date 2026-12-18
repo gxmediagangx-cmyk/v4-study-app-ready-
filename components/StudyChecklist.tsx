@@ -7,6 +7,7 @@ import {
   Ban,
   BookmarkPlus,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -46,6 +47,7 @@ import {
   formatSavedStudyDuration,
   getTemplatesForSubject,
   groupTemplatesBySubject,
+  isSharedElapsedActive,
   LESSON_SUBTASK_PRESET,
   LIMITS,
   normalizeSubject,
@@ -55,6 +57,7 @@ import {
   sanitizeMultilineTitle,
   SENIOR_3_SUBJECTS,
   splitSecondsToLoggedMinutes,
+  type RetainedDeletedTaskTimer,
   type StudyTask,
   type StudyTemplate,
 } from '@/lib/daily-tracker';
@@ -62,8 +65,13 @@ import { DecimalMinutesInput } from './DecimalMinutesInput';
 import { TemplateBoardModal, type TemplateDraftSeed } from './TemplateBoardModal';
 import { getBacklogJobDisplayTitle, type BacklogJob } from '@/lib/backlog-domain';
 
+const EMPTY_RETAINED_TIMERS: RetainedDeletedTaskTimer[] = [];
+
 interface StudyChecklistProps {
   tasks: StudyTask[];
+  retainedTaskTimers?: RetainedDeletedTaskTimer[];
+  sharedElapsedStartedAt?: number;
+  sharedElapsedStoppedAt?: number;
   templates: StudyTemplate[];
   nextTaskId?: string | null;
   onSetNextTask?: (taskId: string) => void;
@@ -92,8 +100,10 @@ interface StudyChecklistProps {
   onContinueTaskFocus?: (id: string) => void;
   onStopAndSaveTaskTimer?: (id: string) => void;
   onFinishTaskTimer: (id: string) => void;
+  onStopRetainedElapsed?: () => void;
   onResetTaskTimer?: (id: string, mode?: 'watch' | 'time' | 'all') => void;
   onRecordTaskFocusSplit: (taskId: string, subtaskId?: string) => void;
+  onRequestMarkSplit?: (taskId: string) => void;
   onAddSubtask: (
     taskId: string,
     title: string,
@@ -131,6 +141,9 @@ interface StudyChecklistProps {
 
 export function StudyChecklist({
   tasks,
+  retainedTaskTimers = EMPTY_RETAINED_TIMERS,
+  sharedElapsedStartedAt,
+  sharedElapsedStoppedAt,
   templates,
   nextTaskId = null,
   onSetNextTask,
@@ -147,8 +160,10 @@ export function StudyChecklist({
   onContinueTaskFocus,
   onStopAndSaveTaskTimer,
   onFinishTaskTimer,
+  onStopRetainedElapsed,
   onResetTaskTimer,
   onRecordTaskFocusSplit,
+  onRequestMarkSplit,
   onAddSubtask,
   onUpdateSubtaskTitle,
   onToggleSubtaskBonus,
@@ -246,10 +261,30 @@ export function StudyChecklist({
   );
   const [dropTargetSubtaskId, setDropTargetSubtaskId] = useState<string | null>(null);
 
-  const hasActiveTimer = useMemo(
+  const hasActiveLiveTask = useMemo(
     () => tasks.some((t) => Boolean(t.timerStartedAt) && !t.timerFinishedAt),
     [tasks]
   );
+  const activeRetainedAnchor = useMemo(() => {
+    const liveIds = new Set(tasks.map((t) => t.id));
+    let earliest: RetainedDeletedTaskTimer | null = null;
+    for (const entry of retainedTaskTimers) {
+      if (!entry || liveIds.has(entry.taskId) || entry.timerFinishedAt !== undefined) continue;
+      if (!earliest || entry.timerStartedAt < earliest.timerStartedAt) {
+        earliest = entry;
+      }
+    }
+    return earliest;
+  }, [tasks, retainedTaskTimers]);
+  const sharedElapsedSession = useMemo(
+    () => ({ startedAt: sharedElapsedStartedAt, stoppedAt: sharedElapsedStoppedAt }),
+    [sharedElapsedStartedAt, sharedElapsedStoppedAt]
+  );
+  const isSharedElapsedRunning = useMemo(
+    () => isSharedElapsedActive(tasks, retainedTaskTimers, sharedElapsedSession),
+    [tasks, retainedTaskTimers, sharedElapsedSession]
+  );
+  const hasActiveTimer = hasActiveLiveTask || activeRetainedAnchor !== null || isSharedElapsedRunning;
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
@@ -302,24 +337,27 @@ export function StudyChecklist({
     return Array.from(groups.entries());
   }, [tasks]);
 
-  const safeNowMs = useMemo(
-    () =>
-      tasks.reduce(
-        (maxTs, t) =>
-          Math.max(maxTs, t.timerStartedAt ?? 0, t.focusResumedAt ?? 0, t.timerFinishedAt ?? 0),
-        nowMs
-      ),
-    [tasks, nowMs]
-  );
+  const safeNowMs = useMemo(() => {
+    const taskMax = tasks.reduce(
+      (maxTs, t) =>
+        Math.max(maxTs, t.timerStartedAt ?? 0, t.focusResumedAt ?? 0, t.timerFinishedAt ?? 0),
+      Math.max(nowMs, sharedElapsedStartedAt ?? 0, sharedElapsedStoppedAt ?? 0)
+    );
+    return retainedTaskTimers.reduce(
+      (maxTs, r) => Math.max(maxTs, r.timerStartedAt ?? 0, r.timerFinishedAt ?? 0),
+      taskMax
+    );
+  }, [tasks, retainedTaskTimers, nowMs, sharedElapsedStartedAt, sharedElapsedStoppedAt]);
 
   const sharedSession = useMemo(
-    () => computeSharedStudySessionStats(tasks, safeNowMs),
-    [tasks, safeNowMs]
+    () =>
+      computeSharedStudySessionStats(tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession),
+    [tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession]
   );
 
   const subjectTimeStats = useMemo(
-    () => computeSubjectTimeStats(tasks, safeNowMs),
-    [tasks, safeNowMs]
+    () => computeSubjectTimeStats(tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession),
+    [tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession]
   );
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -518,6 +556,42 @@ export function StudyChecklist({
               )})`,
             }}
           />
+        </div>
+      )}
+
+      {isSharedElapsedRunning && !hasActiveLiveTask && (
+        <div
+          data-testid="study-retained-elapsed-banner"
+          className="mt-4 px-3.5 py-2.5 rounded-xl bg-sky-500/10 border border-sky-500/25 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <span className="text-slate-700 dark:text-slate-200 min-w-0">
+            <span className="font-mono tabular-nums font-semibold text-sky-700 dark:text-sky-300">
+              Shared elapsed {formatLiveTimerClock(sharedSession.sharedElapsedSec)}
+            </span>{' '}
+            {activeRetainedAnchor ? (
+              <>
+                is still running · started by deleted task{' '}
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {activeRetainedAnchor.taskTitle}
+                </span>{' '}
+                ({normalizeSubject(activeRetainedAnchor.subject)})
+              </>
+            ) : (
+              <>is still running · press Save &amp; Stop when done</>
+            )}
+          </span>
+          {onStopRetainedElapsed && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onStopRetainedElapsed}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300 bg-white dark:bg-[#0D111E] hover:bg-sky-50 dark:hover:bg-[#141C33] border border-sky-500/30 rounded-md transition-colors whitespace-nowrap"
+              >
+                <Save className="w-3 h-3" aria-hidden="true" />
+                <span>Save &amp; Stop</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1397,7 +1471,11 @@ export function StudyChecklist({
                                           )}
                                           <button
                                             type="button"
-                                            onClick={() => onRecordTaskFocusSplit(task.id)}
+                                            onClick={() =>
+                                              onRequestMarkSplit
+                                                ? onRequestMarkSplit(task.id)
+                                                : onRecordTaskFocusSplit(task.id)
+                                            }
                                             disabled={currentSplitSec <= 0}
                                             aria-label={`Mark focus checkpoint on '${task.title}'`}
                                             title="Mark a focused time checkpoint without stopping the timer"
@@ -1630,6 +1708,8 @@ export function StudyChecklist({
                                     </span>
                                     {focusSplits.map((sec, idx) => {
                                       const splitMin = splitSecondsToLoggedMinutes(sec) ?? 0.1;
+                                      const splitLabel = task.focusSplitLabels?.[idx]?.trim() || '';
+                                      const splitHeading = splitLabel || `Split ${idx + 1}`;
                                       const selectedThis =
                                         isPickerForTask && activeSplitPicker?.index === idx;
                                       return (
@@ -1652,18 +1732,18 @@ export function StudyChecklist({
                                           }}
                                           title={
                                             activeSubtasks.length > 0
-                                              ? `Click to apply ${splitMin}m to a subtask's Actual time`
-                                              : `Checkpoint #${idx + 1}: ${formatSavedStudyDuration(sec)}`
+                                              ? `${splitHeading} (${formatSavedStudyDuration(sec)}) — click to apply ${splitMin}m to a subtask's Actual time`
+                                              : `${splitHeading}: ${formatSavedStudyDuration(sec)}`
                                           }
-                                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-mono text-[10px] tabular-nums transition-colors ${
+                                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-mono text-[10px] tabular-nums transition-colors max-w-full ${
                                             selectedThis
                                               ? 'bg-violet-600 text-white border-violet-600'
                                               : 'bg-slate-100/80 dark:bg-[#13192D] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-[#2A3352] hover:border-violet-500/50'
                                           }`}
                                         >
                                           <Check className="w-2.5 h-2.5 text-emerald-500 shrink-0" aria-hidden="true" />
-                                          <span>
-                                            Split {idx + 1}: {formatSavedStudyDuration(sec)}
+                                          <span className="truncate max-w-[14rem]">
+                                            {splitHeading}: {formatSavedStudyDuration(sec)}
                                           </span>
                                           {activeSubtasks.length > 0 && (
                                             <span className="opacity-75">→ Subtask</span>
@@ -2283,22 +2363,28 @@ export function StudyChecklist({
                                                   </span>
                                                   {(task.focusSplits ?? []).map((sec, sIdx) => {
                                                     const m = splitSecondsToLoggedMinutes(sec) ?? 0.1;
-                                                  return (
-                                                    <button
-                                                      key={sIdx}
-                                                      type="button"
-                                                      onClick={() =>
-                                                        onUpdateSubtaskTiming(task.id, sub.id, {
-                                                          plannedMinutes: sub.plannedMinutes,
-                                                          actualMinutes: m,
-                                                        })
-                                                      }
-                                                      className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-violet-500/10 hover:bg-violet-500/20 text-violet-700 dark:text-violet-300 border border-violet-500/25"
-                                                    >
-                                                      #{sIdx + 1}: {m}m
-                                                    </button>
-                                                  );
-                                                })}
+                                                    const splitLabel =
+                                                      task.focusSplitLabels?.[sIdx]?.trim() || '';
+                                                    const chipText = splitLabel
+                                                      ? `${splitLabel}: ${m}m`
+                                                      : `#${sIdx + 1}: ${m}m`;
+                                                    return (
+                                                      <button
+                                                        key={sIdx}
+                                                        type="button"
+                                                        title={chipText}
+                                                        onClick={() =>
+                                                          onUpdateSubtaskTiming(task.id, sub.id, {
+                                                            plannedMinutes: sub.plannedMinutes,
+                                                            actualMinutes: m,
+                                                          })
+                                                        }
+                                                        className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-violet-500/10 hover:bg-violet-500/20 text-violet-700 dark:text-violet-300 border border-violet-500/25 max-w-[12rem] truncate"
+                                                      >
+                                                        {chipText}
+                                                      </button>
+                                                    );
+                                                  })}
                                               </div>
                                             )}
                                             {(sub.plannedMinutes || sub.actualMinutes) && (

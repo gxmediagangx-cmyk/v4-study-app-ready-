@@ -2,10 +2,12 @@ import {
   archiveAndResetDay,
   createInitialDailyState,
   LIMITS,
+  mergeRetainedTaskTimers,
   sanitizeDailyState,
   sanitizeFriendCount,
   sanitizeNote,
   sanitizeStudyTasks,
+  sanitizeTimerEpochMs,
   type DailyRecord,
   type DailyState,
   type PrayerKey,
@@ -27,6 +29,8 @@ export function computeStableTimestampFallback(docId: string): number {
 export function hasMeaningfulDailyState(state: DailyState | null | undefined): boolean {
   if (!state) return false;
   if (state.studyTasks.length > 0) return true;
+  if ((state.retainedTaskTimers?.length ?? 0) > 0) return true;
+  if (state.sharedElapsedStartedAt !== undefined) return true;
   if (PRAYER_KEYS.some((k) => Boolean(state.prayers?.[k]))) return true;
   if (state.physicalActivity?.completed || state.physicalActivity?.note?.trim()) return true;
   if (state.reviewVideo?.completed || state.reviewVideo?.note?.trim()) return true;
@@ -129,11 +133,59 @@ export function mergeDailyStatesForSignIn(params: {
       return sanitizeNote(`${a}\n\n${b}`, LIMITS.MAX_DAY_NOTE_LEN);
     })();
 
+    const mergedRetainedTimers = mergeRetainedTaskTimers(
+      cleanCloud.retainedTaskTimers,
+      cleanLocal.retainedTaskTimers
+    );
+
+    const cloudElapsedStarted = sanitizeTimerEpochMs(cleanCloud.sharedElapsedStartedAt);
+    const localElapsedStarted = sanitizeTimerEpochMs(cleanLocal.sharedElapsedStartedAt);
+    const mergedElapsedStartedAt =
+      cloudElapsedStarted !== undefined && localElapsedStarted !== undefined
+        ? Math.min(cloudElapsedStarted, localElapsedStarted)
+        : cloudElapsedStarted ?? localElapsedStarted;
+
+    let mergedElapsedStoppedAt: number | undefined;
+    if (mergedElapsedStartedAt !== undefined) {
+      const cloudElapsedStopped =
+        cloudElapsedStarted !== undefined
+          ? sanitizeTimerEpochMs(cleanCloud.sharedElapsedStoppedAt)
+          : undefined;
+      const localElapsedStopped =
+        localElapsedStarted !== undefined
+          ? sanitizeTimerEpochMs(cleanLocal.sharedElapsedStoppedAt)
+          : undefined;
+      const candidateStopped =
+        cloudElapsedStopped !== undefined && localElapsedStopped !== undefined
+          ? Math.max(cloudElapsedStopped, localElapsedStopped)
+          : cloudElapsedStopped ?? localElapsedStopped;
+      if (candidateStopped !== undefined) {
+        const clampedStopped = Math.max(mergedElapsedStartedAt, candidateStopped);
+        const hasNewerResume = mergedTasks.some((t) => {
+          const started = sanitizeTimerEpochMs(t.timerStartedAt);
+          const finished = sanitizeTimerEpochMs(t.timerFinishedAt);
+          if (started === undefined || finished !== undefined) return false;
+          const resumed = sanitizeTimerEpochMs(t.focusResumedAt) ?? 0;
+          return Math.max(started, resumed) > clampedStopped;
+        });
+        if (!hasNewerResume) {
+          mergedElapsedStoppedAt = clampedStopped;
+        }
+      }
+    }
+
     const mergedState = sanitizeDailyState(
       {
         dayLabel: cleanCloud.dayLabel || cleanLocal.dayLabel,
         dateKey: cleanCloud.dateKey,
         studyTasks: mergedTasks,
+        ...(mergedRetainedTimers.length > 0 ? { retainedTaskTimers: mergedRetainedTimers } : {}),
+        ...(mergedElapsedStartedAt !== undefined
+          ? { sharedElapsedStartedAt: mergedElapsedStartedAt }
+          : {}),
+        ...(mergedElapsedStoppedAt !== undefined
+          ? { sharedElapsedStoppedAt: mergedElapsedStoppedAt }
+          : {}),
         prayers: mergedPrayers,
         physicalActivity: {
           completed: cleanCloud.physicalActivity.completed || cleanLocal.physicalActivity.completed,

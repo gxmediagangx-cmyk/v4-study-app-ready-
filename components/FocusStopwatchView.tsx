@@ -27,11 +27,13 @@ import {
   findActiveTimerTask,
   formatLiveTimerClock,
   formatSavedStudyDuration,
+  isSharedElapsedActive,
   normalizeSubject,
   pickStopwatchTask,
   resolveCurrentStopwatchSubtask,
   resolveTaskDuration,
   splitSecondsToLoggedMinutes,
+  type RetainedDeletedTaskTimer,
   type StopwatchLogEntry,
   type StudyTask,
 } from '@/lib/daily-tracker';
@@ -96,8 +98,13 @@ function loadVisibleStopwatchButtons(): Record<StopwatchButtonKey, boolean> {
   }
 }
 
+const EMPTY_RETAINED_TIMERS: RetainedDeletedTaskTimer[] = [];
+
 interface FocusStopwatchViewProps {
   tasks: StudyTask[];
+  retainedTaskTimers?: RetainedDeletedTaskTimer[];
+  sharedElapsedStartedAt?: number;
+  sharedElapsedStoppedAt?: number;
   selectedTaskId: string | null;
   onSelectTask: (taskId: string) => void;
   nextTaskId?: string | null;
@@ -108,10 +115,12 @@ interface FocusStopwatchViewProps {
   onContinueTaskFocus?: (id: string) => void;
   onStopAndSaveTaskTimer?: (id: string, activeSubtaskId?: string) => void;
   onFinishTaskTimer: (id: string, activeSubtaskId?: string) => void;
+  onStopRetainedElapsed?: () => void;
   onResetTaskTimer: (id: string, mode?: 'watch' | 'time' | 'all') => void;
   onFinishSubtaskTimer: (taskId: string, subtaskId: string) => void;
   onClearSubtaskTime?: (taskId: string, subtaskId: string) => void;
   onRecordTaskFocusSplit: (taskId: string, subtaskId?: string) => void;
+  onRequestMarkSplit?: (taskId: string) => void;
   onToggleTask: (id: string) => void;
   onToggleSubtask: (taskId: string, subtaskId: string) => void;
   onAddLessonSteps: (taskId: string) => void;
@@ -146,6 +155,9 @@ const DIAL_TICKS = Array.from({ length: 60 }, (_, idx) => {
 
 export function FocusStopwatchView({
   tasks,
+  retainedTaskTimers = EMPTY_RETAINED_TIMERS,
+  sharedElapsedStartedAt,
+  sharedElapsedStoppedAt,
   selectedTaskId,
   onSelectTask,
   nextTaskId = null,
@@ -156,10 +168,12 @@ export function FocusStopwatchView({
   onContinueTaskFocus,
   onStopAndSaveTaskTimer,
   onFinishTaskTimer,
+  onStopRetainedElapsed,
   onResetTaskTimer,
   onFinishSubtaskTimer,
   onClearSubtaskTime,
   onRecordTaskFocusSplit,
+  onRequestMarkSplit,
   onToggleTask,
   onToggleSubtask,
   onAddLessonSteps,
@@ -210,10 +224,34 @@ export function FocusStopwatchView({
   };
   const [pendingSwitchTaskId, setPendingSwitchTaskId] = useState<string | null>(null);
 
-  const hasActiveTimer = useMemo(
+  const hasActiveLiveTask = useMemo(
     () => tasks.some((t) => Boolean(t.timerStartedAt) && !t.timerFinishedAt),
     [tasks]
   );
+
+  const activeRetainedAnchor = useMemo(() => {
+    const liveIds = new Set(tasks.map((t) => t.id));
+    let earliest: RetainedDeletedTaskTimer | null = null;
+    for (const entry of retainedTaskTimers) {
+      if (!entry || liveIds.has(entry.taskId) || entry.timerFinishedAt !== undefined) continue;
+      if (!earliest || entry.timerStartedAt < earliest.timerStartedAt) {
+        earliest = entry;
+      }
+    }
+    return earliest;
+  }, [tasks, retainedTaskTimers]);
+
+  const sharedElapsedSession = useMemo(
+    () => ({ startedAt: sharedElapsedStartedAt, stoppedAt: sharedElapsedStoppedAt }),
+    [sharedElapsedStartedAt, sharedElapsedStoppedAt]
+  );
+
+  const isSharedElapsedRunning = useMemo(
+    () => isSharedElapsedActive(tasks, retainedTaskTimers, sharedElapsedSession),
+    [tasks, retainedTaskTimers, sharedElapsedSession]
+  );
+
+  const hasActiveTimer = hasActiveLiveTask || activeRetainedAnchor !== null || isSharedElapsedRunning;
 
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -253,24 +291,27 @@ export function FocusStopwatchView({
     return Array.from(groups.entries());
   }, [tasks]);
 
-  const safeNowMs = useMemo(
-    () =>
-      tasks.reduce(
-        (maxTs, t) =>
-          Math.max(maxTs, t.timerStartedAt ?? 0, t.focusResumedAt ?? 0, t.timerFinishedAt ?? 0),
-        nowMs
-      ),
-    [tasks, nowMs]
-  );
+  const safeNowMs = useMemo(() => {
+    const taskMax = tasks.reduce(
+      (maxTs, t) =>
+        Math.max(maxTs, t.timerStartedAt ?? 0, t.focusResumedAt ?? 0, t.timerFinishedAt ?? 0),
+      Math.max(nowMs, sharedElapsedStartedAt ?? 0, sharedElapsedStoppedAt ?? 0)
+    );
+    return retainedTaskTimers.reduce(
+      (maxTs, r) => Math.max(maxTs, r.timerStartedAt ?? 0, r.timerFinishedAt ?? 0),
+      taskMax
+    );
+  }, [tasks, retainedTaskTimers, nowMs, sharedElapsedStartedAt, sharedElapsedStoppedAt]);
 
   const sharedSession = useMemo(
-    () => computeSharedStudySessionStats(tasks, safeNowMs),
-    [tasks, safeNowMs]
+    () =>
+      computeSharedStudySessionStats(tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession),
+    [tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession]
   );
 
   const subjectTimeStats = useMemo(
-    () => computeSubjectTimeStats(tasks, safeNowMs),
-    [tasks, safeNowMs]
+    () => computeSubjectTimeStats(tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession),
+    [tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession]
   );
 
   const currentSubtaskInfo = useMemo(
@@ -299,6 +340,61 @@ export function FocusStopwatchView({
             Add your subjects and tasks in the Study Plan first, then return here to focus with the
             live circular stopwatch.
           </p>
+          {(sharedSession.sharedElapsedSec > 0 ||
+            sharedSession.totalFocusedSec > 0 ||
+            isSharedElapsedRunning) && (
+            <div className="mt-5 mx-auto max-w-md rounded-xl bg-slate-50 dark:bg-[#12172B] border border-slate-200 dark:border-[#242B45] px-4 py-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 font-mono tabular-nums">
+                <span className="text-sky-700 dark:text-sky-400 font-semibold">
+                  Shared Elapsed: {formatLiveTimerClock(sharedSession.sharedElapsedSec)}
+                  {isSharedElapsedRunning ? ' · Running' : ''}
+                </span>
+                {sharedSession.totalFocusedSec > 0 && (
+                  <span className="text-violet-700 dark:text-violet-400 font-semibold">
+                    Focused: {formatLiveTimerClock(sharedSession.totalFocusedSec)}
+                  </span>
+                )}
+              </div>
+              {activeRetainedAnchor ? (
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Started by{' '}
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {activeRetainedAnchor.taskTitle}
+                  </span>{' '}
+                  ({normalizeSubject(activeRetainedAnchor.subject)}) · Focus timer stopped
+                </p>
+              ) : isSharedElapsedRunning ? (
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Elapsed clock keeps running until you press Save &amp; Stop.
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {isSharedElapsedRunning && onStopRetainedElapsed && (
+                  <button
+                    type="button"
+                    data-testid="stopwatch-save-stop"
+                    onClick={onStopRetainedElapsed}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 rounded-md transition-colors whitespace-nowrap"
+                  >
+                    <Save className="w-3 h-3" aria-hidden="true" />
+                    <span>Save &amp; Stop</span>
+                  </button>
+                )}
+                <ConfirmDeleteButton
+                  onConfirm={() => onResetTaskTimer('__watch__', 'watch')}
+                  label="Reset Watch"
+                  confirmLabel="Confirm Watch Reset"
+                  ariaLabel="Reset preserved shared elapsed watch clock to 00:00"
+                  confirmAriaLabel="Confirm reset preserved shared elapsed watch clock"
+                  icon="timer"
+                  iconClassName="w-3 h-3"
+                  compact
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 rounded-md transition-colors whitespace-nowrap"
+                  confirmClassName="inline-flex items-center font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-md transition-colors whitespace-nowrap shrink-0 px-1.5 py-0.5 text-[10px]"
+                />
+              </div>
+            </div>
+          )}
           <button
             type="button"
             onClick={onOpenStudyPlan}
@@ -430,6 +526,9 @@ export function FocusStopwatchView({
   const totalSplitSec = focusSplits.reduce((acc, s) => acc + s, 0);
   const hasWatchToReset = Boolean(
     sharedSession.sharedElapsedSec > 0 ||
+      sharedElapsedStartedAt !== undefined ||
+      isSharedElapsedRunning ||
+      retainedTaskTimers.length > 0 ||
       isTimerActive ||
       isFinished ||
       timing.focusedSec > 0 ||
@@ -600,6 +699,43 @@ export function FocusStopwatchView({
             </div>
           );
         })()}
+
+        {/* Independent Shared Elapsed Timer Banner When No Live Task Is Active */}
+        {isSharedElapsedRunning && !hasActiveLiveTask && (
+          <div
+            data-testid="stopwatch-retained-elapsed-banner"
+            className="w-full mt-4 px-3.5 py-2.5 rounded-xl bg-sky-500/10 border border-sky-500/25 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <span className="text-slate-700 dark:text-slate-200 min-w-0">
+              <span className="font-mono tabular-nums font-semibold text-sky-700 dark:text-sky-300">
+                Shared elapsed {formatLiveTimerClock(sharedSession.sharedElapsedSec)}
+              </span>{' '}
+              {activeRetainedAnchor ? (
+                <>
+                  is still running · started by deleted task{' '}
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {activeRetainedAnchor.taskTitle}
+                  </span>{' '}
+                  ({normalizeSubject(activeRetainedAnchor.subject)})
+                </>
+              ) : (
+                <>is still running · press Save &amp; Stop when done</>
+              )}
+            </span>
+            {onStopRetainedElapsed && (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onStopRetainedElapsed}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300 bg-white dark:bg-[#0D111E] hover:bg-sky-50 dark:hover:bg-[#141C33] border border-sky-500/30 rounded-md transition-colors whitespace-nowrap"
+                >
+                  <Save className="w-3 h-3" aria-hidden="true" />
+                  <span>Save &amp; Stop</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Active/Paused Timer Banner When Viewing Another Task */}
         {runningOrPausedElsewhere && (() => {
@@ -1020,7 +1156,10 @@ export function FocusStopwatchView({
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-sky-500" aria-hidden="true" />
             <span>
-              Inner ring: <span className="text-sky-700 dark:text-sky-400">Elapsed</span>
+              Inner ring:{' '}
+              <span className="text-sky-700 dark:text-sky-400">
+                Elapsed{isSharedElapsedRunning ? ' (Running)' : ''}
+              </span>
             </span>
           </span>
         </div>
@@ -1064,7 +1203,11 @@ export function FocusStopwatchView({
                   <button
                     type="button"
                     data-testid="stopwatch-mark-split"
-                    onClick={() => onRecordTaskFocusSplit(currentTask.id, currentSub?.id)}
+                    onClick={() =>
+                      onRequestMarkSplit
+                        ? onRequestMarkSplit(currentTask.id)
+                        : onRecordTaskFocusSplit(currentTask.id, currentSub?.id)
+                    }
                     title="Record a focused split checkpoint without completing the subtask"
                     className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
                   >
@@ -1122,7 +1265,11 @@ export function FocusStopwatchView({
                   <button
                     type="button"
                     data-testid="stopwatch-mark-split"
-                    onClick={() => onRecordTaskFocusSplit(currentTask.id, currentSub?.id)}
+                    onClick={() =>
+                      onRequestMarkSplit
+                        ? onRequestMarkSplit(currentTask.id)
+                        : onRecordTaskFocusSplit(currentTask.id, currentSub?.id)
+                    }
                     title="Record a focused split checkpoint without completing the subtask"
                     className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
                   >
@@ -1213,6 +1360,23 @@ export function FocusStopwatchView({
                 )}
               </>
             )}
+
+            {!isRunning &&
+              !isPaused &&
+              visibleButtons.saveStop &&
+              isSharedElapsedRunning &&
+              onStopRetainedElapsed && (
+                <button
+                  type="button"
+                  data-testid="stopwatch-save-stop"
+                  onClick={onStopRetainedElapsed}
+                  title="Stop the running shared elapsed timer and save any paused focus timers without marking tasks finished"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-sky-700 dark:text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Save className="w-4 h-4" aria-hidden="true" />
+                  <span>Save &amp; Stop</span>
+                </button>
+              )}
           </div>
 
           {((hasWatchToReset && visibleButtons.resetWatch) ||
@@ -1349,11 +1513,11 @@ export function FocusStopwatchView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-[11px] leading-relaxed">
                 <div>
                   <span className="font-semibold text-violet-700 dark:text-violet-300">Start Focus:</span>{' '}
-                  Starts both clocks from zero.
+                  Starts Focus and (if not already running) the shared Elapsed clock.
                 </div>
                 <div>
                   <span className="font-semibold text-amber-700 dark:text-amber-300">Pause / Resume:</span>{' '}
-                  Short breaks — pauses Focused, keeps Elapsed honest.
+                  Short breaks — pauses Focused, keeps Elapsed running.
                 </div>
                 <div>
                   <span className="font-semibold text-violet-700 dark:text-violet-300">Finish Subtask / Mark Split:</span>{' '}
@@ -1361,11 +1525,11 @@ export function FocusStopwatchView({
                 </div>
                 <div>
                   <span className="font-semibold text-sky-700 dark:text-sky-300">Save &amp; Stop:</span>{' '}
-                  Long break or switching tasks — saves time, keeps task open.
+                  Stops both Focused and Elapsed timers and saves your time without ending tasks.
                 </div>
                 <div>
                   <span className="font-semibold text-emerald-700 dark:text-emerald-300">Finish Task:</span>{' '}
-                  Done for real — saves all time and checks off the task.
+                  Saves focus time and checks off the task — Elapsed keeps running until Save &amp; Stop.
                 </div>
                 <div>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">Resets:</span>{' '}
@@ -1391,7 +1555,9 @@ export function FocusStopwatchView({
           </div>
 
           <div className="sm:px-4 text-center sm:text-left">
-            <p className="text-xs text-slate-500 dark:text-slate-400">Elapsed Time</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Elapsed Time{isSharedElapsedRunning ? ' · Running' : ''}
+            </p>
             <p
               data-testid="stopwatch-strip-elapsed"
               className="mt-1 font-mono text-lg font-bold text-sky-700 dark:text-sky-400 tabular-nums"
@@ -1687,6 +1853,8 @@ export function FocusStopwatchView({
                 (acc, sec, idx) => {
                   const cumulativeSec = acc.runningTotal + sec;
                   const splitMin = splitSecondsToLoggedMinutes(sec) ?? 0.1;
+                  const splitLabel =
+                    currentTask.focusSplitLabels?.[idx]?.trim() || `Split ${idx + 1}`;
                   acc.rows.push(
                     <li
                       key={idx}
@@ -1696,8 +1864,11 @@ export function FocusStopwatchView({
                         <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-mono text-[11px] font-semibold tabular-nums shrink-0">
                           {idx + 1}
                         </span>
-                        <span className="font-medium text-slate-800 dark:text-slate-100 whitespace-nowrap">
-                          Split {idx + 1}
+                        <span
+                          title={splitLabel}
+                          className="font-medium text-slate-800 dark:text-slate-100 truncate"
+                        >
+                          {splitLabel}
                         </span>
                       </span>
 

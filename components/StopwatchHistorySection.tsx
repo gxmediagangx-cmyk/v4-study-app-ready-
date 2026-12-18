@@ -383,7 +383,7 @@ export function StopwatchHistorySection({
                               <p className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white leading-snug break-words">
                                 {entry.taskTitle}
                               </p>
-                              {entry.subtaskTitle && (
+                              {entry.subtaskTitle ? (
                                 <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                                   <Layers
                                     className="w-3.5 h-3.5 text-violet-500 shrink-0"
@@ -391,7 +391,15 @@ export function StopwatchHistorySection({
                                   />
                                   <span>Subtask: {entry.subtaskTitle}</span>
                                 </p>
-                              )}
+                              ) : entry.splitName ? (
+                                <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                                  <Split
+                                    className="w-3.5 h-3.5 text-amber-500 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span>Split: {entry.splitName}</span>
+                                </p>
+                              ) : null}
                             </div>
 
                             {/* Timing Readouts Grid */}
@@ -477,15 +485,22 @@ export function StopwatchHistorySection({
                                 >
                                   {splits.map((sec, idx) => {
                                     const splitMin = splitSecondsToLoggedMinutes(sec);
+                                    const splitLabel = entry.splitLabels?.[idx]?.trim() || '';
                                     return (
                                       <li
                                         key={`${entry.id}_split_${idx}`}
-                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#242B45] font-mono text-[11px] tabular-nums"
+                                        title={splitLabel || undefined}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#242B45] font-mono text-[11px] tabular-nums max-w-full"
                                       >
-                                        <span className="font-semibold text-violet-700 dark:text-violet-300">
+                                        <span className="font-semibold text-violet-700 dark:text-violet-300 shrink-0">
                                           #{idx + 1}
                                         </span>
-                                        <span className="text-slate-800 dark:text-slate-100 font-medium">
+                                        {splitLabel && (
+                                          <span className="font-sans text-slate-700 dark:text-slate-200 font-medium truncate max-w-[12rem]">
+                                            {splitLabel}
+                                          </span>
+                                        )}
+                                        <span className="text-slate-800 dark:text-slate-100 font-medium shrink-0">
                                           {formatLiveTimerClock(sec)}
                                         </span>
                                         {splitMin !== undefined && (
