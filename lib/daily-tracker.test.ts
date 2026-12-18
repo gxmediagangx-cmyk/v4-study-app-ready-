@@ -15,6 +15,7 @@ import {
   buildStudyTaskFromBacklogJob,
   syncBacklogJobFromStudyTask,
   syncStudyTaskFromBacklogJob,
+  updateStudyTaskFocusSplit,
   sanitizeBacklogJob,
   computeDaySummary,
   computeRecordStudyBasePct,
@@ -3387,7 +3388,11 @@ test('Named Mark Split keeps name and time paired, optionally adds incomplete su
     [120, Number.NaN, 240, null, 60],
     ['First', 'Drop me', 'Second', 'Drop 2', '']
   );
-  assert.deepEqual(paired, { splits: [120, 240, 60], labels: ['First', 'Second', ''] });
+  assert.deepEqual(paired, {
+    splits: [120, 240, 60],
+    labels: ['First', 'Second', ''],
+    subtaskIds: ['', '', ''],
+  });
 
   const [sanitizedTask] = sanitizeStudyTasks([
     {
@@ -3579,6 +3584,205 @@ test('independent shared elapsed session keeps running across finish, delete, an
   const jumpedState = dropAndJumpToToday(activeState, { now: baseDate });
   assert.equal('sharedElapsedStartedAt' in jumpedState, false);
   assert.equal('sharedElapsedStoppedAt' in jumpedState, false);
+});
+
+test('updateStudyTaskFocusSplit renames and converts splits <-> subtasks repeatedly without double-counting', () => {
+  const t0 = 1_760_000_000_000;
+  const baseTask = startStudyTaskTimer(
+    {
+      id: 'task_edit_split',
+      title: 'Organic Chemistry',
+      subject: 'Chemistry',
+      completed: false,
+      subtasks: [],
+    },
+    t0
+  );
+
+  // Record a 3-minute plain named split
+  const afterSplit1 = recordStudyTaskFocusSplit(baseTask, t0 + 180_000, {
+    splitName: 'Reading',
+  });
+  assert.equal(afterSplit1.splitSec, 180);
+  assert.equal(afterSplit1.task.actualMinutes, 3);
+  assert.equal('focusSplitSubtaskIds' in afterSplit1.task, false);
+
+  // 1) Rename plain split (split -> split): timer and minutes stay identical
+  const renamedPlain = updateStudyTaskFocusSplit(afterSplit1.task, 0, {
+    splitName: 'Reading Intro',
+    asSubtask: false,
+    nowMs: t0 + 185_000,
+  });
+  assert.equal(renamedPlain.changed, true);
+  assert.equal(renamedPlain.convertedToSubtask, undefined);
+  assert.equal(renamedPlain.convertedToSplit, undefined);
+  assert.deepEqual(renamedPlain.task.focusSplitLabels, ['Reading Intro']);
+  assert.deepEqual(renamedPlain.task.focusSplits, [180]);
+  assert.equal(renamedPlain.task.actualMinutes, 3);
+  assert.equal(renamedPlain.task.focusResumedAt, t0);
+  assert.equal(renamedPlain.task.focusCheckpointSec, 180);
+  assert.equal(resolveTaskDuration(renamedPlain.task).actualMinutes, 3);
+
+  // No-op when name and mode are unchanged
+  const noOp = updateStudyTaskFocusSplit(renamedPlain.task, 0, {
+    splitName: 'Reading Intro',
+    asSubtask: false,
+  });
+  assert.equal(noOp.changed, false);
+  assert.equal(noOp.task, renamedPlain.task);
+
+  // 2) Promote plain split to incomplete subtask (split -> subtask)
+  const promoted = updateStudyTaskFocusSplit(renamedPlain.task, 0, {
+    splitName: 'Reading Ch 1',
+    asSubtask: true,
+    nowMs: t0 + 190_000,
+    newSubtaskId: 'sub_promoted_1',
+  });
+  assert.equal(promoted.changed, true);
+  assert.equal(promoted.convertedToSubtask, true);
+  assert.equal(promoted.createdSubtask?.id, 'sub_promoted_1');
+  assert.equal(promoted.createdSubtask?.title, 'Reading Ch 1');
+  assert.equal(promoted.createdSubtask?.completed, false);
+  assert.equal(promoted.createdSubtask?.actualMinutes, 3);
+  assert.deepEqual(promoted.task.focusSplitSubtaskIds, ['sub_promoted_1']);
+  assert.deepEqual(promoted.task.focusSplitLabels, ['Reading Ch 1']);
+  assert.equal('actualMinutes' in promoted.task, false);
+  assert.equal(resolveTaskDuration(promoted.task).actualMinutes, 3);
+  assert.equal(promoted.task.focusResumedAt, t0);
+
+  // 3) Rename linked subtask (subtask -> subtask)
+  const renamedSub = updateStudyTaskFocusSplit(promoted.task, 0, {
+    splitName: 'مراجعة الفصل ١ ✅',
+    asSubtask: true,
+  });
+  assert.equal(renamedSub.changed, true);
+  assert.equal(renamedSub.convertedToSubtask, undefined);
+  assert.equal(renamedSub.convertedToSplit, undefined);
+  assert.equal(renamedSub.task.subtasks?.[0]?.title, 'مراجعة الفصل ١ ✅');
+  assert.deepEqual(renamedSub.task.focusSplitLabels, ['مراجعة الفصل ١ ✅']);
+  assert.deepEqual(renamedSub.task.focusSplitSubtaskIds, ['sub_promoted_1']);
+  assert.equal(resolveTaskDuration(renamedSub.task).actualMinutes, 3);
+
+  // 4) Demote linked subtask back to plain split (subtask -> split)
+  const demoted = updateStudyTaskFocusSplit(renamedSub.task, 0, {
+    splitName: 'Quick Intro',
+    asSubtask: false,
+  });
+  assert.equal(demoted.changed, true);
+  assert.equal(demoted.convertedToSplit, true);
+  assert.equal(demoted.removedSubtask?.id, 'sub_promoted_1');
+  assert.equal(demoted.task.subtasks?.length, 0);
+  assert.equal('focusSplitSubtaskIds' in demoted.task, false);
+  assert.deepEqual(demoted.task.focusSplitLabels, ['Quick Intro']);
+  assert.equal(demoted.task.actualMinutes, 3);
+  assert.equal(resolveTaskDuration(demoted.task).actualMinutes, 3);
+
+  // 5) Promote again (proves repeatable editing works)
+  const rePromoted = updateStudyTaskFocusSplit(demoted.task, 0, {
+    splitName: 'Back to Subtask',
+    asSubtask: true,
+    newSubtaskId: 'sub_promoted_2',
+  });
+  assert.equal(rePromoted.changed, true);
+  assert.equal(rePromoted.convertedToSubtask, true);
+  assert.deepEqual(rePromoted.task.focusSplitSubtaskIds, ['sub_promoted_2']);
+  assert.equal(rePromoted.task.subtasks?.length, 1);
+  assert.equal(resolveTaskDuration(rePromoted.task).actualMinutes, 3);
+
+  // 6) Two-split symmetric toggle never drops or double-counts minutes
+  const twoSplitA = recordStudyTaskFocusSplit(baseTask, t0 + 180_000, { splitName: 'Part A' });
+  const twoSplitB = recordStudyTaskFocusSplit(twoSplitA.task, t0 + 300_000, { splitName: 'Part B' });
+  assert.equal(twoSplitB.task.actualMinutes, 5);
+  const p1 = updateStudyTaskFocusSplit(twoSplitB.task, 0, {
+    splitName: 'Part A',
+    asSubtask: true,
+    newSubtaskId: 's_a',
+  }).task;
+  const p2 = updateStudyTaskFocusSplit(p1, 1, {
+    splitName: 'Part B',
+    asSubtask: true,
+    newSubtaskId: 's_b',
+  }).task;
+  assert.equal(resolveTaskDuration(p2).actualMinutes, 5);
+  assert.equal('actualMinutes' in p2, false);
+  const d1 = updateStudyTaskFocusSplit(p2, 0, { splitName: 'Part A', asSubtask: false }).task;
+  const d2 = updateStudyTaskFocusSplit(d1, 1, { splitName: 'Part B', asSubtask: false }).task;
+  assert.equal(d2.subtasks?.length, 0);
+  assert.equal(d2.actualMinutes, 5);
+  assert.equal(resolveTaskDuration(d2).actualMinutes, 5);
+
+  // 7) Pre-existing manual subtask passed via subtaskId is NOT linked as created-from-split
+  const manualTask = startStudyTaskTimer(
+    {
+      id: 'task_manual',
+      title: 'Physics',
+      subject: 'Physics',
+      completed: false,
+      subtasks: [{ id: 'manual_sub', title: 'Watch lecture', completed: false }],
+    },
+    t0
+  );
+  const loggedManual = recordStudyTaskFocusSplit(manualTask, t0 + 120_000, {
+    subtaskId: 'manual_sub',
+  });
+  assert.equal('focusSplitSubtaskIds' in loggedManual.task, false);
+  const editedManualSplit = updateStudyTaskFocusSplit(loggedManual.task, 0, {
+    splitName: 'Lecture note',
+    asSubtask: false,
+  });
+  assert.equal(editedManualSplit.task.subtasks?.length, 1);
+
+  // 8) MAX_SUBTASKS prevents creating a new subtask, while renaming an existing linked subtask still succeeds
+  const fullSubtasks = Array.from({ length: LIMITS.MAX_SUBTASKS }, (_, i) => ({
+    id: `full_${i}`,
+    title: `Step ${i}`,
+    completed: false,
+  }));
+  const fullTask = {
+    ...afterSplit1.task,
+    subtasks: fullSubtasks,
+    focusSplitSubtaskIds: ['full_0'],
+  };
+  const renameFullLinked = updateStudyTaskFocusSplit(fullTask, 0, {
+    splitName: 'Renamed linked at cap',
+    asSubtask: true,
+  });
+  assert.equal(renameFullLinked.changed, true);
+  assert.equal(renameFullLinked.task.subtasks?.length, LIMITS.MAX_SUBTASKS);
+  assert.equal(renameFullLinked.task.subtasks?.[0]?.title, 'Renamed linked at cap');
+
+  const fullUnlinked = {
+    ...afterSplit1.task,
+    subtasks: fullSubtasks,
+  };
+  const tryPromoteAtCap = updateStudyTaskFocusSplit(fullUnlinked, 0, {
+    splitName: 'Blocked promote',
+    asSubtask: true,
+  });
+  assert.equal(tryPromoteAtCap.convertedToSubtask, undefined);
+  assert.equal(tryPromoteAtCap.task.subtasks?.length, LIMITS.MAX_SUBTASKS);
+  assert.deepEqual(tryPromoteAtCap.task.focusSplitLabels, ['Blocked promote']);
+
+  // 9) recordStudyTaskFocusSplit with addAsSubtask links ID; sanitizeStudyTasks drops dangling IDs; start/reset clear links
+  const directSub = recordStudyTaskFocusSplit(baseTask, t0 + 60_000, {
+    splitName: 'Direct',
+    addAsSubtask: true,
+    newSubtaskId: 'sub_direct',
+  });
+  assert.deepEqual(directSub.task.focusSplitSubtaskIds, ['sub_direct']);
+  const [sanitizedWithDangling] = sanitizeStudyTasks([
+    {
+      ...directSub.task,
+      focusSplits: [60, Number.NaN, 30],
+      focusSplitLabels: ['Direct', 'Bad', 'Second'],
+      focusSplitSubtaskIds: ['sub_direct', 'drop_me', 'missing_sub'],
+    },
+  ]);
+  assert.deepEqual(sanitizedWithDangling.focusSplits, [60, 30]);
+  assert.deepEqual(sanitizedWithDangling.focusSplitLabels, ['Direct', 'Second']);
+  assert.deepEqual(sanitizedWithDangling.focusSplitSubtaskIds, ['sub_direct', '']);
+  assert.equal('focusSplitSubtaskIds' in startStudyTaskTimer(directSub.task, t0 + 70_000), false);
+  assert.equal('focusSplitSubtaskIds' in resetStudyTaskTimer(directSub.task), false);
 });
 
 

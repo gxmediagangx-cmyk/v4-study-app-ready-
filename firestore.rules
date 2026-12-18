@@ -117,7 +117,13 @@ service cloud.firestore {
     function isValidFocusSplitLabelsList(labels) {
       return labels is list
         && labels.size() <= 100
-        && (labels.size() == 0 || (labels[0] is string && labels[0].size() <= 200));
+        && (labels.size() == 0 || (labels[0] is string && labels[0].size() <= 1000));
+    }
+
+    function isValidFocusSplitSubtaskIdsList(ids) {
+      return ids is list
+        && ids.size() <= 100
+        && (ids.size() == 0 || (ids[0] is string && ids[0].size() <= 128));
     }
 
     function isValidTaskMap(task) {
@@ -137,7 +143,8 @@ service cloud.firestore {
         && (!('timerFinishedAt' in task) || (task.timerFinishedAt is number && task.timerFinishedAt >= 0))
         && (!('focusCheckpointSec' in task) || (task.focusCheckpointSec is number && task.focusCheckpointSec >= 0))
         && (!('focusSplits' in task) || isValidFocusSplitsList(task.focusSplits))
-        && (!('focusSplitLabels' in task) || isValidFocusSplitLabelsList(task.focusSplitLabels));
+        && (!('focusSplitLabels' in task) || isValidFocusSplitLabelsList(task.focusSplitLabels))
+        && (!('focusSplitSubtaskIds' in task) || isValidFocusSplitSubtaskIdsList(task.focusSplitSubtaskIds));
     }
 
     function isValidStudyTasksList(tasks) {

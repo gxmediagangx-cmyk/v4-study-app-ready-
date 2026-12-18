@@ -64,6 +64,8 @@ export interface StudyTask {
   focusSplits?: number[];
   /** Parallel to focusSplits: optional label for each recorded split ('' when unnamed). */
   focusSplitLabels?: string[];
+  /** Parallel to focusSplits: linked StudySubtask id created from the split ('' when plain split). */
+  focusSplitSubtaskIds?: string[];
   backlogJobId?: string;
 }
 

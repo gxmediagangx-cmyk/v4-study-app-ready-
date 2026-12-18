@@ -104,6 +104,7 @@ interface StudyChecklistProps {
   onResetTaskTimer?: (id: string, mode?: 'watch' | 'time' | 'all') => void;
   onRecordTaskFocusSplit: (taskId: string, subtaskId?: string) => void;
   onRequestMarkSplit?: (taskId: string) => void;
+  onRequestEditSplit?: (taskId: string, splitIndex: number) => void;
   onAddSubtask: (
     taskId: string,
     title: string,
@@ -164,6 +165,7 @@ export function StudyChecklist({
   onResetTaskTimer,
   onRecordTaskFocusSplit,
   onRequestMarkSplit,
+  onRequestEditSplit,
   onAddSubtask,
   onUpdateSubtaskTitle,
   onToggleSubtaskBonus,
@@ -1710,45 +1712,66 @@ export function StudyChecklist({
                                       const splitMin = splitSecondsToLoggedMinutes(sec) ?? 0.1;
                                       const splitLabel = task.focusSplitLabels?.[idx]?.trim() || '';
                                       const splitHeading = splitLabel || `Split ${idx + 1}`;
+                                      const linkedSubId =
+                                        task.focusSplitSubtaskIds?.[idx]?.trim() || '';
+                                      const isLinkedSubtask = Boolean(
+                                        linkedSubId &&
+                                          (task.subtasks ?? []).some((s) => s.id === linkedSubId)
+                                      );
                                       const selectedThis =
                                         isPickerForTask && activeSplitPicker?.index === idx;
                                       return (
-                                        <button
+                                        <span
                                           key={idx}
-                                          type="button"
-                                          onClick={() => {
-                                            if (activeSubtasks.length === 0) return;
-                                            if (!isSubtasksOpen) {
-                                              setExpandedSubtasks((prev) => ({
-                                                ...prev,
-                                                [task.id]: true,
-                                              }));
-                                            }
-                                            setActiveSplitPicker(
-                                              selectedThis
-                                                ? null
-                                                : { taskId: task.id, index: idx, minutes: splitMin }
-                                            );
-                                          }}
-                                          title={
-                                            activeSubtasks.length > 0
-                                              ? `${splitHeading} (${formatSavedStudyDuration(sec)}) — click to apply ${splitMin}m to a subtask's Actual time`
-                                              : `${splitHeading}: ${formatSavedStudyDuration(sec)}`
-                                          }
-                                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-mono text-[10px] tabular-nums transition-colors max-w-full ${
-                                            selectedThis
-                                              ? 'bg-violet-600 text-white border-violet-600'
-                                              : 'bg-slate-100/80 dark:bg-[#13192D] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-[#2A3352] hover:border-violet-500/50'
-                                          }`}
+                                          className="inline-flex items-center gap-0.5 max-w-full"
                                         >
-                                          <Check className="w-2.5 h-2.5 text-emerald-500 shrink-0" aria-hidden="true" />
-                                          <span className="truncate max-w-[14rem]">
-                                            {splitHeading}: {formatSavedStudyDuration(sec)}
-                                          </span>
-                                          {activeSubtasks.length > 0 && (
-                                            <span className="opacity-75">→ Subtask</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (activeSubtasks.length === 0) return;
+                                              if (!isSubtasksOpen) {
+                                                setExpandedSubtasks((prev) => ({
+                                                  ...prev,
+                                                  [task.id]: true,
+                                                }));
+                                              }
+                                              setActiveSplitPicker(
+                                                selectedThis
+                                                  ? null
+                                                  : { taskId: task.id, index: idx, minutes: splitMin }
+                                              );
+                                            }}
+                                            title={
+                                              activeSubtasks.length > 0
+                                                ? `${splitHeading}${isLinkedSubtask ? ' (subtask)' : ''} (${formatSavedStudyDuration(sec)}) — click to apply ${splitMin}m to a subtask's Actual time`
+                                                : `${splitHeading}: ${formatSavedStudyDuration(sec)}`
+                                            }
+                                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-mono text-[10px] tabular-nums transition-colors max-w-full ${
+                                              selectedThis
+                                                ? 'bg-violet-600 text-white border-violet-600'
+                                                : 'bg-slate-100/80 dark:bg-[#13192D] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-[#2A3352] hover:border-violet-500/50'
+                                            }`}
+                                          >
+                                            <Check className="w-2.5 h-2.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                                            <span className="truncate max-w-[14rem]">
+                                              {splitHeading}: {formatSavedStudyDuration(sec)}
+                                            </span>
+                                            {activeSubtasks.length > 0 && (
+                                              <span className="opacity-75">→ Subtask</span>
+                                            )}
+                                          </button>
+                                          {onRequestEditSplit && (
+                                            <button
+                                              type="button"
+                                              onClick={() => onRequestEditSplit(task.id, idx)}
+                                              aria-label={`Edit split '${splitHeading}'`}
+                                              title={`Edit "${splitHeading}"`}
+                                              className="p-0.5 rounded text-slate-400 hover:text-violet-600 dark:hover:text-violet-300 hover:bg-violet-500/10 transition-colors shrink-0"
+                                            >
+                                              <Pencil className="w-3 h-3" aria-hidden="true" />
+                                            </button>
                                           )}
-                                        </button>
+                                        </span>
                                       );
                                     })}
 

@@ -92,6 +92,7 @@ import {
   materializeDueScheduledBacklogJobs,
   syncBacklogJobFromStudyTask,
   syncStudyTaskFromBacklogJob,
+  updateStudyTaskFocusSplit,
   WEEKDAY_NAMES,
   type BacklogJob,
   type BacklogPriority,
@@ -158,7 +159,12 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { FocusStopwatchView } from './FocusStopwatchView';
 import { HabitsChecklist } from './HabitsChecklist';
 import { HistoryTable } from './HistoryTable';
-import { MarkSplitDialog, type PendingMarkSplit } from './MarkSplitDialog';
+import {
+  EditSplitDialog,
+  MarkSplitDialog,
+  type PendingEditSplit,
+  type PendingMarkSplit,
+} from './MarkSplitDialog';
 import { MistakesReview } from './MistakesReview';
 import { NewDayDialog } from './NewDayDialog';
 import { OtherStuffCard } from './OtherStuffCard';
@@ -243,6 +249,7 @@ function MizanWorkspace() {
   const [newDayInitialMode, setNewDayInitialMode] = useState<NextDayMode>('manual');
   const [pendingDeleteTask, setPendingDeleteTask] = useState<PendingDeleteRunningTask | null>(null);
   const [pendingMarkSplit, setPendingMarkSplit] = useState<PendingMarkSplit | null>(null);
+  const [pendingEditSplit, setPendingEditSplit] = useState<PendingEditSplit | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   const knownUnlockedRef = useRef<Set<string> | null>(null);
@@ -1765,6 +1772,102 @@ function MizanWorkspace() {
     }
   };
 
+  const handleRequestEditSplit = (taskId: string, splitIndex: number) => {
+    const target = dailyState.studyTasks.find((t) => t.id === taskId);
+    if (!target) return;
+    const splits = target.focusSplits ?? [];
+    if (splitIndex < 0 || splitIndex >= splits.length) return;
+    const splitSec = splits[splitIndex];
+    const currentName = target.focusSplitLabels?.[splitIndex]?.trim() || '';
+    const linkedId = target.focusSplitSubtaskIds?.[splitIndex]?.trim() || '';
+    const linkedSub = linkedId
+      ? (target.subtasks ?? []).find((s) => s.id === linkedId)
+      : undefined;
+    setPendingEditSplit({
+      taskId: target.id,
+      splitIndex,
+      taskTitle: target.title,
+      subject: normalizeSubject(target.subject),
+      splitNumber: splitIndex + 1,
+      splitSec,
+      loggedMinutes: splitSecondsToLoggedMinutes(splitSec) ?? 0.1,
+      currentName,
+      isSubtask: Boolean(linkedSub),
+      linkedSubtaskCompleted: linkedSub?.completed,
+      canAddSubtask: (target.subtasks?.length ?? 0) < LIMITS.MAX_SUBTASKS,
+      openedAtMs: getEventTimestampMs(),
+    });
+  };
+
+  const handleCancelEditSplit = useCallback(() => {
+    setPendingEditSplit(null);
+  }, []);
+
+  const handleConfirmEditSplit = (options: { splitName: string; addAsSubtask: boolean }) => {
+    const pending = pendingEditSplit;
+    if (!pending) return;
+    const cleanName = sanitizeText(options.splitName, LIMITS.MAX_TASK_TITLE_LEN);
+    if (!cleanName) return;
+    setPendingEditSplit(null);
+
+    const saveNow = getEventTimestampMs();
+    let changed = false;
+    let convertedToSubtask = false;
+    let convertedToSplit = false;
+    let createdSubtask: StudySubtask | undefined;
+    let removedSubtask: StudySubtask | undefined;
+    let updatedTask: StudyTask | null = null;
+
+    const nextTasks = dailyState.studyTasks.map((t) => {
+      if (t.id !== pending.taskId) return t;
+      const res = updateStudyTaskFocusSplit(t, pending.splitIndex, {
+        splitName: cleanName,
+        asSubtask: options.addAsSubtask,
+        nowMs: saveNow,
+      });
+      if (!res.changed) return t;
+      changed = true;
+      convertedToSubtask = Boolean(res.convertedToSubtask);
+      convertedToSplit = Boolean(res.convertedToSplit);
+      createdSubtask = res.createdSubtask;
+      removedSubtask = res.removedSubtask;
+      updatedTask = res.task;
+      return res.task;
+    });
+
+    if (!changed || !updatedTask) return;
+
+    const recorded = updatedTask as StudyTask;
+    persistState({
+      ...dailyState,
+      studyTasks: nextTasks,
+    });
+    if (removedSubtask && preferredSubtaskByTask[pending.taskId] === removedSubtask.id) {
+      handleChangePreferredSubtask(pending.taskId, null);
+    }
+    if (recorded.backlogJobId) {
+      if (createdSubtask) {
+        syncBacklogFromStudyTask(recorded, { syncStructure: true, syncMetadata: true });
+      } else if (removedSubtask) {
+        syncBacklogFromStudyTask(recorded, {
+          syncStructure: true,
+          ...(removedSubtask.backlogStepId
+            ? { deletedBacklogStepId: removedSubtask.backlogStepId }
+            : {}),
+        });
+      } else if (options.addAsSubtask) {
+        syncBacklogFromStudyTask(recorded, { syncMetadata: true });
+      }
+    }
+    if (convertedToSubtask) {
+      showToast(`Converted split "${cleanName.slice(0, 36)}" into a subtask.`);
+    } else if (convertedToSplit) {
+      showToast(`Changed "${cleanName.slice(0, 36)}" back to a named split.`);
+    } else {
+      showToast(`Renamed split to "${cleanName.slice(0, 36)}".`);
+    }
+  };
+
   const handleAddSubtask = (
     taskId: string,
     title: string,
@@ -1834,11 +1937,24 @@ function MizanWorkspace() {
     if (!clean) return;
     const nextTasks = dailyState.studyTasks.map((t) => {
       if (t.id !== taskId) return t;
+      const nextSubtasks = (t.subtasks ?? []).map((s) =>
+        s.id === subtaskId ? { ...s, title: clean } : s
+      );
+      const linkedIds = t.focusSplitSubtaskIds;
+      if (!linkedIds?.includes(subtaskId) || !t.focusSplits?.length) {
+        return {
+          ...t,
+          subtasks: nextSubtasks,
+        };
+      }
+      const nextLabel = sanitizeText(clean, LIMITS.MAX_TASK_TITLE_LEN);
+      const nextLabels = t.focusSplits.map((_, idx) =>
+        linkedIds[idx] === subtaskId ? nextLabel : t.focusSplitLabels?.[idx] ?? ''
+      );
       return {
         ...t,
-        subtasks: (t.subtasks ?? []).map((s) =>
-          s.id === subtaskId ? { ...s, title: clean } : s
-        ),
+        subtasks: nextSubtasks,
+        ...(nextLabels.some(Boolean) ? { focusSplitLabels: nextLabels } : {}),
       };
     });
     persistState({
@@ -3114,11 +3230,22 @@ function MizanWorkspace() {
     const nextTasks = dailyState.studyTasks.map((t) => {
       if (t.id !== taskId) return t;
       const nextSubtasks = (t.subtasks ?? []).filter((s) => s.id !== subtaskId);
-      return {
+      const nextTask: StudyTask = {
         ...t,
         completed: computeTaskCompletionFromSubtasks(nextSubtasks, t.completed),
         subtasks: nextSubtasks,
       };
+      if (t.focusSplitSubtaskIds?.includes(subtaskId)) {
+        const nextLinkedIds = t.focusSplitSubtaskIds.map((id) =>
+          id === subtaskId ? '' : id
+        );
+        if (nextLinkedIds.some(Boolean)) {
+          nextTask.focusSplitSubtaskIds = nextLinkedIds;
+        } else {
+          delete nextTask.focusSplitSubtaskIds;
+        }
+      }
+      return nextTask;
     });
     persistState({
       ...dailyState,
@@ -3717,6 +3844,7 @@ function MizanWorkspace() {
                         onResetTaskTimer={handleResetTaskTimer}
                         onRecordTaskFocusSplit={handleRecordTaskFocusSplit}
                         onRequestMarkSplit={handleRequestMarkSplit}
+                        onRequestEditSplit={handleRequestEditSplit}
                         onAddSubtask={handleAddSubtask}
                         onUpdateSubtaskTitle={handleUpdateSubtaskTitle}
                         onToggleSubtaskBonus={handleToggleSubtaskBonus}
@@ -3848,6 +3976,7 @@ function MizanWorkspace() {
                     onResetTaskTimer={handleResetTaskTimer}
                     onRecordTaskFocusSplit={handleRecordTaskFocusSplit}
                     onRequestMarkSplit={handleRequestMarkSplit}
+                    onRequestEditSplit={handleRequestEditSplit}
                     onAddSubtask={handleAddSubtask}
                     onUpdateSubtaskTitle={handleUpdateSubtaskTitle}
                     onToggleSubtaskBonus={handleToggleSubtaskBonus}
@@ -3922,6 +4051,7 @@ function MizanWorkspace() {
                   onClearSubtaskTime={handleClearSubtaskTime}
                   onRecordTaskFocusSplit={handleRecordTaskFocusSplit}
                   onRequestMarkSplit={handleRequestMarkSplit}
+                  onRequestEditSplit={handleRequestEditSplit}
                   onToggleTask={handleToggleTask}
                   onToggleSubtask={handleToggleSubtask}
                   onAddLessonSteps={handleAddLessonSteps}
@@ -4087,6 +4217,12 @@ function MizanWorkspace() {
         pending={pendingMarkSplit}
         onConfirm={handleConfirmMarkSplit}
         onCancel={handleCancelMarkSplit}
+      />
+
+      <EditSplitDialog
+        pending={pendingEditSplit}
+        onConfirm={handleConfirmEditSplit}
+        onCancel={handleCancelEditSplit}
       />
 
       <OfflineIndicator />

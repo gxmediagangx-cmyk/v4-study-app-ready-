@@ -635,7 +635,7 @@ async function diagnoseDailyStateRuleIssues(
       const allowedTaskKeys = [
         'id', 'title', 'completed', 'subject', 'subtasks', 'isBonus', 'plannedMinutes', 'actualMinutes',
         'timerStartedAt', 'focusAccumulatedSec', 'focusResumedAt', 'timerFinishedAt',
-        'focusCheckpointSec', 'focusSplits', 'focusSplitLabels',
+        'focusCheckpointSec', 'focusSplits', 'focusSplitLabels', 'focusSplitSubtaskIds',
       ];
       checkMapKeys('tasks[0]', t0, ['id', 'title', 'completed'], allowedTaskKeys);
       if (typeof t0.id !== 'string' || t0.id.length < 1 || t0.id.length > 64) issues.push(`tasks[0].id="${String(t0.id)}"`);
@@ -665,9 +665,22 @@ async function diagnoseDailyStateRuleIssues(
           issues.push(`tasks[0].focusSplitLabels len`);
         } else if (
           t0.focusSplitLabels.length > 0 &&
-          (typeof t0.focusSplitLabels[0] !== 'string' || utf8Len(t0.focusSplitLabels[0]) > 200)
+          (typeof t0.focusSplitLabels[0] !== 'string' || utf8Len(t0.focusSplitLabels[0]) > 1000)
         ) {
           issues.push(`tasks[0].focusSplitLabels[0]`);
+        }
+      }
+      if (t0.focusSplitSubtaskIds !== undefined) {
+        if (
+          !Array.isArray(t0.focusSplitSubtaskIds) ||
+          t0.focusSplitSubtaskIds.length > LIMITS.MAX_FOCUS_SPLITS
+        ) {
+          issues.push(`tasks[0].focusSplitSubtaskIds len`);
+        } else if (
+          t0.focusSplitSubtaskIds.length > 0 &&
+          (typeof t0.focusSplitSubtaskIds[0] !== 'string' || t0.focusSplitSubtaskIds[0].length > 128)
+        ) {
+          issues.push(`tasks[0].focusSplitSubtaskIds[0]`);
         }
       }
       if (Array.isArray(t0.subtasks)) {

@@ -735,14 +735,22 @@ export function sanitizeFocusSeconds(raw: unknown): number | undefined {
   return Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, floored);
 }
 
+function sanitizeOptionalSubtaskId(rawId: unknown): string {
+  if (typeof rawId !== 'string') return '';
+  return rawId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, LIMITS.MAX_TASK_ID_LEN);
+}
+
 export function sanitizeFocusSplitsWithLabels(
   rawSplits: unknown,
-  rawLabels?: unknown
-): { splits: number[]; labels: string[] } {
-  if (!Array.isArray(rawSplits)) return { splits: [], labels: [] };
+  rawLabels?: unknown,
+  rawSubtaskIds?: unknown
+): { splits: number[]; labels: string[]; subtaskIds: string[] } {
+  if (!Array.isArray(rawSplits)) return { splits: [], labels: [], subtaskIds: [] };
   const labelsArr = Array.isArray(rawLabels) ? rawLabels : [];
+  const subtaskIdsArr = Array.isArray(rawSubtaskIds) ? rawSubtaskIds : [];
   const splits: number[] = [];
   const labels: string[] = [];
+  const subtaskIds: string[] = [];
   for (let i = 0; i < rawSplits.length && splits.length < LIMITS.MAX_FOCUS_SPLITS; i++) {
     const sec = sanitizeFocusSeconds(rawSplits[i]);
     if (sec !== undefined) {
@@ -753,9 +761,10 @@ export function sanitizeFocusSplitsWithLabels(
           ? sanitizeText(rawLabel, LIMITS.MAX_TASK_TITLE_LEN)
           : ''
       );
+      subtaskIds.push(sanitizeOptionalSubtaskId(subtaskIdsArr[i]));
     }
   }
-  return { splits, labels };
+  return { splits, labels, subtaskIds };
 }
 
 export function sanitizeFocusSplits(raw: unknown): number[] {
@@ -808,14 +817,26 @@ export function sanitizeStudyTasks(tasks: StudyTask[]): StudyTask[] {
         if (focusCheckpointSec !== undefined) {
           cleanTask.focusCheckpointSec = focusCheckpointSec;
         }
-        const { splits: focusSplits, labels: focusSplitLabels } = sanitizeFocusSplitsWithLabels(
+        const {
+          splits: focusSplits,
+          labels: focusSplitLabels,
+          subtaskIds: rawFocusSplitSubtaskIds,
+        } = sanitizeFocusSplitsWithLabels(
           task.focusSplits,
-          task.focusSplitLabels
+          task.focusSplitLabels,
+          task.focusSplitSubtaskIds
         );
         if (focusSplits.length > 0) {
           cleanTask.focusSplits = focusSplits;
           if (focusSplitLabels.some(Boolean)) {
             cleanTask.focusSplitLabels = focusSplitLabels;
+          }
+          const validSubtaskIds = new Set((cleanTask.subtasks ?? []).map((s) => s.id));
+          const focusSplitSubtaskIds = rawFocusSplitSubtaskIds.map((id) =>
+            id && validSubtaskIds.has(id) ? id : ''
+          );
+          if (focusSplitSubtaskIds.some(Boolean)) {
+            cleanTask.focusSplitSubtaskIds = focusSplitSubtaskIds;
           }
         }
         const timerFinishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
@@ -1479,6 +1500,7 @@ export function startStudyTaskTimer(task: StudyTask, nowMs: number = Date.now())
   delete next.focusCheckpointSec;
   delete next.focusSplits;
   delete next.focusSplitLabels;
+  delete next.focusSplitSubtaskIds;
   return next;
 }
 
@@ -1563,6 +1585,7 @@ export function resetStudyTaskTimer(
   delete next.focusCheckpointSec;
   delete next.focusSplits;
   delete next.focusSplitLabels;
+  delete next.focusSplitSubtaskIds;
 
   if (options?.clearLoggedTime) {
     delete next.actualMinutes;
@@ -1717,6 +1740,17 @@ function addLoggedMinutes(
   return Math.min(LIMITS.MAX_MINUTES, roundMinutesValue(base + delta));
 }
 
+function subtractLoggedMinutes(
+  existingMinutes: number | undefined,
+  deltaMinutes: number | undefined
+): number | undefined {
+  const base = sanitizeMinutes(existingMinutes);
+  const delta = sanitizeMinutes(deltaMinutes);
+  if (base === undefined || delta === undefined) return base;
+  const remaining = roundMinutesValue(base - delta);
+  return remaining > 0 ? sanitizeMinutes(remaining) : undefined;
+}
+
 export function finishStudyTaskTimer(
   task: StudyTask,
   nowMs: number = Date.now(),
@@ -1780,9 +1814,14 @@ export function finishStudyTaskTimer(
   );
   const trailingSplitSec = Math.max(0, finalFocusSec - prevCheckpoint);
   if (trailingSplitSec > 0) {
-    const { splits: existingSplits, labels: existingLabels } = sanitizeFocusSplitsWithLabels(
+    const {
+      splits: existingSplits,
+      labels: existingLabels,
+      subtaskIds: existingSubtaskIds,
+    } = sanitizeFocusSplitsWithLabels(
       task.focusSplits,
-      task.focusSplitLabels
+      task.focusSplitLabels,
+      task.focusSplitSubtaskIds
     );
     next.focusSplits = [...existingSplits, trailingSplitSec].slice(-LIMITS.MAX_FOCUS_SPLITS);
     const nextLabels = [...existingLabels, ''].slice(-LIMITS.MAX_FOCUS_SPLITS);
@@ -1790,6 +1829,12 @@ export function finishStudyTaskTimer(
       next.focusSplitLabels = nextLabels;
     } else {
       delete next.focusSplitLabels;
+    }
+    const nextSubtaskIds = [...existingSubtaskIds, ''].slice(-LIMITS.MAX_FOCUS_SPLITS);
+    if (nextSubtaskIds.some(Boolean)) {
+      next.focusSplitSubtaskIds = nextSubtaskIds;
+    } else {
+      delete next.focusSplitSubtaskIds;
     }
     next.focusCheckpointSec = finalFocusSec;
 
@@ -2215,9 +2260,14 @@ export function recordStudyTaskFocusSplit(
   const cleanSplitName = options?.splitName
     ? sanitizeText(options.splitName, LIMITS.MAX_TASK_TITLE_LEN)
     : '';
-  const { splits: existingSplits, labels: existingLabels } = sanitizeFocusSplitsWithLabels(
+  const {
+    splits: existingSplits,
+    labels: existingLabels,
+    subtaskIds: existingSubtaskIds,
+  } = sanitizeFocusSplitsWithLabels(
     task.focusSplits,
-    task.focusSplitLabels
+    task.focusSplitLabels,
+    task.focusSplitSubtaskIds
   );
   const nextSplits = [...existingSplits, splitSec].slice(-LIMITS.MAX_FOCUS_SPLITS);
   const nextLabels = [...existingLabels, cleanSplitName].slice(-LIMITS.MAX_FOCUS_SPLITS);
@@ -2288,12 +2338,155 @@ export function recordStudyTaskFocusSplit(
   } else {
     delete nextTask.focusSplitLabels;
   }
+  const nextSubtaskIds = [
+    ...existingSubtaskIds,
+    createdSubtask ? createdSubtask.id : '',
+  ].slice(-LIMITS.MAX_FOCUS_SPLITS);
+  if (nextSubtaskIds.some(Boolean)) {
+    nextTask.focusSplitSubtaskIds = nextSubtaskIds;
+  } else {
+    delete nextTask.focusSplitSubtaskIds;
+  }
 
   return {
     task: nextTask,
     splitSec,
     loggedMinutes,
     ...(createdSubtask ? { createdSubtask } : {}),
+  };
+}
+
+export function updateStudyTaskFocusSplit(
+  task: StudyTask,
+  splitIndex: number,
+  options: {
+    splitName: string;
+    asSubtask: boolean;
+    nowMs?: number;
+    newSubtaskId?: string;
+  }
+): {
+  task: StudyTask;
+  changed: boolean;
+  convertedToSubtask?: boolean;
+  convertedToSplit?: boolean;
+  createdSubtask?: StudySubtask;
+  removedSubtask?: StudySubtask;
+} {
+  if (!Number.isInteger(splitIndex) || splitIndex < 0) {
+    return { task, changed: false };
+  }
+  const { splits, labels, subtaskIds } = sanitizeFocusSplitsWithLabels(
+    task.focusSplits,
+    task.focusSplitLabels,
+    task.focusSplitSubtaskIds
+  );
+  if (splitIndex >= splits.length) {
+    return { task, changed: false };
+  }
+  const cleanName = sanitizeText(options.splitName, LIMITS.MAX_TASK_TITLE_LEN);
+  if (!cleanName) {
+    return { task, changed: false };
+  }
+
+  const nowMs = options.nowMs ?? Date.now();
+  const splitSec = splits[splitIndex];
+  const splitMin = splitSecondsToLoggedMinutes(splitSec);
+  const existingSubtasks = task.subtasks ?? [];
+  const rawLinkedId = subtaskIds[splitIndex] || '';
+  const linkedSubtask = rawLinkedId
+    ? existingSubtasks.find((s) => s.id === rawLinkedId)
+    : undefined;
+  const isCurrentlySubtask = Boolean(linkedSubtask);
+  const wantsSubtask = Boolean(options.asSubtask);
+
+  const nextLabels = [...labels];
+  nextLabels[splitIndex] = cleanName;
+  const nextSubtaskIds = [...subtaskIds];
+  if (!isCurrentlySubtask && rawLinkedId) {
+    nextSubtaskIds[splitIndex] = '';
+  }
+
+  let nextSubtasks = task.subtasks;
+  let nextTaskActual = task.actualMinutes;
+  let nextCompleted = task.completed;
+  let convertedToSubtask = false;
+  let convertedToSplit = false;
+  let createdSubtask: StudySubtask | undefined;
+  let removedSubtask: StudySubtask | undefined;
+  let changed = (labels[splitIndex] || '') !== cleanName || (!isCurrentlySubtask && Boolean(rawLinkedId));
+
+  if (!isCurrentlySubtask && wantsSubtask) {
+    if (existingSubtasks.length < LIMITS.MAX_SUBTASKS) {
+      const rawStepId = sanitizeOptionalSubtaskId(options.newSubtaskId);
+      const stepId =
+        rawStepId || `sub_${Math.floor(nowMs)}_${Math.random().toString(36).slice(2, 6)}`;
+      const newSub: StudySubtask = {
+        id: stepId,
+        title: cleanName,
+        completed: false,
+        ...(task.backlogJobId ? { backlogStepId: `bs_${stepId}` } : {}),
+        ...(splitMin !== undefined ? { actualMinutes: splitMin } : {}),
+      };
+      nextSubtasks = [...existingSubtasks, newSub];
+      nextSubtaskIds[splitIndex] = stepId;
+      nextTaskActual = subtractLoggedMinutes(task.actualMinutes, splitMin);
+      nextCompleted = computeTaskCompletionFromSubtasks(nextSubtasks, task.completed);
+      createdSubtask = newSub;
+      convertedToSubtask = true;
+      changed = true;
+    }
+  } else if (isCurrentlySubtask && !wantsSubtask && linkedSubtask) {
+    removedSubtask = linkedSubtask;
+    nextSubtasks = existingSubtasks.filter((s) => s.id !== linkedSubtask.id);
+    nextSubtaskIds[splitIndex] = '';
+    const restoredMin = linkedSubtask.actualMinutes ?? splitMin;
+    nextTaskActual = addLoggedMinutes(task.actualMinutes, restoredMin);
+    nextCompleted = computeTaskCompletionFromSubtasks(nextSubtasks, task.completed);
+    convertedToSplit = true;
+    changed = true;
+  } else if (isCurrentlySubtask && wantsSubtask && linkedSubtask) {
+    if (linkedSubtask.title !== cleanName) {
+      nextSubtasks = existingSubtasks.map((s) =>
+        s.id === linkedSubtask.id ? { ...s, title: cleanName } : s
+      );
+      changed = true;
+    }
+  }
+
+  if (!changed) {
+    return { task, changed: false };
+  }
+
+  const nextTask: StudyTask = {
+    ...task,
+    completed: nextCompleted,
+    ...(nextSubtasks !== undefined ? { subtasks: nextSubtasks } : {}),
+    focusSplits: splits,
+  };
+  if (nextTaskActual !== undefined) {
+    nextTask.actualMinutes = nextTaskActual;
+  } else {
+    delete nextTask.actualMinutes;
+  }
+  if (nextLabels.some(Boolean)) {
+    nextTask.focusSplitLabels = nextLabels;
+  } else {
+    delete nextTask.focusSplitLabels;
+  }
+  if (nextSubtaskIds.some(Boolean)) {
+    nextTask.focusSplitSubtaskIds = nextSubtaskIds;
+  } else {
+    delete nextTask.focusSplitSubtaskIds;
+  }
+
+  return {
+    task: nextTask,
+    changed: true,
+    ...(convertedToSubtask ? { convertedToSubtask: true } : {}),
+    ...(convertedToSplit ? { convertedToSplit: true } : {}),
+    ...(createdSubtask ? { createdSubtask } : {}),
+    ...(removedSubtask ? { removedSubtask } : {}),
   };
 }
 

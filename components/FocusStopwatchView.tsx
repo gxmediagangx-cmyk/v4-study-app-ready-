@@ -10,6 +10,7 @@ import {
   HelpCircle,
   ListChecks,
   Pause,
+  Pencil,
   Play,
   Plus,
   Save,
@@ -121,6 +122,7 @@ interface FocusStopwatchViewProps {
   onClearSubtaskTime?: (taskId: string, subtaskId: string) => void;
   onRecordTaskFocusSplit: (taskId: string, subtaskId?: string) => void;
   onRequestMarkSplit?: (taskId: string) => void;
+  onRequestEditSplit?: (taskId: string, splitIndex: number) => void;
   onToggleTask: (id: string) => void;
   onToggleSubtask: (taskId: string, subtaskId: string) => void;
   onAddLessonSteps: (taskId: string) => void;
@@ -174,6 +176,7 @@ export function FocusStopwatchView({
   onClearSubtaskTime,
   onRecordTaskFocusSplit,
   onRequestMarkSplit,
+  onRequestEditSplit,
   onToggleTask,
   onToggleSubtask,
   onAddLessonSteps,
@@ -1855,12 +1858,25 @@ export function FocusStopwatchView({
                   const splitMin = splitSecondsToLoggedMinutes(sec) ?? 0.1;
                   const splitLabel =
                     currentTask.focusSplitLabels?.[idx]?.trim() || `Split ${idx + 1}`;
+                  const linkedSubId = currentTask.focusSplitSubtaskIds?.[idx]?.trim() || '';
+                  const isLinkedSubtask = Boolean(
+                    linkedSubId && (currentTask.subtasks ?? []).some((s) => s.id === linkedSubId)
+                  );
+                  const isDuplicateLabel = focusSplits.some(
+                    (_, otherIdx) =>
+                      otherIdx !== idx &&
+                      (currentTask.focusSplitLabels?.[otherIdx]?.trim() || `Split ${otherIdx + 1}`) ===
+                        splitLabel
+                  );
+                  const editAriaLabel = isDuplicateLabel
+                    ? `Edit split #${idx + 1} '${splitLabel}'`
+                    : `Edit split '${splitLabel}'`;
                   acc.rows.push(
                     <li
                       key={idx}
-                      className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                      className="flex items-center justify-between gap-2.5 px-3 py-2 text-xs"
                     >
-                      <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="flex items-center gap-2 min-w-0">
                         <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-mono text-[11px] font-semibold tabular-nums shrink-0">
                           {idx + 1}
                         </span>
@@ -1870,6 +1886,11 @@ export function FocusStopwatchView({
                         >
                           {splitLabel}
                         </span>
+                        {isLinkedSubtask && (
+                          <span className="text-[10px] font-medium text-violet-600 dark:text-violet-300 shrink-0">
+                            Subtask
+                          </span>
+                        )}
                       </span>
 
                       <span className="flex items-center gap-2 font-mono tabular-nums shrink-0">
@@ -1885,6 +1906,18 @@ export function FocusStopwatchView({
                         <span className="text-slate-400 dark:text-slate-500 hidden sm:inline">
                           ({formatLiveTimerClock(cumulativeSec)})
                         </span>
+                        {onRequestEditSplit && (
+                          <button
+                            type="button"
+                            data-testid={`edit-focus-split-${idx}`}
+                            onClick={() => onRequestEditSplit(currentTask.id, idx)}
+                            aria-label={editAriaLabel}
+                            title={`Edit "${splitLabel}"`}
+                            className="p-1 rounded-md text-slate-400 hover:text-violet-600 dark:hover:text-violet-300 hover:bg-violet-500/10 transition-colors shrink-0"
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
                       </span>
                     </li>
                   );
