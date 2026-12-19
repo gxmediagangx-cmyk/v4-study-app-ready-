@@ -25,6 +25,7 @@ import {
   computeSharedStudySessionStats,
   computeStudyTaskTimings,
   computeSubjectTimeStats,
+  computeSubtaskFocusBreakdown,
   findActiveTimerTask,
   formatLiveTimerClock,
   formatSavedStudyDuration,
@@ -438,11 +439,49 @@ export function FocusStopwatchView({
   const isTimerActive = isRunning || isPaused;
   const isOverTarget = Boolean(plannedSec && timing.focusedSec > plannedSec);
 
-  const dialScaleSec = plannedSec ?? 3600;
+  const subtasks = currentTask.subtasks ?? [];
+  const activeSubtasks = subtasks.filter((s) => !s.cancelled);
+  const cancelledSubtasksCount = subtasks.length - activeSubtasks.length;
+  const currentSub = currentSubtaskInfo.subtask;
+  const subtaskBreakdown = computeSubtaskFocusBreakdown(
+    currentTask,
+    safeNowMs,
+    currentSub?.id ?? null
+  );
+  const activeSubBreakdown = currentSub
+    ? subtaskBreakdown.items.find((item) => item.id === currentSub.id) ?? null
+    : null;
+  const activeSubFocusSec = activeSubBreakdown ? activeSubBreakdown.focusSec : currentSplitSec;
+  const subtaskPlannedMinutes =
+    currentSub?.plannedMinutes && currentSub.plannedMinutes > 0
+      ? currentSub.plannedMinutes
+      : null;
+  const subtaskPlannedSec = subtaskPlannedMinutes
+    ? Math.round(subtaskPlannedMinutes * 60)
+    : null;
+  const taskGoalPct = plannedSec ? Math.min(100, Math.round((timing.focusedSec / plannedSec) * 100)) : 0;
+  const isStepOverTarget = Boolean(subtaskPlannedSec && activeSubFocusSec > subtaskPlannedSec);
+  const stepGoalPct = subtaskPlannedSec
+    ? Math.min(100, Math.round((activeSubFocusSec / subtaskPlannedSec) * 100))
+    : 0;
+  const showStepGoalCard = Boolean(subtaskPlannedSec || currentSub);
+
+  // When a subtask is selected, drive the main watch dial directly from that
+  // subtask's own independent focus clock and goal so switching steps updates
+  // both the watch face and the step card together.
+  const showSubtaskOnWatch = Boolean(currentSub && activeSubBreakdown);
+  const watchFocusSec = showSubtaskOnWatch ? activeSubFocusSec : timing.focusedSec;
+  const watchPlannedSec = showSubtaskOnWatch ? subtaskPlannedSec : plannedSec;
+  const watchOverTarget = showSubtaskOnWatch ? isStepOverTarget : isOverTarget;
+  const watchFocusLabel = showSubtaskOnWatch
+    ? `Step ${currentSubtaskInfo.stepNumber} Focus`
+    : 'Focused Time';
+
+  const dialScaleSec = watchPlannedSec ?? 3600;
   const computeFocusedRingProgress = (sec: number): number => {
     if (sec <= 0) return 0;
-    if (plannedSec) {
-      return Math.min(1, sec / plannedSec);
+    if (watchPlannedSec) {
+      return Math.min(1, sec / watchPlannedSec);
     }
     const mod = sec % dialScaleSec;
     return mod === 0 ? 1 : mod / dialScaleSec;
@@ -453,12 +492,12 @@ export function FocusStopwatchView({
     return mod === 0 ? 1 : mod / 3600;
   };
 
-  let focusedRatio = computeFocusedRingProgress(timing.focusedSec);
-  if (isRunning && timing.focusedSec > 0 && focusedRatio < 0.015) {
+  let focusedRatio = computeFocusedRingProgress(watchFocusSec);
+  if (isRunning && watchFocusSec > 0 && focusedRatio < 0.015) {
     focusedRatio = 0.015;
   }
   const elapsedRatio = computeElapsedRingProgress(sharedSession.sharedElapsedSec);
-  const focusedHoursCompleted = !plannedSec ? Math.floor(timing.focusedSec / 3600) : 0;
+  const focusedHoursCompleted = !watchPlannedSec ? Math.floor(watchFocusSec / 3600) : 0;
   const elapsedHoursCompleted = Math.floor(sharedSession.sharedElapsedSec / 3600);
 
   const outerDashOffset = OUTER_CIRCUMFERENCE * (1 - focusedRatio);
@@ -466,36 +505,36 @@ export function FocusStopwatchView({
 
   const outerStrokeClass = isCompletedStopped
     ? 'stroke-emerald-500'
-    : isPaused || isOverTarget
+    : isPaused || watchOverTarget
     ? 'stroke-amber-500'
     : 'stroke-emerald-500';
 
-  const outerUnderlayClass = isPaused || isOverTarget
+  const outerUnderlayClass = isPaused || watchOverTarget
     ? 'stroke-amber-500/20'
     : 'stroke-emerald-500/20';
 
   const sweepDotFillClass = isCompletedStopped
     ? 'fill-emerald-500'
-    : isPaused || isOverTarget
+    : isPaused || watchOverTarget
     ? 'fill-amber-500'
     : 'fill-emerald-500';
 
-  const focusedTextClass = isPaused || isOverTarget
+  const focusedTextClass = isPaused || watchOverTarget
     ? 'text-amber-700 dark:text-amber-400'
     : isRunning || isFinished
     ? 'text-emerald-700 dark:text-emerald-400'
     : 'text-slate-900 dark:text-white';
 
-  const focusedDotClass = isPaused || isOverTarget ? 'bg-amber-500' : 'bg-emerald-500';
+  const focusedDotClass = isPaused || watchOverTarget ? 'bg-amber-500' : 'bg-emerald-500';
 
   const focusedClockSizeClass =
-    timing.focusedSec >= 36000
+    watchFocusSec >= 36000
       ? 'text-2xl sm:text-[32px]'
-      : timing.focusedSec >= 3600
+      : watchFocusSec >= 3600
       ? 'text-3xl sm:text-[38px]'
       : 'text-4xl sm:text-[46px]';
 
-  const secondSweepAngle = timing.focusedSec * 6;
+  const secondSweepAngle = watchFocusSec * 6;
 
   const statusLabel = isRunning
     ? 'Running'
@@ -509,23 +548,6 @@ export function FocusStopwatchView({
     ? 'Completed'
     : 'Ready';
 
-  const subtasks = currentTask.subtasks ?? [];
-  const activeSubtasks = subtasks.filter((s) => !s.cancelled);
-  const cancelledSubtasksCount = subtasks.length - activeSubtasks.length;
-  const currentSub = currentSubtaskInfo.subtask;
-  const subtaskPlannedMinutes =
-    currentSub?.plannedMinutes && currentSub.plannedMinutes > 0
-      ? currentSub.plannedMinutes
-      : null;
-  const subtaskPlannedSec = subtaskPlannedMinutes
-    ? Math.round(subtaskPlannedMinutes * 60)
-    : null;
-  const taskGoalPct = plannedSec ? Math.min(100, Math.round((timing.focusedSec / plannedSec) * 100)) : 0;
-  const isStepOverTarget = Boolean(subtaskPlannedSec && currentSplitSec > subtaskPlannedSec);
-  const stepGoalPct = subtaskPlannedSec
-    ? Math.min(100, Math.round((currentSplitSec / subtaskPlannedSec) * 100))
-    : 0;
-  const showStepGoalCard = Boolean(subtaskPlannedSec || currentSub);
   const focusSplits = currentTask.focusSplits ?? [];
   const totalSplitSec = focusSplits.reduce((acc, s) => acc + s, 0);
   const hasWatchToReset = Boolean(
@@ -847,8 +869,8 @@ export function FocusStopwatchView({
             className="w-full h-full"
             role="img"
             aria-label={`Circular stopwatch showing ${formatLiveTimerClock(
-              timing.focusedSec
-            )} focused time and ${formatLiveTimerClock(
+              watchFocusSec
+            )} ${watchFocusLabel.toLowerCase()} and ${formatLiveTimerClock(
               sharedSession.sharedElapsedSec
             )} shared elapsed time`}
           >
@@ -937,7 +959,7 @@ export function FocusStopwatchView({
             />
 
             {/* 60-Second Sweep Hand Marker */}
-            {(isTimerActive || timing.focusedSec > 0) && (
+            {(isTimerActive || watchFocusSec > 0) && (
               <g
                 style={{
                   transform: `rotate(${secondSweepAngle}deg)`,
@@ -966,14 +988,17 @@ export function FocusStopwatchView({
 
           {/* Center Readout Inside Watch Dial */}
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-10 pointer-events-none">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Focused Time
+            <span
+              data-testid="stopwatch-focused-label"
+              className="text-xs font-medium text-slate-500 dark:text-slate-400"
+            >
+              {watchFocusLabel}
             </span>
             <span
               data-testid="stopwatch-focused-clock"
               className={`doom-clock-text mt-1 font-mono ${focusedClockSizeClass} font-bold tracking-tight ${focusedTextClass} tabular-nums leading-none`}
             >
-              {formatLiveTimerClock(timing.focusedSec)}
+              {formatLiveTimerClock(watchFocusSec)}
             </span>
 
             <div className="mt-3 flex items-center gap-1.5 text-xs sm:text-sm font-mono tabular-nums text-sky-700 dark:text-sky-400">
@@ -1116,12 +1141,12 @@ export function FocusStopwatchView({
                 }`}
               >
                 {subtaskPlannedSec
-                  ? currentSplitSec <= subtaskPlannedSec
+                  ? activeSubFocusSec <= subtaskPlannedSec
                     ? `${formatSavedStudyDuration(
-                        Math.max(0, subtaskPlannedSec - currentSplitSec)
+                        Math.max(0, subtaskPlannedSec - activeSubFocusSec)
                       )} left`
-                    : `+${formatSavedStudyDuration(currentSplitSec - subtaskPlannedSec)} over`
-                  : formatLiveTimerClock(currentSplitSec)}
+                    : `+${formatSavedStudyDuration(activeSubFocusSec - subtaskPlannedSec)} over`
+                  : formatLiveTimerClock(activeSubFocusSec)}
               </p>
 
               {subtaskPlannedSec && (
@@ -1137,7 +1162,9 @@ export function FocusStopwatchView({
 
               <p className="mt-1.5 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
                 {subtaskPlannedSec
-                  ? `${formatLiveTimerClock(currentSplitSec)} of ${subtaskPlannedMinutes}m`
+                  ? `${formatLiveTimerClock(activeSubFocusSec)} of ${subtaskPlannedMinutes}m`
+                  : currentSub
+                  ? `${formatLiveTimerClock(activeSubFocusSec)} on this step`
                   : 'No step goal set'}
               </p>
             </div>
@@ -1725,77 +1752,142 @@ export function FocusStopwatchView({
 
           {/* Interactive Subtasks Queue */}
           {subtasks.length > 0 && (
-            <ul
-              aria-label="Subtasks for current study task"
-              className="mt-3 divide-y divide-slate-100 dark:divide-[#1A2036]"
-            >
-              {subtasks.map((sub) => {
-                const isFocusedSub = currentSub?.id === sub.id;
-                const isCancelled = Boolean(sub.cancelled);
-                return (
-                  <li
-                    key={sub.id}
-                    className={`py-2.5 flex items-start gap-2.5 px-2 rounded-lg transition-colors ${
-                      isFocusedSub ? 'bg-violet-500/[0.06] dark:bg-violet-500/[0.08]' : ''
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={sub.completed}
-                      disabled={isCancelled}
-                      onChange={() => handleToggleSubtaskFromWatch(sub.id)}
-                      aria-label={sub.title}
-                      className="mt-0.5 w-4 h-4 rounded-full accent-emerald-500 cursor-pointer disabled:opacity-40 shrink-0"
-                    />
-                    <button
-                      type="button"
-                      disabled={isCancelled}
-                      onClick={() => setPreferredSubtask(currentTask.id, sub.id)}
-                      className="flex-1 min-w-0 text-left disabled:pointer-events-none"
+            <>
+              {(subtaskBreakdown.totalFocusSec > 0 || subtaskBreakdown.totalPlannedSec !== null) && (
+                <div
+                  data-testid="subtask-focus-summary"
+                  className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 dark:border-[#242B45] bg-slate-50/80 dark:bg-[#0B0F1E]/70 px-3 py-2 text-[11px] font-mono tabular-nums"
+                >
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Total so far:{' '}
+                    <strong className="font-semibold text-slate-900 dark:text-white">
+                      {formatLiveTimerClock(subtaskBreakdown.totalFocusSec)}
+                    </strong>
+                    {subtaskBreakdown.totalPlannedSec !== null && (
+                      <>
+                        {' '}
+                        of {formatSavedStudyDuration(subtaskBreakdown.totalPlannedSec)}
+                      </>
+                    )}
+                  </span>
+                  {subtaskBreakdown.totalPlannedSec !== null && (
+                    <span
+                      className={
+                        subtaskBreakdown.overSec > 0
+                          ? 'font-semibold text-amber-700 dark:text-amber-400'
+                          : 'font-semibold text-emerald-700 dark:text-emerald-400'
+                      }
                     >
-                      <span
-                        className={`block text-xs sm:text-sm leading-snug break-words ${
-                          isCancelled
-                            ? 'line-through text-slate-400 dark:text-slate-500'
-                            : sub.completed
-                            ? 'line-through text-slate-400 dark:text-slate-500'
-                            : isFocusedSub
-                            ? 'font-semibold text-slate-900 dark:text-white'
-                            : 'text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white'
-                        }`}
+                      {subtaskBreakdown.overSec > 0
+                        ? `+${formatSavedStudyDuration(subtaskBreakdown.overSec)} over`
+                        : `${formatSavedStudyDuration(subtaskBreakdown.remainingSec ?? 0)} left`}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <ul
+                aria-label="Subtasks for current study task"
+                className="mt-2 divide-y divide-slate-100 dark:divide-[#1A2036]"
+              >
+                {subtasks.map((sub) => {
+                  const isFocusedSub = currentSub?.id === sub.id;
+                  const isCancelled = Boolean(sub.cancelled);
+                  const rowBreak = !isCancelled
+                    ? subtaskBreakdown.items.find((item) => item.id === sub.id) ?? null
+                    : null;
+                  const showLiveFocus = Boolean(
+                    rowBreak && (rowBreak.focusSec > 0 || rowBreak.isRunning || isFocusedSub)
+                  );
+                  return (
+                    <li
+                      key={sub.id}
+                      className={`py-2.5 flex items-start gap-2.5 px-2 rounded-lg transition-colors ${
+                        isFocusedSub ? 'bg-violet-500/[0.06] dark:bg-violet-500/[0.08]' : ''
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={sub.completed}
+                        disabled={isCancelled}
+                        onChange={() => handleToggleSubtaskFromWatch(sub.id)}
+                        aria-label={sub.title}
+                        className="mt-0.5 w-4 h-4 rounded-full accent-emerald-500 cursor-pointer disabled:opacity-40 shrink-0"
+                      />
+                      <button
+                        type="button"
+                        disabled={isCancelled}
+                        onClick={() => setPreferredSubtask(currentTask.id, sub.id)}
+                        className="flex-1 min-w-0 text-left disabled:pointer-events-none"
                       >
-                        {sub.title}
-                      </span>
-                      {(isFocusedSub ||
-                        isCancelled ||
-                        sub.isBonus ||
-                        sub.plannedMinutes ||
-                        sub.actualMinutes) && (
-                        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                          {isFocusedSub && (
-                            <span className="font-sans font-semibold text-violet-600 dark:text-violet-300">
-                              Active subtask
-                            </span>
-                          )}
-                          {isCancelled && (
-                            <span className="font-sans text-amber-600 dark:text-amber-400">
-                              Skipped
-                            </span>
-                          )}
-                          {sub.isBonus && (
-                            <span className="font-sans text-amber-600 dark:text-amber-400">
-                              Bonus
-                            </span>
-                          )}
-                          {sub.plannedMinutes && <span>{sub.plannedMinutes}m goal</span>}
-                          {sub.actualMinutes && (
-                            <span className="text-emerald-600 dark:text-emerald-400">
-                              {sub.actualMinutes}m logged
-                            </span>
-                          )}
+                        <span
+                          className={`block text-xs sm:text-sm leading-snug break-words ${
+                            isCancelled
+                              ? 'line-through text-slate-400 dark:text-slate-500'
+                              : sub.completed
+                              ? 'line-through text-slate-400 dark:text-slate-500'
+                              : isFocusedSub
+                              ? 'font-semibold text-slate-900 dark:text-white'
+                              : 'text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {sub.title}
                         </span>
-                      )}
-                    </button>
+                        {(isFocusedSub ||
+                          isCancelled ||
+                          sub.isBonus ||
+                          sub.plannedMinutes ||
+                          sub.actualMinutes ||
+                          showLiveFocus) && (
+                          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                            {isFocusedSub && (
+                              <span className="font-sans font-semibold text-violet-600 dark:text-violet-300">
+                                Active subtask
+                              </span>
+                            )}
+                            {isCancelled && (
+                              <span className="font-sans text-amber-600 dark:text-amber-400">
+                                Skipped
+                              </span>
+                            )}
+                            {sub.isBonus && (
+                              <span className="font-sans text-amber-600 dark:text-amber-400">
+                                Bonus
+                              </span>
+                            )}
+                            {showLiveFocus && rowBreak && (
+                              <span
+                                className={
+                                  rowBreak.isRunning
+                                    ? 'font-semibold text-emerald-600 dark:text-emerald-400'
+                                    : 'text-slate-700 dark:text-slate-300'
+                                }
+                              >
+                                {formatLiveTimerClock(rowBreak.focusSec)}
+                              </span>
+                            )}
+                            {sub.plannedMinutes && <span>{sub.plannedMinutes}m goal</span>}
+                            {rowBreak && rowBreak.plannedSec !== null && !sub.completed && (
+                              <span
+                                className={
+                                  rowBreak.overSec > 0
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-emerald-600/90 dark:text-emerald-400/90'
+                                }
+                              >
+                                {rowBreak.overSec > 0
+                                  ? `+${formatSavedStudyDuration(rowBreak.overSec)} over`
+                                  : `${formatSavedStudyDuration(rowBreak.remainingSec ?? 0)} left`}
+                              </span>
+                            )}
+                            {sub.actualMinutes && (
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                {sub.actualMinutes}m logged
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </button>
                     {!isCancelled && (
                       <div className="mt-0.5 flex items-center gap-1 shrink-0">
                         {sub.actualMinutes !== undefined && onClearSubtaskTime && (
@@ -1840,6 +1932,7 @@ export function FocusStopwatchView({
                 </li>
               )}
             </ul>
+            </>
           )}
         </div>
 

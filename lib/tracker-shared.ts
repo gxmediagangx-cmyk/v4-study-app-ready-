@@ -44,6 +44,10 @@ export interface StudySubtask {
   isBonus?: boolean;
   plannedMinutes?: number;
   actualMinutes?: number;
+  /** Independent banked focus seconds for this subtask. */
+  focusAccumulatedSec?: number;
+  /** Epoch ms when this subtask's own focus clock was last resumed (set on at most one subtask). */
+  focusResumedAt?: number;
   backlogStepId?: string;
 }
 

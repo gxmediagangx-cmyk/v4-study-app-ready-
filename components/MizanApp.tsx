@@ -40,12 +40,14 @@ import {
   computeScheduleDurationMinutes,
   computeSharedStudySessionStats,
   computeStudyTaskTimings,
+  computeSubtaskFocusBreakdown,
   computeTaskCompletionFromSubtasks,
   computeTrendAnalysis,
   continueStudyTaskFocus,
   dismissNextStudyTask,
   dropAndJumpToToday,
   finishStudyTaskTimer,
+  findActiveTimerTask,
   formatSavedStudyDuration,
   formatTime12h,
   getLocalDateKey,
@@ -62,6 +64,7 @@ import {
   reorderStudyTask,
   resetAllWatchTimers,
   resetStudyTaskTimer,
+  resolveCurrentStopwatchSubtask,
   resolveEquippedAvatar,
   resolveTaskDuration,
   resumeStudyTaskFocus,
@@ -84,6 +87,7 @@ import {
   startStudyTaskTimer,
   stopAndSaveStudyTaskTimer,
   stripStopwatchLogFocus,
+  switchStudyTaskSubtaskFocus,
   computeDailyMissionsStats,
   sanitizeDailyMissionHistory,
   sanitizeOtherStuffList,
@@ -155,6 +159,11 @@ import {
   DeleteRunningTaskDialog,
   type PendingDeleteRunningTask,
 } from './DeleteRunningTaskDialog';
+import {
+  SwitchStopwatchDialog,
+  type PendingSwitchStopwatch,
+  type SwitchStopwatchAction,
+} from './SwitchStopwatchDialog';
 import { DoctorDoomAmbientFX } from './DoctorDoomEffects';
 import { ErrorBoundary } from './ErrorBoundary';
 import { FocusStopwatchView } from './FocusStopwatchView';
@@ -220,7 +229,7 @@ function MizanWorkspace() {
       return {};
     }
   });
-  const handleSelectStopwatchTask = (taskId: string | null) => {
+  const commitSelectStopwatchTask = (taskId: string | null) => {
     setSelectedStopwatchTaskId(taskId);
     try {
       if (taskId) {
@@ -232,7 +241,7 @@ function MizanWorkspace() {
       // Ignore storage errors
     }
   };
-  const handleChangePreferredSubtask = (taskId: string, subtaskId: string | null) => {
+  const commitPreferredSubtaskPref = (taskId: string, subtaskId: string | null) => {
     setPreferredSubtaskByTask((prev) => {
       const next = { ...prev, [taskId]: subtaskId };
       try {
@@ -249,6 +258,8 @@ function MizanWorkspace() {
   const [newDayOpen, setNewDayOpen] = useState(false);
   const [newDayInitialMode, setNewDayInitialMode] = useState<NextDayMode>('manual');
   const [pendingDeleteTask, setPendingDeleteTask] = useState<PendingDeleteRunningTask | null>(null);
+  const [pendingSwitchStopwatch, setPendingSwitchStopwatch] =
+    useState<PendingSwitchStopwatch | null>(null);
   const [pendingMarkSplit, setPendingMarkSplit] = useState<PendingMarkSplit | null>(null);
   const [pendingEditSplit, setPendingEditSplit] = useState<PendingEditSplit | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
@@ -936,7 +947,7 @@ function MizanWorkspace() {
     persistState(nextState);
 
     if (selectedStopwatchTaskId === target.id) {
-      handleSelectStopwatchTask(null);
+      commitSelectStopwatchTask(null);
     }
     if (hasTimer || hadSavedFocusHistory) {
       const elapsedStillRunning = isSharedElapsedActive(
@@ -1018,8 +1029,9 @@ function MizanWorkspace() {
 
   const handleStartTaskTimer = (id: string) => {
     const now = Date.now();
+    const preferredSubId = preferredSubtaskByTask[id] ?? null;
     const nextTasks = dailyState.studyTasks.map((t) => {
-      if (t.id === id) return startStudyTaskTimer(t, now);
+      if (t.id === id) return startStudyTaskTimer(t, now, preferredSubId);
       if (t.timerStartedAt !== undefined && t.timerFinishedAt === undefined && t.focusResumedAt !== undefined) {
         return pauseStudyTaskFocus(t, now);
       }
@@ -1041,11 +1053,12 @@ function MizanWorkspace() {
 
   const handleResumeTaskFocus = (id: string) => {
     const now = Date.now();
+    const preferredSubId = preferredSubtaskByTask[id] ?? null;
     const nextTasks = dailyState.studyTasks.map((t) => {
       if (t.id === id) {
         return t.timerFinishedAt !== undefined
-          ? continueStudyTaskFocus(t, now)
-          : resumeStudyTaskFocus(t, now);
+          ? continueStudyTaskFocus(t, now, preferredSubId)
+          : resumeStudyTaskFocus(t, now, preferredSubId);
       }
       if (t.timerStartedAt !== undefined && t.timerFinishedAt === undefined && t.focusResumedAt !== undefined) {
         return pauseStudyTaskFocus(t, now);
@@ -1060,8 +1073,9 @@ function MizanWorkspace() {
 
   const handleContinueTaskFocus = (id: string) => {
     const now = Date.now();
+    const preferredSubId = preferredSubtaskByTask[id] ?? null;
     const nextTasks = dailyState.studyTasks.map((t) => {
-      if (t.id === id) return continueStudyTaskFocus(t, now);
+      if (t.id === id) return continueStudyTaskFocus(t, now, preferredSubId);
       if (t.timerStartedAt !== undefined && t.timerFinishedAt === undefined && t.focusResumedAt !== undefined) {
         return pauseStudyTaskFocus(t, now);
       }
@@ -1071,6 +1085,367 @@ function MizanWorkspace() {
     updateNextFocusState((prev) =>
       noteStudyTaskActivity(prev, id, nextTasks, dailyState.dateKey)
     );
+  };
+
+  const handleSelectStopwatchTask = (
+    taskId: string | null,
+    options?: { openFocusTab?: boolean }
+  ) => {
+    if (!taskId) {
+      commitSelectStopwatchTask(null);
+      return;
+    }
+    const targetTask = dailyState.studyTasks.find((t) => t.id === taskId);
+    const activeTask = findActiveTimerTask(dailyState.studyTasks);
+    const isActiveRunning = Boolean(
+      activeTask &&
+        activeTask.timerStartedAt !== undefined &&
+        activeTask.timerFinishedAt === undefined &&
+        activeTask.focusResumedAt !== undefined
+    );
+    if (activeTask && isActiveRunning && activeTask.id !== taskId && targetTask) {
+      const now = getEventTimestampMs();
+      const subInfo = resolveCurrentStopwatchSubtask(
+        activeTask,
+        preferredSubtaskByTask[activeTask.id] ?? null
+      );
+      const activeSub =
+        subInfo.subtask && !subInfo.subtask.completed && !subInfo.subtask.cancelled
+          ? subInfo.subtask
+          : null;
+      const breakdown = computeSubtaskFocusBreakdown(
+        activeTask,
+        now,
+        activeSub?.id ?? null
+      );
+      const activeSubFocus = activeSub
+        ? breakdown.items.find((item) => item.id === activeSub.id)?.focusSec ??
+          computeStudyTaskTimings(activeTask, now).focusedSec
+        : computeStudyTaskTimings(activeTask, now).focusedSec;
+
+      setPendingSwitchStopwatch({
+        kind: 'task',
+        fromTaskId: activeTask.id,
+        fromTaskTitle: activeTask.title,
+        fromSubject: normalizeSubject(activeTask.subject),
+        fromSubtaskId: activeSub?.id ?? null,
+        fromSubtaskTitle: activeSub?.title ?? null,
+        fromSubtaskStepNumber: activeSub ? subInfo.stepNumber : null,
+        fromFocusedSec: activeSubFocus,
+        toTaskId: targetTask.id,
+        toTaskTitle: targetTask.title,
+        toSubject: normalizeSubject(targetTask.subject),
+        toSubtaskId: null,
+        toSubtaskTitle: null,
+        toSubtaskStepNumber: null,
+        openFocusTab: options?.openFocusTab,
+      });
+      return;
+    }
+
+    commitSelectStopwatchTask(taskId);
+    if (options?.openFocusTab) {
+      setActiveTab('focus');
+    }
+  };
+
+  const handleChangePreferredSubtask = (taskId: string, subtaskId: string | null) => {
+    const target = dailyState.studyTasks.find((t) => t.id === taskId);
+    const activeSubInfo = target
+      ? resolveCurrentStopwatchSubtask(target, preferredSubtaskByTask[taskId] ?? null)
+      : { subtask: null, stepNumber: 0, totalActive: 0 };
+    const prevSubtaskId =
+      preferredSubtaskByTask[taskId] ?? activeSubInfo.subtask?.id ?? null;
+
+    if (
+      target &&
+      subtaskId &&
+      subtaskId !== prevSubtaskId &&
+      target.timerStartedAt !== undefined &&
+      target.timerFinishedAt === undefined &&
+      target.focusResumedAt !== undefined
+    ) {
+      const fromSub = (target.subtasks ?? []).find(
+        (s) => s.id === prevSubtaskId && !s.cancelled && !s.completed
+      );
+      const toSub = (target.subtasks ?? []).find((s) => s.id === subtaskId && !s.cancelled);
+      if (fromSub && toSub) {
+        const now = getEventTimestampMs();
+        const activeList = (target.subtasks ?? []).filter((s) => !s.cancelled);
+        const fromIdx = activeList.findIndex((s) => s.id === fromSub.id);
+        const toIdx = activeList.findIndex((s) => s.id === toSub.id);
+        const breakdown = computeSubtaskFocusBreakdown(target, now, fromSub.id);
+        const fromFocusSec =
+          breakdown.items.find((item) => item.id === fromSub.id)?.focusSec ??
+          computeStudyTaskTimings(target, now).focusedSec;
+
+        setPendingSwitchStopwatch({
+          kind: 'subtask',
+          fromTaskId: target.id,
+          fromTaskTitle: target.title,
+          fromSubject: normalizeSubject(target.subject),
+          fromSubtaskId: fromSub.id,
+          fromSubtaskTitle: fromSub.title,
+          fromSubtaskStepNumber: fromIdx >= 0 ? fromIdx + 1 : 1,
+          fromFocusedSec: fromFocusSec,
+          toTaskId: target.id,
+          toTaskTitle: target.title,
+          toSubject: normalizeSubject(target.subject),
+          toSubtaskId: toSub.id,
+          toSubtaskTitle: toSub.title,
+          toSubtaskStepNumber: toIdx >= 0 ? toIdx + 1 : 1,
+        });
+        return;
+      }
+    }
+
+    commitPreferredSubtaskPref(taskId, subtaskId);
+    if (subtaskId && subtaskId !== prevSubtaskId) {
+      if (target && target.timerStartedAt !== undefined && target.timerFinishedAt === undefined) {
+        const now = getEventTimestampMs();
+        const nextTasks = dailyState.studyTasks.map((t) =>
+          t.id === taskId ? switchStudyTaskSubtaskFocus(t, subtaskId, now, prevSubtaskId) : t
+        );
+        persistState(buildStateWithSharedElapsed(nextTasks, now, 'preserve'));
+      }
+    }
+  };
+
+  const handleCancelSwitchStopwatch = () => {
+    setPendingSwitchStopwatch(null);
+  };
+
+  const handleConfirmSwitchStopwatch = (action: SwitchStopwatchAction) => {
+    const pending = pendingSwitchStopwatch;
+    setPendingSwitchStopwatch(null);
+    if (!pending) return;
+
+    const now = getEventTimestampMs();
+
+    if (pending.kind === 'subtask' && pending.toSubtaskId) {
+      if (action === 'continue-and-switch') {
+        commitPreferredSubtaskPref(pending.fromTaskId, pending.toSubtaskId);
+        const nextTasks = dailyState.studyTasks.map((t) =>
+          t.id === pending.fromTaskId
+            ? switchStudyTaskSubtaskFocus(
+                t,
+                pending.toSubtaskId!,
+                now,
+                pending.fromSubtaskId
+              )
+            : t
+        );
+        persistState(buildStateWithSharedElapsed(nextTasks, now, 'preserve'));
+        return;
+      }
+
+      if (action === 'pause-and-switch') {
+        commitPreferredSubtaskPref(pending.fromTaskId, pending.toSubtaskId);
+        const nextTasks = dailyState.studyTasks.map((t) => {
+          if (t.id !== pending.fromTaskId) return t;
+          const switched = switchStudyTaskSubtaskFocus(
+            t,
+            pending.toSubtaskId!,
+            now,
+            pending.fromSubtaskId
+          );
+          return pauseStudyTaskFocus(switched, now);
+        });
+        persistState(buildStateWithSharedElapsed(nextTasks, now, 'preserve'));
+        showToast(
+          `Paused "${(pending.fromSubtaskTitle ?? 'subtask').slice(0, 32)}" and switched to Step ${pending.toSubtaskStepNumber ?? ''}.`
+        );
+        return;
+      }
+
+      if (action === 'finish-and-switch' && pending.fromSubtaskId) {
+        let subTitle = '';
+        let loggedMin: number | undefined;
+        let splitSec = 0;
+        let completedWholeTask = false;
+        let taskSubject = '';
+        let updatedTask: StudyTask | null = null;
+        let savedFocusedSec = 0;
+
+        const nextTasks = dailyState.studyTasks.map((t) => {
+          if (t.id !== pending.fromTaskId) return t;
+          const res = completeSubtaskWithFocusSplit(t, pending.fromSubtaskId!, now);
+          subTitle = res.task.subtasks?.find((s) => s.id === pending.fromSubtaskId)?.title ?? '';
+          loggedMin = res.loggedMinutes;
+          splitSec = res.splitSec;
+          completedWholeTask = res.completedTask;
+          taskSubject = normalizeSubject(res.task.subject);
+          let nextTask = res.task;
+          if (
+            nextTask.timerStartedAt !== undefined &&
+            nextTask.timerFinishedAt === undefined
+          ) {
+            nextTask = switchStudyTaskSubtaskFocus(
+              nextTask,
+              pending.toSubtaskId!,
+              now,
+              pending.fromSubtaskId
+            );
+            nextTask = pauseStudyTaskFocus(nextTask, now);
+          }
+          updatedTask = nextTask;
+          savedFocusedSec = computeStudyTaskTimings(nextTask, now).focusedSec;
+          return nextTask;
+        });
+
+        commitPreferredSubtaskPref(pending.fromTaskId, pending.toSubtaskId);
+        const nextState = buildStateWithSharedElapsed(nextTasks, now, 'preserve');
+        persistState(nextState);
+
+        if (updatedTask) {
+          const recorded = updatedTask as StudyTask;
+          const sharedElapsedSec = Math.max(
+            savedFocusedSec,
+            computeSharedStudySessionStats(
+              nextTasks,
+              now,
+              nextState.retainedTaskTimers,
+              getSharedElapsedSession(nextState)
+            ).sharedElapsedSec
+          );
+          if (
+            savedFocusedSec > 0 ||
+            sharedElapsedSec > 0 ||
+            splitSec > 0 ||
+            (recorded.focusSplits?.length ?? 0) > 0
+          ) {
+            recordStopwatchLog({
+              action: completedWholeTask ? 'finish-task' : 'finish-subtask',
+              task: recorded,
+              recordedAtMs: now,
+              focusedSec: savedFocusedSec,
+              elapsedSec: sharedElapsedSec,
+              subtaskTitle: subTitle || undefined,
+              splitSec: splitSec > 0 ? splitSec : undefined,
+              loggedMinutes: completedWholeTask
+                ? resolveTaskDuration(recorded).actualMinutes ?? loggedMin
+                : loggedMin,
+              splits: recorded.focusSplits,
+            });
+          }
+        }
+        updateNextFocusState((prev) =>
+          completedWholeTask
+            ? advanceNextAfterTaskCompleted(prev, pending.fromTaskId, nextTasks, dailyState.dateKey)
+            : noteStudyTaskActivity(prev, pending.fromTaskId, nextTasks, dailyState.dateKey)
+        );
+        showToast(
+          completedWholeTask
+            ? `Finished "${subTitle.slice(0, 32)}" and completed the full task in ${taskSubject}!`
+            : `Finished "${subTitle.slice(0, 32)}" and switched to Step ${pending.toSubtaskStepNumber ?? ''} (paused).`
+        );
+        return;
+      }
+    }
+
+    if (pending.kind === 'task') {
+      if (action === 'continue-and-switch') {
+        commitSelectStopwatchTask(pending.toTaskId);
+        if (pending.openFocusTab) {
+          setActiveTab('focus');
+        }
+        return;
+      }
+
+      if (action === 'pause-and-switch') {
+        const nextTasks = dailyState.studyTasks.map((t) =>
+          t.id === pending.fromTaskId ? pauseStudyTaskFocus(t, now) : t
+        );
+        persistState(buildStateWithSharedElapsed(nextTasks, now, 'preserve'));
+        commitSelectStopwatchTask(pending.toTaskId);
+        if (pending.openFocusTab) {
+          setActiveTab('focus');
+        }
+        showToast(`Paused "${pending.fromTaskTitle.slice(0, 32)}" and switched stopwatch.`);
+        return;
+      }
+
+      if (action === 'finish-and-switch' && pending.fromSubtaskId) {
+        let subTitle = '';
+        let loggedMin: number | undefined;
+        let splitSec = 0;
+        let completedWholeTask = false;
+        let taskSubject = '';
+        let updatedTask: StudyTask | null = null;
+        let savedFocusedSec = 0;
+
+        const nextTasks = dailyState.studyTasks.map((t) => {
+          if (t.id !== pending.fromTaskId) return t;
+          const res = completeSubtaskWithFocusSplit(t, pending.fromSubtaskId!, now);
+          subTitle = res.task.subtasks?.find((s) => s.id === pending.fromSubtaskId)?.title ?? '';
+          loggedMin = res.loggedMinutes;
+          splitSec = res.splitSec;
+          completedWholeTask = res.completedTask;
+          taskSubject = normalizeSubject(res.task.subject);
+          let nextTask = res.task;
+          if (
+            nextTask.timerStartedAt !== undefined &&
+            nextTask.timerFinishedAt === undefined
+          ) {
+            nextTask = pauseStudyTaskFocus(nextTask, now);
+          }
+          updatedTask = nextTask;
+          savedFocusedSec = computeStudyTaskTimings(nextTask, now).focusedSec;
+          return nextTask;
+        });
+
+        commitPreferredSubtaskPref(pending.fromTaskId, null);
+        const nextState = buildStateWithSharedElapsed(nextTasks, now, 'preserve');
+        persistState(nextState);
+
+        if (updatedTask) {
+          const recorded = updatedTask as StudyTask;
+          const sharedElapsedSec = Math.max(
+            savedFocusedSec,
+            computeSharedStudySessionStats(
+              nextTasks,
+              now,
+              nextState.retainedTaskTimers,
+              getSharedElapsedSession(nextState)
+            ).sharedElapsedSec
+          );
+          if (
+            savedFocusedSec > 0 ||
+            sharedElapsedSec > 0 ||
+            splitSec > 0 ||
+            (recorded.focusSplits?.length ?? 0) > 0
+          ) {
+            recordStopwatchLog({
+              action: completedWholeTask ? 'finish-task' : 'finish-subtask',
+              task: recorded,
+              recordedAtMs: now,
+              focusedSec: savedFocusedSec,
+              elapsedSec: sharedElapsedSec,
+              subtaskTitle: subTitle || undefined,
+              splitSec: splitSec > 0 ? splitSec : undefined,
+              loggedMinutes: completedWholeTask
+                ? resolveTaskDuration(recorded).actualMinutes ?? loggedMin
+                : loggedMin,
+              splits: recorded.focusSplits,
+            });
+          }
+        }
+        updateNextFocusState((prev) =>
+          completedWholeTask
+            ? advanceNextAfterTaskCompleted(prev, pending.fromTaskId, nextTasks, dailyState.dateKey)
+            : noteStudyTaskActivity(prev, pending.fromTaskId, nextTasks, dailyState.dateKey)
+        );
+        commitSelectStopwatchTask(pending.toTaskId);
+        if (pending.openFocusTab) {
+          setActiveTab('focus');
+        }
+        showToast(
+          completedWholeTask
+            ? `Finished "${subTitle.slice(0, 32)}" and completed the task in ${taskSubject}!`
+            : `Finished "${subTitle.slice(0, 32)}", paused "${pending.fromTaskTitle.slice(0, 26)}", and switched stopwatch.`
+        );
+      }
+    }
   };
 
   const handleResetTaskTimer = (id: string, mode: 'watch' | 'time' | 'all' = 'time') => {
@@ -2138,12 +2513,13 @@ function MizanWorkspace() {
     }
   }, []);
 
-  const openStopwatchForTask = useCallback((taskId?: string) => {
+  const openStopwatchForTask = (taskId?: string) => {
     if (taskId) {
-      setSelectedStopwatchTaskId(taskId);
+      handleSelectStopwatchTask(taskId, { openFocusTab: true });
+      return;
     }
     setActiveTab('focus');
-  }, []);
+  };
 
   const handleSaveTemplate = async (payload: {
     id?: string;
@@ -4213,6 +4589,12 @@ function MizanWorkspace() {
         onKeepFocus={() => handleConfirmDeleteRunningTask('keep')}
         onDeleteFocus={() => handleConfirmDeleteRunningTask('delete')}
         onCancel={() => setPendingDeleteTask(null)}
+      />
+
+      <SwitchStopwatchDialog
+        pending={pendingSwitchStopwatch}
+        onAction={handleConfirmSwitchStopwatch}
+        onCancel={handleCancelSwitchStopwatch}
       />
 
       <MarkSplitDialog

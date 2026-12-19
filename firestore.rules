@@ -99,7 +99,9 @@ service cloud.firestore {
         && (!('cancelled' in sub) || sub.cancelled is bool)
         && (!('isBonus' in sub) || sub.isBonus is bool)
         && (!('plannedMinutes' in sub) || (sub.plannedMinutes is number && sub.plannedMinutes >= 0))
-        && (!('actualMinutes' in sub) || (sub.actualMinutes is number && sub.actualMinutes >= 0));
+        && (!('actualMinutes' in sub) || (sub.actualMinutes is number && sub.actualMinutes >= 0))
+        && (!('focusAccumulatedSec' in sub) || (sub.focusAccumulatedSec is number && sub.focusAccumulatedSec >= 0))
+        && (!('focusResumedAt' in sub) || (sub.focusResumedAt is number && sub.focusResumedAt >= 0));
     }
 
     function isValidStudySubtasksList(subtasks) {

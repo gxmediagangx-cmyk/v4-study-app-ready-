@@ -78,10 +78,13 @@ import {
   stopAndSaveStudyTaskTimer,
   stripStopwatchLogFocus,
   computeStudyTaskTimings,
+  computeSubtaskFocusBreakdown,
   formatSavedStudyDuration,
   formatLiveTimerClock,
   computeCurrentFocusSplitSec,
+  hasIndependentSubtaskTimers,
   recordStudyTaskFocusSplit,
+  switchStudyTaskSubtaskFocus,
   findActiveTimerTask,
   pickStopwatchTask,
   resolveCurrentStopwatchSubtask,
@@ -3783,6 +3786,108 @@ test('updateStudyTaskFocusSplit renames and converts splits <-> subtasks repeate
   assert.deepEqual(sanitizedWithDangling.focusSplitSubtaskIds, ['sub_direct', '']);
   assert.equal('focusSplitSubtaskIds' in startStudyTaskTimer(directSub.task, t0 + 70_000), false);
   assert.equal('focusSplitSubtaskIds' in resetStudyTaskTimer(directSub.task), false);
+});
+
+test('independent per-subtask focus timers track each subtask separately and roll up to full task total and remaining target', () => {
+  const t0 = 1_760_100_000_000;
+  const baseTask = {
+    id: 'task_sub_timers',
+    title: 'Physics Lesson 3',
+    subject: 'Physics',
+    completed: false,
+    subtasks: [
+      { id: 'sub_a', title: 'Watch lesson', completed: false, plannedMinutes: 20 },
+      { id: 'sub_b', title: 'Solve problems', completed: false, plannedMinutes: 10 },
+      { id: 'sub_c', title: 'Review mistakes', completed: false, plannedMinutes: 5 },
+    ],
+  };
+
+  // Start on Subtask A
+  const started = startStudyTaskTimer(baseTask, t0, 'sub_a');
+  assert.equal(hasIndependentSubtaskTimers(started), true);
+  assert.equal(started.subtasks?.[0]?.focusResumedAt, t0);
+  assert.equal(started.subtasks?.[1]?.focusResumedAt, undefined);
+
+  // Study 120s on A, then switch to B -> A keeps 120s, B starts at 0s
+  const t1 = t0 + 120_000;
+  const switchedToB = switchStudyTaskSubtaskFocus(started, 'sub_b', t1, 'sub_a');
+  assert.equal(switchedToB.subtasks?.[0]?.focusAccumulatedSec, 120);
+  assert.equal(switchedToB.subtasks?.[0]?.focusResumedAt, undefined);
+  assert.equal(switchedToB.subtasks?.[1]?.focusAccumulatedSec, 0);
+  assert.equal(switchedToB.subtasks?.[1]?.focusResumedAt, t1);
+  assert.equal(computeStudyTaskTimings(switchedToB, t1).focusedSec, 120);
+
+  // Study 60s on B -> B is 60s, A is still 120s, C is 0s, full task total is 180s
+  const t2 = t1 + 60_000;
+  const breakAtT2 = computeSubtaskFocusBreakdown(switchedToB, t2, 'sub_b');
+  assert.equal(breakAtT2.items[0].focusSec, 120);
+  assert.equal(breakAtT2.items[0].isRunning, false);
+  assert.equal(breakAtT2.items[1].focusSec, 60);
+  assert.equal(breakAtT2.items[1].isRunning, true);
+  assert.equal(breakAtT2.items[2].focusSec, 0);
+  assert.equal(breakAtT2.totalFocusSec, 180);
+  assert.equal(breakAtT2.totalPlannedSec, 35 * 60);
+  assert.equal(breakAtT2.remainingSec, 35 * 60 - 180);
+  assert.equal(computeStudyTaskTimings(switchedToB, t2).focusedSec, 180);
+
+  // Switch back to A -> B banks 60s, A resumes from 120s (does NOT reset or jump to 180s)
+  const switchedBackToA = switchStudyTaskSubtaskFocus(switchedToB, 'sub_a', t2, 'sub_b');
+  const t3 = t2 + 30_000;
+  const breakAtT3 = computeSubtaskFocusBreakdown(switchedBackToA, t3, 'sub_a');
+  assert.equal(breakAtT3.items[0].focusSec, 150);
+  assert.equal(breakAtT3.items[0].isRunning, true);
+  assert.equal(breakAtT3.items[1].focusSec, 60);
+  assert.equal(breakAtT3.items[1].isRunning, false);
+  assert.equal(breakAtT3.items[2].focusSec, 0);
+  assert.equal(breakAtT3.totalFocusSec, 210);
+  assert.equal(computeStudyTaskTimings(switchedBackToA, t3).focusedSec, 210);
+
+  // Pause & Resume keeps every subtask's banked seconds and resumes only the active subtask
+  const paused = pauseStudyTaskFocus(switchedBackToA, t3);
+  assert.equal(paused.subtasks?.[0]?.focusAccumulatedSec, 150);
+  assert.equal(paused.subtasks?.[0]?.focusResumedAt, undefined);
+  assert.equal(paused.subtasks?.[1]?.focusAccumulatedSec, 60);
+  assert.equal(paused.focusAccumulatedSec, 210);
+  const t4 = t3 + 60_000;
+  assert.equal(computeStudyTaskTimings(paused, t4).focusedSec, 210);
+  const resumedC = resumeStudyTaskFocus(paused, t4, 'sub_c');
+  const t5 = t4 + 45_000;
+  const breakAtT5 = computeSubtaskFocusBreakdown(resumedC, t5, 'sub_c');
+  assert.equal(breakAtT5.items[0].focusSec, 150);
+  assert.equal(breakAtT5.items[1].focusSec, 60);
+  assert.equal(breakAtT5.items[2].focusSec, 45);
+  assert.equal(breakAtT5.totalFocusSec, 255);
+  assert.equal(computeStudyTaskTimings(resumedC, t5).focusedSec, 255);
+
+  // Elapsed time stays untouched at t5 - t0 = 315s throughout all subtask switches and pauses
+  assert.equal(computeStudyTaskTimings(resumedC, t5).elapsedSec, 315);
+
+  // sanitizeStudyTasks preserves independent per-subtask focus fields
+  const [sanitized] = sanitizeStudyTasks([resumedC]);
+  assert.equal(sanitized.subtasks?.[0]?.focusAccumulatedSec, 150);
+  assert.equal(sanitized.subtasks?.[1]?.focusAccumulatedSec, 60);
+  assert.equal(sanitized.subtasks?.[2]?.focusResumedAt, t4);
+
+  // Seamless legacy migration: task without per-subtask fields credits prior focus to outgoing subtask
+  const legacyTask = {
+    ...baseTask,
+    timerStartedAt: t0,
+    focusAccumulatedSec: 90,
+    focusResumedAt: t0,
+  };
+  assert.equal(hasIndependentSubtaskTimers(legacyTask), false);
+  const migrated = switchStudyTaskSubtaskFocus(legacyTask, 'sub_b', t0 + 30_000, 'sub_a');
+  assert.equal(hasIndependentSubtaskTimers(migrated), true);
+  assert.equal(migrated.subtasks?.[0]?.focusAccumulatedSec, 120);
+  assert.equal(migrated.subtasks?.[1]?.focusAccumulatedSec, 0);
+  assert.equal(migrated.subtasks?.[1]?.focusResumedAt, t0 + 30_000);
+  assert.equal(computeStudyTaskTimings(migrated, t0 + 50_000).focusedSec, 140);
+
+  // resetStudyTaskTimer clears per-subtask focus timer fields too
+  const cleared = resetStudyTaskTimer(resumedC);
+  assert.equal(hasIndependentSubtaskTimers(cleared), false);
+  assert.equal(cleared.subtasks?.[0]?.focusAccumulatedSec, undefined);
+  assert.equal(cleared.subtasks?.[2]?.focusResumedAt, undefined);
 });
 
 

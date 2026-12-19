@@ -101,6 +101,14 @@ export function sanitizeStudySubtasks(subtasks: StudySubtask[] | undefined): Stu
       if (actual !== undefined) {
         cleanSub.actualMinutes = actual;
       }
+      const subFocusAcc = sanitizeFocusSeconds(sub?.focusAccumulatedSec);
+      if (subFocusAcc !== undefined) {
+        cleanSub.focusAccumulatedSec = subFocusAcc;
+      }
+      const subFocusResumed = sanitizeTimerEpochMs(sub?.focusResumedAt);
+      if (subFocusResumed !== undefined) {
+        cleanSub.focusResumedAt = subFocusResumed;
+      }
       if (typeof sub?.backlogStepId === 'string') {
         const cleanStepLink = sub.backlogStepId
           .replace(/[^a-zA-Z0-9_\-]/g, '')
@@ -1487,7 +1495,83 @@ export interface StudyTaskTimingSnapshot {
   elapsedSec: number;
 }
 
-export function startStudyTaskTimer(task: StudyTask, nowMs: number = Date.now()): StudyTask {
+export function hasIndependentSubtaskTimers(task: StudyTask): boolean {
+  return (task.subtasks ?? []).some(
+    (sub) =>
+      !sub.cancelled &&
+      (sub.focusAccumulatedSec !== undefined || sub.focusResumedAt !== undefined)
+  );
+}
+
+function pickActiveSubtaskIdForTimer(
+  subtasks: StudySubtask[],
+  preferredSubtaskId?: string | null
+): string | null {
+  const activeSubs = subtasks.filter((s) => !s.cancelled);
+  if (activeSubs.length === 0) return null;
+  if (preferredSubtaskId) {
+    const exact = activeSubs.find((s) => s.id === preferredSubtaskId);
+    if (exact) return exact.id;
+  }
+  const nextRegular = activeSubs.find((s) => !s.completed && !s.isBonus);
+  if (nextRegular) return nextRegular.id;
+  const nextAny = activeSubs.find((s) => !s.completed);
+  if (nextAny) return nextAny.id;
+  return activeSubs[0].id;
+}
+
+function flushSubtaskTimersAtEpoch(
+  subtasks: StudySubtask[],
+  epoch: number
+): { subtasks: StudySubtask[]; totalAccSec: number; anyHadTimer: boolean } {
+  let totalAccSec = 0;
+  let anyHadTimer = false;
+  const nextSubtasks = subtasks.map((sub) => {
+    const hasAcc = sub.focusAccumulatedSec !== undefined;
+    const resumedAt = sanitizeTimerEpochMs(sub.focusResumedAt);
+    if (!hasAcc && resumedAt === undefined) {
+      return sub;
+    }
+    if (!sub.cancelled) anyHadTimer = true;
+    const baseAcc = sanitizeFocusSeconds(sub.focusAccumulatedSec) ?? 0;
+    const seg = resumedAt !== undefined ? Math.max(0, Math.floor((epoch - resumedAt) / 1000)) : 0;
+    const nextAcc = Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, baseAcc + seg);
+    if (!sub.cancelled) {
+      totalAccSec = Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, totalAccSec + nextAcc);
+    }
+    if (resumedAt === undefined && sub.focusAccumulatedSec === nextAcc) {
+      return sub;
+    }
+    const cleanSub: StudySubtask = {
+      ...sub,
+      focusAccumulatedSec: nextAcc,
+    };
+    delete cleanSub.focusResumedAt;
+    return cleanSub;
+  });
+  return { subtasks: nextSubtasks, totalAccSec, anyHadTimer };
+}
+
+function sumActiveSubtaskFocusSec(subtasks: StudySubtask[], epoch?: number): number {
+  let total = 0;
+  for (const sub of subtasks) {
+    if (sub.cancelled) continue;
+    const baseAcc = sanitizeFocusSeconds(sub.focusAccumulatedSec) ?? 0;
+    const resumedAt = epoch !== undefined ? sanitizeTimerEpochMs(sub.focusResumedAt) : undefined;
+    const seg =
+      epoch !== undefined && resumedAt !== undefined
+        ? Math.max(0, Math.floor((epoch - resumedAt) / 1000))
+        : 0;
+    total = Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, total + baseAcc + seg);
+  }
+  return total;
+}
+
+export function startStudyTaskTimer(
+  task: StudyTask,
+  nowMs: number = Date.now(),
+  activeSubtaskId?: string | null
+): StudyTask {
   const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
   const next: StudyTask = {
     ...task,
@@ -1496,6 +1580,20 @@ export function startStudyTaskTimer(task: StudyTask, nowMs: number = Date.now())
     focusAccumulatedSec: 0,
     focusResumedAt: epoch,
   };
+  if (task.subtasks && task.subtasks.length > 0) {
+    const targetSubId = pickActiveSubtaskIdForTimer(task.subtasks, activeSubtaskId);
+    next.subtasks = task.subtasks.map((sub) => {
+      const cleanSub: StudySubtask = { ...sub };
+      delete cleanSub.focusResumedAt;
+      if (sub.id === targetSubId && !sub.cancelled) {
+        cleanSub.focusAccumulatedSec = 0;
+        cleanSub.focusResumedAt = epoch;
+      } else {
+        delete cleanSub.focusAccumulatedSec;
+      }
+      return cleanSub;
+    });
+  }
   delete next.timerFinishedAt;
   delete next.focusCheckpointSec;
   delete next.focusSplits;
@@ -1516,17 +1614,27 @@ export function pauseStudyTaskFocus(task: StudyTask, nowMs: number = Date.now())
   const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
   const baseAcc = sanitizeFocusSeconds(task.focusAccumulatedSec) ?? 0;
   const segmentSec = Math.max(0, Math.floor((epoch - resumedAt) / 1000));
-  const nextAcc = Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, baseAcc + segmentSec);
+  let nextAcc = Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, baseAcc + segmentSec);
   const next: StudyTask = {
     ...task,
     timerStartedAt: startedAt,
     focusAccumulatedSec: nextAcc,
   };
+  if (task.subtasks && hasIndependentSubtaskTimers(task)) {
+    const flushed = flushSubtaskTimersAtEpoch(task.subtasks, epoch);
+    next.subtasks = flushed.subtasks;
+    nextAcc = Math.max(flushed.totalAccSec, 0);
+    next.focusAccumulatedSec = nextAcc;
+  }
   delete next.focusResumedAt;
   return next;
 }
 
-export function resumeStudyTaskFocus(task: StudyTask, nowMs: number = Date.now()): StudyTask {
+export function resumeStudyTaskFocus(
+  task: StudyTask,
+  nowMs: number = Date.now(),
+  activeSubtaskId?: string | null
+): StudyTask {
   const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
   if (startedAt === undefined || sanitizeTimerEpochMs(task.timerFinishedAt) !== undefined) {
     return task;
@@ -1535,27 +1643,56 @@ export function resumeStudyTaskFocus(task: StudyTask, nowMs: number = Date.now()
     return task;
   }
   const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  const safeEpoch = Math.max(startedAt, epoch);
+  const existingAcc = sanitizeFocusSeconds(task.focusAccumulatedSec) ?? 0;
+  if (task.subtasks && task.subtasks.length > 0) {
+    const hasSubTimers = hasIndependentSubtaskTimers(task);
+    const targetSubId = pickActiveSubtaskIdForTimer(task.subtasks, activeSubtaskId);
+    if (targetSubId) {
+      const nextSubtasks = task.subtasks.map((sub) => {
+        const cleanSub: StudySubtask = { ...sub };
+        delete cleanSub.focusResumedAt;
+        if (sub.id === targetSubId && !sub.cancelled) {
+          const banked = hasSubTimers
+            ? sanitizeFocusSeconds(sub.focusAccumulatedSec) ?? 0
+            : existingAcc;
+          cleanSub.focusAccumulatedSec = banked;
+          cleanSub.focusResumedAt = safeEpoch;
+        }
+        return cleanSub;
+      });
+      return {
+        ...task,
+        subtasks: nextSubtasks,
+        timerStartedAt: startedAt,
+        focusAccumulatedSec: sumActiveSubtaskFocusSec(nextSubtasks),
+        focusResumedAt: safeEpoch,
+      };
+    }
+  }
   return {
     ...task,
     timerStartedAt: startedAt,
-    focusAccumulatedSec: sanitizeFocusSeconds(task.focusAccumulatedSec) ?? 0,
-    focusResumedAt: Math.max(startedAt, epoch),
+    focusAccumulatedSec: existingAcc,
+    focusResumedAt: safeEpoch,
   };
 }
 
 export function continueStudyTaskFocus(
   task: StudyTask,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  activeSubtaskId?: string | null
 ): StudyTask {
   const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
   if (startedAt === undefined) {
-    return startStudyTaskTimer(task, nowMs);
+    return startStudyTaskTimer(task, nowMs, activeSubtaskId);
   }
   const finishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
   if (finishedAt === undefined) {
-    return resumeStudyTaskFocus(task, nowMs);
+    return resumeStudyTaskFocus(task, nowMs, activeSubtaskId);
   }
   const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  const safeEpoch = Math.max(startedAt, epoch);
   const acc = sanitizeFocusSeconds(task.focusAccumulatedSec) ?? 0;
   const existingCheckpoint = Math.min(
     acc,
@@ -1567,9 +1704,108 @@ export function continueStudyTaskFocus(
     timerStartedAt: startedAt,
     focusAccumulatedSec: acc,
     focusCheckpointSec: Math.max(acc, existingCheckpoint),
-    focusResumedAt: Math.max(startedAt, epoch),
+    focusResumedAt: safeEpoch,
   };
+  if (task.subtasks && task.subtasks.length > 0) {
+    const hasSubTimers = hasIndependentSubtaskTimers(task);
+    const targetSubId = pickActiveSubtaskIdForTimer(task.subtasks, activeSubtaskId);
+    if (targetSubId) {
+      next.subtasks = task.subtasks.map((sub) => {
+        const cleanSub: StudySubtask = { ...sub };
+        delete cleanSub.focusResumedAt;
+        if (sub.id === targetSubId && !sub.cancelled) {
+          cleanSub.focusAccumulatedSec = hasSubTimers
+            ? sanitizeFocusSeconds(sub.focusAccumulatedSec) ?? 0
+            : acc;
+          cleanSub.focusResumedAt = safeEpoch;
+        }
+        return cleanSub;
+      });
+      next.focusAccumulatedSec = sumActiveSubtaskFocusSec(next.subtasks);
+    }
+  }
   delete next.timerFinishedAt;
+  return next;
+}
+
+/**
+ * Switches the active subtask on a study task while keeping every subtask's focus
+ * clock strictly independent. Pauses & banks the outgoing subtask's live seconds,
+ * then starts or resumes the incoming subtask from its own banked value.
+ * Never modifies shared Elapsed time. Seamlessly migrates legacy tasks that did not
+ * yet track per-subtask clocks by crediting prior focus to `previousSubtaskId`.
+ */
+export function switchStudyTaskSubtaskFocus(
+  task: StudyTask,
+  nextSubtaskId: string | null | undefined,
+  nowMs: number = Date.now(),
+  previousSubtaskId?: string | null
+): StudyTask {
+  if (!nextSubtaskId || !task.subtasks || task.subtasks.length === 0) {
+    return task;
+  }
+  const targetSub = task.subtasks.find((s) => s.id === nextSubtaskId && !s.cancelled);
+  if (!targetSub) {
+    return task;
+  }
+  const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+  const finishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
+  if (startedAt === undefined || finishedAt !== undefined) {
+    return task;
+  }
+
+  const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  const safeEpoch = Math.max(startedAt, epoch);
+  const isRunning = sanitizeTimerEpochMs(task.focusResumedAt) !== undefined;
+  const hasSubTimers = hasIndependentSubtaskTimers(task);
+
+  let nextSubtasks: StudySubtask[];
+  if (hasSubTimers) {
+    const flushed = flushSubtaskTimersAtEpoch(task.subtasks, safeEpoch);
+    nextSubtasks = flushed.subtasks.map((sub) => {
+      if (sub.id !== nextSubtaskId) return sub;
+      const banked = sanitizeFocusSeconds(sub.focusAccumulatedSec) ?? 0;
+      const cleanSub: StudySubtask = { ...sub, focusAccumulatedSec: banked };
+      if (isRunning) {
+        cleanSub.focusResumedAt = safeEpoch;
+      } else {
+        delete cleanSub.focusResumedAt;
+      }
+      return cleanSub;
+    });
+  } else {
+    // Seamless upgrade from a legacy task timer: credit existing focus to the outgoing subtask
+    const priorTaskFocus = computeStudyTaskTimings(task, safeEpoch).focusedSec;
+    const ownerId =
+      pickActiveSubtaskIdForTimer(task.subtasks, previousSubtaskId) ?? nextSubtaskId;
+    nextSubtasks = task.subtasks.map((sub) => {
+      const cleanSub: StudySubtask = { ...sub };
+      delete cleanSub.focusResumedAt;
+      if (sub.cancelled) return cleanSub;
+      if (sub.id === ownerId && priorTaskFocus > 0) {
+        cleanSub.focusAccumulatedSec = priorTaskFocus;
+      } else if (sub.id === nextSubtaskId) {
+        cleanSub.focusAccumulatedSec = cleanSub.focusAccumulatedSec ?? 0;
+      }
+      if (isRunning && sub.id === nextSubtaskId) {
+        cleanSub.focusAccumulatedSec = sanitizeFocusSeconds(cleanSub.focusAccumulatedSec) ?? 0;
+        cleanSub.focusResumedAt = safeEpoch;
+      }
+      return cleanSub;
+    });
+  }
+
+  const nextTaskAcc = sumActiveSubtaskFocusSec(nextSubtasks);
+  const next: StudyTask = {
+    ...task,
+    subtasks: nextSubtasks,
+    focusAccumulatedSec: nextTaskAcc,
+  };
+  if (isRunning) {
+    next.focusResumedAt = safeEpoch;
+  } else {
+    delete next.focusResumedAt;
+  }
   return next;
 }
 
@@ -1587,16 +1823,22 @@ export function resetStudyTaskTimer(
   delete next.focusSplitLabels;
   delete next.focusSplitSubtaskIds;
 
+  if (next.subtasks) {
+    next.subtasks = next.subtasks.map((sub) => {
+      const hasTimer = sub.focusAccumulatedSec !== undefined || sub.focusResumedAt !== undefined;
+      const shouldClearActual = Boolean(options?.clearLoggedTime && sub.actualMinutes !== undefined);
+      if (!hasTimer && !shouldClearActual) return sub;
+      const cleanSub = { ...sub };
+      delete cleanSub.focusAccumulatedSec;
+      delete cleanSub.focusResumedAt;
+      if (options?.clearLoggedTime) {
+        delete cleanSub.actualMinutes;
+      }
+      return cleanSub;
+    });
+  }
   if (options?.clearLoggedTime) {
     delete next.actualMinutes;
-    if (next.subtasks) {
-      next.subtasks = next.subtasks.map((sub) => {
-        if (sub.actualMinutes === undefined) return sub;
-        const cleanSub = { ...sub };
-        delete cleanSub.actualMinutes;
-        return cleanSub;
-      });
-    }
   }
 
   if (options?.resetCompletion) {
@@ -1780,11 +2022,19 @@ export function finishStudyTaskTimer(
   const resumedAt = sanitizeTimerEpochMs(task.focusResumedAt);
   const segmentSec =
     resumedAt !== undefined ? Math.max(0, Math.floor((epoch - resumedAt) / 1000)) : 0;
-  const finalFocusSec = Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, baseAcc + segmentSec);
+  let finalFocusSec = Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, baseAcc + segmentSec);
   const finishedAt = Math.max(startedAt, epoch);
+
+  let flushedSubtasks = task.subtasks;
+  if (task.subtasks && hasIndependentSubtaskTimers(task)) {
+    const flushed = flushSubtaskTimersAtEpoch(task.subtasks, finishedAt);
+    flushedSubtasks = flushed.subtasks;
+    finalFocusSec = flushed.totalAccSec;
+  }
 
   const next: StudyTask = {
     ...task,
+    ...(flushedSubtasks ? { subtasks: flushedSubtasks } : {}),
     completed: shouldComplete ? true : task.completed,
     timerStartedAt: startedAt,
     focusAccumulatedSec: finalFocusSec,
@@ -1894,20 +2144,117 @@ export function computeStudyTaskTimings(
 
   const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
   const elapsedSec = Math.max(0, Math.floor((epoch - startedAt) / 1000));
+  const hasSubTimers = hasIndependentSubtaskTimers(task);
   const resumedAt = sanitizeTimerEpochMs(task.focusResumedAt);
   if (resumedAt !== undefined) {
-    const activeSegSec = Math.max(0, Math.floor((epoch - resumedAt) / 1000));
+    const focusedSec =
+      hasSubTimers && task.subtasks
+        ? sumActiveSubtaskFocusSec(task.subtasks, epoch)
+        : Math.min(
+            LIMITS.MAX_FOCUS_ACCUMULATED_SEC,
+            baseAcc + Math.max(0, Math.floor((epoch - resumedAt) / 1000))
+          );
     return {
       status: 'running',
-      focusedSec: Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, baseAcc + activeSegSec),
+      focusedSec,
       elapsedSec,
     };
   }
 
   return {
     status: 'paused',
-    focusedSec: baseAcc,
+    focusedSec:
+      hasSubTimers && task.subtasks ? sumActiveSubtaskFocusSec(task.subtasks) : baseAcc,
     elapsedSec,
+  };
+}
+
+export interface SubtaskFocusBreakdownItem {
+  id: string;
+  focusSec: number;
+  plannedSec: number | null;
+  remainingSec: number | null;
+  overSec: number;
+  isRunning: boolean;
+}
+
+export interface SubtaskFocusBreakdown {
+  hasIndependentTimers: boolean;
+  totalFocusSec: number;
+  totalPlannedSec: number | null;
+  remainingSec: number | null;
+  overSec: number;
+  items: SubtaskFocusBreakdownItem[];
+}
+
+/**
+ * Computes each non-cancelled subtask's independent live focus seconds alongside
+ * the summed total and remaining target time across the entire task.
+ */
+export function computeSubtaskFocusBreakdown(
+  task: StudyTask,
+  nowMs: number = Date.now(),
+  fallbackActiveSubtaskId?: string | null
+): SubtaskFocusBreakdown {
+  const activeSubs = (task.subtasks ?? []).filter((s) => !s.cancelled);
+  const timing = computeStudyTaskTimings(task, nowMs);
+  const hasSubTimers = hasIndependentSubtaskTimers(task);
+  const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  const resolvedFallbackId = !hasSubTimers
+    ? pickActiveSubtaskIdForTimer(task.subtasks ?? [], fallbackActiveSubtaskId)
+    : null;
+
+  let totalFocusSec = 0;
+  let totalPlannedSec = 0;
+  let anyPlanned = false;
+
+  const items: SubtaskFocusBreakdownItem[] = activeSubs.map((sub) => {
+    const subResumed = sanitizeTimerEpochMs(sub.focusResumedAt);
+    const isRunning =
+      timing.status === 'running' &&
+      (hasSubTimers ? subResumed !== undefined : sub.id === resolvedFallbackId);
+    let focusSec: number;
+    if (hasSubTimers) {
+      const base = sanitizeFocusSeconds(sub.focusAccumulatedSec) ?? 0;
+      const seg =
+        timing.status === 'running' && subResumed !== undefined
+          ? Math.max(0, Math.floor((epoch - subResumed) / 1000))
+          : 0;
+      focusSec = Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, base + seg);
+    } else if (sub.id === resolvedFallbackId) {
+      focusSec = timing.focusedSec;
+    } else {
+      focusSec = 0;
+    }
+
+    const plannedMin = sanitizeMinutes(sub.plannedMinutes);
+    const plannedSec = plannedMin && plannedMin > 0 ? Math.round(plannedMin * 60) : null;
+    if (plannedSec !== null) {
+      anyPlanned = true;
+      totalPlannedSec += plannedSec;
+    }
+    totalFocusSec = Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, totalFocusSec + focusSec);
+    return {
+      id: sub.id,
+      focusSec,
+      plannedSec,
+      remainingSec: plannedSec !== null ? Math.max(0, plannedSec - focusSec) : null,
+      overSec: plannedSec !== null && focusSec > plannedSec ? focusSec - plannedSec : 0,
+      isRunning,
+    };
+  });
+
+  const finalPlannedSec = anyPlanned ? totalPlannedSec : null;
+  return {
+    hasIndependentTimers: hasSubTimers,
+    totalFocusSec,
+    totalPlannedSec: finalPlannedSec,
+    remainingSec: finalPlannedSec !== null ? Math.max(0, finalPlannedSec - totalFocusSec) : null,
+    overSec:
+      finalPlannedSec !== null && totalFocusSec > finalPlannedSec
+        ? totalFocusSec - finalPlannedSec
+        : 0,
+    items,
   };
 }
 
@@ -2536,6 +2883,18 @@ export function completeSubtaskWithFocusSplit(
     updated.timerFinishedAt === undefined
   ) {
     updated = finishStudyTaskTimer(updated, nowMs, { activeSubtaskId: subtaskId });
+  } else if (
+    updated.timerStartedAt !== undefined &&
+    updated.timerFinishedAt === undefined &&
+    updated.focusResumedAt !== undefined &&
+    updated.subtasks &&
+    updated.subtasks.length > 0
+  ) {
+    // Bank completed subtask's timer and hand live clock to the next incomplete subtask
+    const nextIncomplete = updated.subtasks.find((s) => !s.cancelled && !s.completed);
+    if (nextIncomplete) {
+      updated = switchStudyTaskSubtaskFocus(updated, nextIncomplete.id, nowMs, subtaskId);
+    }
   }
 
   return {

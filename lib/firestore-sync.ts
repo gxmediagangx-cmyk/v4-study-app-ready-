@@ -689,6 +689,7 @@ async function diagnoseDailyStateRuleIssues(
         if (s0) {
           checkMapKeys('subtasks[0]', s0, ['id', 'title', 'completed'], [
             'id', 'title', 'completed', 'cancelled', 'isBonus', 'plannedMinutes', 'actualMinutes',
+            'focusAccumulatedSec', 'focusResumedAt',
           ]);
           if (typeof s0.id !== 'string' || s0.id.length < 1 || s0.id.length > 64) issues.push(`subtasks[0].id`);
           if (typeof s0.title !== 'string' || utf8Len(s0.title) < 1 || utf8Len(s0.title) > 200) issues.push(`subtasks[0].title bytes=${utf8Len(s0.title)}`);
@@ -697,6 +698,8 @@ async function diagnoseDailyStateRuleIssues(
           if (s0.isBonus !== undefined && typeof s0.isBonus !== 'boolean') issues.push(`subtasks[0].isBonus`);
           if (s0.plannedMinutes !== undefined && !isNumInRange(s0.plannedMinutes, 0, 1440, true)) issues.push(`subtasks[0].plannedMinutes=${String(s0.plannedMinutes)}`);
           if (s0.actualMinutes !== undefined && !isNumInRange(s0.actualMinutes, 0, 1440, true)) issues.push(`subtasks[0].actualMinutes=${String(s0.actualMinutes)}`);
+          if (s0.focusAccumulatedSec !== undefined && !isNumInRange(s0.focusAccumulatedSec, 0, 604800)) issues.push(`subtasks[0].focusAccumulatedSec=${String(s0.focusAccumulatedSec)}`);
+          if (s0.focusResumedAt !== undefined && !isNumInRange(s0.focusResumedAt, 1, 9999999999999)) issues.push(`subtasks[0].focusResumedAt=${String(s0.focusResumedAt)}`);
         }
       }
     }

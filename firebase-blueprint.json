@@ -118,7 +118,7 @@
         },
         "studyTasks": {
           "type": "array",
-          "description": "Bounded list of up to 50 daily study tasks, each with optional subject (<= 48 chars), optional isBonus bool, optional plannedMinutes/actualMinutes (>0..1440, decimals allowed e.g. 4.5), optional dual-timer integers (timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits up to 100, optional parallel focusSplitLabels up to 100 strings <= 200 chars / 1000 UTF-8 bytes, optional parallel focusSplitSubtaskIds up to 100 strings <= 128 chars with '' when not linked), and up to 100 subtasks (with optional cancelled/isBonus bools and optional plannedMinutes/actualMinutes >0..1440)."
+          "description": "Bounded list of up to 50 daily study tasks, each with optional subject (<= 48 chars), optional isBonus bool, optional plannedMinutes/actualMinutes (>0..1440, decimals allowed e.g. 4.5), optional dual-timer integers (timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits up to 100, optional parallel focusSplitLabels up to 100 strings <= 200 chars / 1000 UTF-8 bytes, optional parallel focusSplitSubtaskIds up to 100 strings <= 128 chars with '' when not linked), and up to 100 subtasks (with optional cancelled/isBonus bools, optional plannedMinutes/actualMinutes >0..1440, and optional independent focusAccumulatedSec/focusResumedAt timer numbers)."
         },
         "retainedTaskTimers": {
           "type": "array",
