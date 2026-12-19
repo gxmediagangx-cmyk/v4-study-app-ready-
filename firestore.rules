@@ -504,6 +504,81 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidQuestionNoteMap(note) {
+      return note is map
+        && note.keys().hasAll(['id', 'text', 'status'])
+        && note.id is string && note.id.size() >= 1 && note.id.size() <= 128
+        && note.text is string && note.text.size() >= 1 && note.text.size() <= 2000
+        && note.status in ['pending', 'sent', 'answered'];
+    }
+
+    function isValidQuestionNotesList(notes) {
+      return notes is list
+        && notes.size() <= 150
+        && (notes.size() == 0 || isValidQuestionNoteMap(notes[0]));
+    }
+
+    function isValidQuestionWaveMap(wave) {
+      return wave is map
+        && wave.keys().hasAll(['id', 'subject', 'targetCount', 'sentCount', 'answeredCount'])
+        && wave.id is string && wave.id.size() >= 1 && wave.id.size() <= 128
+        && wave.subject is string && wave.subject.size() >= 1 && wave.subject.size() <= 256
+        && wave.targetCount is number && wave.targetCount >= 1
+        && wave.sentCount is number && wave.sentCount >= 0 && wave.sentCount <= wave.targetCount
+        && wave.answeredCount is number && wave.answeredCount >= 0 && wave.answeredCount <= wave.sentCount
+        && (!('label' in wave) || (wave.label is string && wave.label.size() <= 500))
+        && (!('notes' in wave) || isValidQuestionNotesList(wave.notes));
+    }
+
+    function isValidQuestionWavesList(waves) {
+      return waves is list
+        && waves.size() >= 1
+        && waves.size() <= 50
+        && isValidQuestionWaveMap(waves[0]);
+    }
+
+    function isValidQuestionMission(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'dateKey', 'waves', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 800
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (!('carriedOverFromDateKey' in data) || (data.carriedOverFromDateKey is string && (data.carriedOverFromDateKey == '' || data.carriedOverFromDateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
+        && (!('templateId' in data) || (data.templateId is string && data.templateId.size() <= 128))
+        && isValidQuestionWavesList(data.waves)
+        && (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 1))
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 1))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuestionTemplateWaveMap(wave) {
+      return wave is map
+        && wave.keys().hasAll(['subject', 'targetCount'])
+        && wave.subject is string && wave.subject.size() >= 1 && wave.subject.size() <= 256
+        && wave.targetCount is number && wave.targetCount >= 1
+        && (!('label' in wave) || (wave.label is string && wave.label.size() <= 500));
+    }
+
+    function isValidQuestionTemplateMissionMap(item) {
+      return item is map
+        && item.keys().hasAll(['title', 'waves'])
+        && item.title is string && item.title.size() >= 1 && item.title.size() <= 800
+        && item.waves is list && item.waves.size() >= 1 && item.waves.size() <= 50
+        && isValidQuestionTemplateWaveMap(item.waves[0]);
+    }
+
+    function isValidQuestionTemplate(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'missions', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 600
+        && data.missions is list && data.missions.size() >= 1 && data.missions.size() <= 50
+        && isValidQuestionTemplateMissionMap(data.missions[0])
+        && (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 1))
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 1))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId}/private/{docId} {
       allow get: if isOwner(userId) && isValidId(userId) && docId in ['profile', 'preferences'];
@@ -718,6 +793,44 @@ service cloud.firestore {
         && isCreatedAtPreservedOrBackfilled()
         && incoming().updatedAt == request.time;
       allow delete: if isOwner(userId) && isValidId(userId) && isValidId(jobId);
+    }
+
+    match /users/{userId}/questionMissions/{missionId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(missionId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(missionId)
+        && isValidQuestionMission(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(missionId)
+        && isValidQuestionMission(incoming(), userId)
+        && isOwnerPreservedOrBackfilled(userId)
+        && isCreatedAtPreservedOrBackfilled()
+        && incoming().updatedAt == request.time;
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(missionId);
+    }
+
+    match /users/{userId}/questionTemplates/{templateId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(templateId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(templateId)
+        && isValidQuestionTemplate(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(templateId)
+        && isValidQuestionTemplate(incoming(), userId)
+        && isOwnerPreservedOrBackfilled(userId)
+        && isCreatedAtPreservedOrBackfilled()
+        && incoming().updatedAt == request.time;
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(templateId);
     }
   }
 }

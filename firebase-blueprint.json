@@ -820,6 +820,108 @@
         }
       },
       "required": ["ownerId", "subject", "title", "status", "steps", "order", "createdAt", "updatedAt"]
+    },
+    "QuestionMission": {
+      "title": "QuestionMission",
+      "description": "Question-asking checklist mission made of one or more ordered steps (all always open and checkable in any order), with optional short written question notes.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Mission title (e.g., Mathematics or Math & Physics).",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Active day YYYY-MM-DD date key for this mission.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "carriedOverFromDateKey": {
+          "type": "string",
+          "description": "Optional original YYYY-MM-DD date key when carried over because sent questions were still waiting for answers, or empty string."
+        },
+        "templateId": {
+          "type": "string",
+          "description": "Optional source QuestionMissionTemplate document ID or empty string.",
+          "maxLength": 128
+        },
+        "waves": {
+          "type": "array",
+          "description": "Ordered list of 1 to 30 open question steps (id, subject, targetCount >= 1, 0 <= answeredCount <= sentCount <= targetCount, optional label, optional notes list with id/text/status)."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in epoch milliseconds."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client last-update timestamp in epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["ownerId", "title", "dateKey", "waves", "createdAt", "updatedAt"]
+    },
+    "QuestionMissionTemplate": {
+      "title": "QuestionMissionTemplate",
+      "description": "Reusable one-click daily Question Mission template containing one or more missions, each with one or more open ordered steps.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Template name (e.g., Standard Day or Math Push Chain).",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "missions": {
+          "type": "array",
+          "description": "Bounded list of 1 to 30 mission definitions (title and ordered waves of subject, targetCount >= 1, optional label)."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in epoch milliseconds."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client last-update timestamp in epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["ownerId", "name", "missions", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -858,6 +960,14 @@
     "/users/{userId}/backlog/{jobId}": {
       "schema": { "$ref": "#/entities/BacklogJob" },
       "description": "Source-of-truth unfinished Senior 3 study backlog jobs linked to dated Study Plan tasks."
+    },
+    "/users/{userId}/questionMissions/{missionId}": {
+      "schema": { "$ref": "#/entities/QuestionMission" },
+      "description": "Daily question missions with independent or chained sequential waves and optional short question notes."
+    },
+    "/users/{userId}/questionTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/QuestionMissionTemplate" },
+      "description": "Reusable one-click daily Question Mission templates (single chains or parallel mission sets)."
     }
   }
 }

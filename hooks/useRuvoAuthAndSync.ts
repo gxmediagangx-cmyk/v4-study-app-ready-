@@ -28,6 +28,8 @@ import {
   saveDailyState,
   saveMistakeToCloud,
   saveOtherStuffToCloud,
+  saveQuestionMissionToCloud,
+  saveQuestionTemplateToCloud,
   saveScheduleEventToCloud,
   saveStopwatchLogToCloud,
   saveTemplateToCloud,
@@ -36,6 +38,8 @@ import {
   subscribeToDailyState,
   subscribeToMistakes,
   subscribeToOtherStuff,
+  subscribeToQuestionMissions,
+  subscribeToQuestionTemplates,
   subscribeToRecords,
   subscribeToScheduleEvents,
   subscribeToStopwatchLogs,
@@ -49,6 +53,7 @@ import {
   createInitialDailyState,
   hasStopwatchLogFocusData,
   LIMITS,
+  QUESTION_MISSION_LIMITS,
   stripStopwatchLogFocus,
   type BacklogJob,
   type DailyMissionHistoryEntry,
@@ -58,6 +63,8 @@ import {
   type MistakeEntry,
   type NextStudyFocusState,
   type OtherStuffItem,
+  type QuestionMission,
+  type QuestionMissionTemplate,
   type StopwatchLogEntry,
   type StudyTemplate,
   type WeeklyScheduleEvent,
@@ -66,6 +73,8 @@ import {
   clearLocalBacklogCopy,
   clearLocalMistakesCopy,
   clearLocalOtherStuffCopy,
+  clearLocalQuestionMissionsCopy,
+  clearLocalQuestionTemplatesCopy,
   clearLocalRecordsCopy,
   clearLocalScheduleCopy,
   clearLocalStateOnly,
@@ -81,6 +90,8 @@ import {
   loadLocalMistakes,
   loadLocalNextFocus,
   loadLocalOtherStuff,
+  loadLocalQuestionMissions,
+  loadLocalQuestionTemplates,
   loadLocalRecords,
   loadLocalSchedule,
   loadLocalState,
@@ -180,6 +191,8 @@ export function useRuvoAuthAndSync() {
   const [mistakes, setMistakes] = useState<MistakeEntry[]>([]);
   const [otherStuff, setOtherStuff] = useState<OtherStuffItem[]>([]);
   const [backlogJobs, setBacklogJobs] = useState<BacklogJob[]>([]);
+  const [questionMissions, setQuestionMissions] = useState<QuestionMission[]>([]);
+  const [questionTemplates, setQuestionTemplates] = useState<QuestionMissionTemplate[]>([]);
   const [stopwatchLogs, setStopwatchLogs] = useState<StopwatchLogEntry[]>([]);
   const [selectedAvatarId, setSelectedAvatarId] = useState<string | null>(null);
   const [nextFocus, setNextFocus] = useState<NextStudyFocusState>(() =>
@@ -378,6 +391,8 @@ export function useRuvoAuthAndSync() {
       setMistakes(loadLocalMistakes());
       setOtherStuff(loadLocalOtherStuff());
       setBacklogJobs(loadLocalBacklogJobs());
+      setQuestionMissions(loadLocalQuestionMissions());
+      setQuestionTemplates(loadLocalQuestionTemplates());
       setStopwatchLogs(loadLocalStopwatchLogs());
       setSelectedAvatarId(loadSelectedAvatarId());
       setNextFocus(loadLocalNextFocus(loadedState.dateKey));
@@ -426,6 +441,8 @@ export function useRuvoAuthAndSync() {
         setMistakes(loadLocalMistakes());
         setOtherStuff(loadLocalOtherStuff());
         setBacklogJobs(loadLocalBacklogJobs());
+        setQuestionMissions(loadLocalQuestionMissions());
+        setQuestionTemplates(loadLocalQuestionTemplates());
         setStopwatchLogs(loadLocalStopwatchLogs());
       } else if (!nextUser.emailVerified) {
         setSyncError(
@@ -464,6 +481,8 @@ export function useRuvoAuthAndSync() {
     let mistakesMerged = false;
     let otherStuffMerged = false;
     let backlogMerged = false;
+    let questionMissionsMerged = false;
+    let questionTemplatesMerged = false;
     let stopwatchLogsMerged = false;
     const attemptedClearedLogIds = new Set<string>();
     let prefsMerged = false;
@@ -788,6 +807,78 @@ export function useRuvoAuthAndSync() {
       }
     );
 
+    const unsubQuestionMissions = subscribeToQuestionMissions(
+      user.uid,
+      (cloudMissions, fromCache) => {
+        if (cancelled) return;
+        if (!fromCache) markTargetSynced('questionMissions');
+        setQuestionMissions(cloudMissions);
+        if (!questionMissionsMerged && !fromCache) {
+          questionMissionsMerged = true;
+          const missing = findLocalItemsMissingFromCloud(
+            loadLocalQuestionMissions(),
+            cloudMissions,
+            QUESTION_MISSION_LIMITS.MAX_MISSIONS
+          );
+          if (missing.length > 0) {
+            Promise.all(
+              missing.map((mission) => saveQuestionMissionToCloud(user.uid, mission, false))
+            )
+              .then(() => {
+                if (!cancelled) clearLocalQuestionMissionsCopy();
+              })
+              .catch((err) => {
+                if (!cancelled) reportTargetSyncError('questionMissions', err);
+              });
+          } else {
+            clearLocalQuestionMissionsCopy();
+          }
+        }
+      },
+      (err) => {
+        if (!cancelled) {
+          setQuestionMissions((prev) => (prev.length > 0 ? prev : loadLocalQuestionMissions()));
+          reportTargetSyncError('questionMissions', err);
+        }
+      }
+    );
+
+    const unsubQuestionTemplates = subscribeToQuestionTemplates(
+      user.uid,
+      (cloudTemplates, fromCache) => {
+        if (cancelled) return;
+        if (!fromCache) markTargetSynced('questionTemplates');
+        setQuestionTemplates(cloudTemplates);
+        if (!questionTemplatesMerged && !fromCache) {
+          questionTemplatesMerged = true;
+          const missing = findLocalItemsMissingFromCloud(
+            loadLocalQuestionTemplates(),
+            cloudTemplates,
+            QUESTION_MISSION_LIMITS.MAX_TEMPLATES
+          );
+          if (missing.length > 0) {
+            Promise.all(
+              missing.map((tpl) => saveQuestionTemplateToCloud(user.uid, tpl, false))
+            )
+              .then(() => {
+                if (!cancelled) clearLocalQuestionTemplatesCopy();
+              })
+              .catch((err) => {
+                if (!cancelled) reportTargetSyncError('questionTemplates', err);
+              });
+          } else {
+            clearLocalQuestionTemplatesCopy();
+          }
+        }
+      },
+      (err) => {
+        if (!cancelled) {
+          setQuestionTemplates((prev) => (prev.length > 0 ? prev : loadLocalQuestionTemplates()));
+          reportTargetSyncError('questionTemplates', err);
+        }
+      }
+    );
+
     const unsubPrefs = subscribeToUserPreferences(
       user.uid,
       (cloudPrefs, exists, fromCache) => {
@@ -970,6 +1061,8 @@ export function useRuvoAuthAndSync() {
       unsubMistakes();
       unsubOtherStuff();
       unsubBacklog();
+      unsubQuestionMissions();
+      unsubQuestionTemplates();
       unsubStopwatchLogs();
       unsubPrefs();
     };
@@ -1139,6 +1232,10 @@ export function useRuvoAuthAndSync() {
     setOtherStuff,
     backlogJobs,
     setBacklogJobs,
+    questionMissions,
+    setQuestionMissions,
+    questionTemplates,
+    setQuestionTemplates,
     stopwatchLogs,
     setStopwatchLogs,
     selectedAvatarId,

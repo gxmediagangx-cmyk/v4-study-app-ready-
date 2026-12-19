@@ -9,6 +9,8 @@ import {
   sanitizeMissionRoutineTemplates,
   sanitizeMistakesList,
   sanitizeOtherStuffList,
+  sanitizeQuestionMissions,
+  sanitizeQuestionTemplates,
   sanitizeRetainedTaskTimers,
   sanitizeScheduleEvents,
   sanitizeStopwatchLogsList,
@@ -21,6 +23,8 @@ import {
   type MistakeEntry,
   type NextStudyFocusState,
   type OtherStuffItem,
+  type QuestionMission,
+  type QuestionMissionTemplate,
   type StopwatchLogEntry,
   type StudyTemplate,
   type WeeklyScheduleEvent,
@@ -45,6 +49,8 @@ const STORAGE_NEXT_FOCUS_KEY = 'ruvo_next_study_focus_v1';
 const STORAGE_STOPWATCH_LOGS_KEY = 'ruvo_stopwatch_logs_v1';
 const STORAGE_PENDING_CLEARED_STOPWATCH_LOGS_KEY = 'ruvo_pending_cleared_stopwatch_logs_v1';
 const STORAGE_STOPWATCH_HISTORY_VISIBLE_KEY = 'ruvo_stopwatch_history_visible_v1';
+const STORAGE_QUESTION_MISSIONS_KEY = 'ruvo_question_missions_v1';
+const STORAGE_QUESTION_TEMPLATES_KEY = 'ruvo_question_templates_v1';
 
 export interface LocalCodexPairing {
   enabled: boolean;
@@ -720,6 +726,74 @@ export function saveLocalBacklogSubjectPreferences(prefs: BacklogSubjectPreferen
 export function clearLocalPhoneCopy(): void {
   clearLocalStateOnly();
   clearLocalRecordsCopy();
+}
+
+export function loadLocalQuestionMissions(): QuestionMission[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_QUESTION_MISSIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeQuestionMissions(parsed as Partial<QuestionMission>[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalQuestionMissions(missions: QuestionMission[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_QUESTION_MISSIONS_KEY,
+      JSON.stringify(sanitizeQuestionMissions(missions))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearLocalQuestionMissionsCopy(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_QUESTION_MISSIONS_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export function loadLocalQuestionTemplates(): QuestionMissionTemplate[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_QUESTION_TEMPLATES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeQuestionTemplates(parsed as Partial<QuestionMissionTemplate>[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalQuestionTemplates(templates: QuestionMissionTemplate[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_QUESTION_TEMPLATES_KEY,
+      JSON.stringify(sanitizeQuestionTemplates(templates))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearLocalQuestionTemplatesCopy(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_QUESTION_TEMPLATES_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
 }
 
 

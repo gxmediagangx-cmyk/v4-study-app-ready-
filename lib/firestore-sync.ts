@@ -25,6 +25,7 @@ import {
   createEmptySocialConnections,
   createInitialDailyState,
   LIMITS,
+  QUESTION_MISSION_LIMITS,
   sanitizeBacklogJob,
   sanitizeDailyMissionHistory,
   sanitizeDailyState,
@@ -33,6 +34,9 @@ import {
   sanitizeMistakeEntry,
   sanitizeNote,
   sanitizeOtherStuffItem,
+  sanitizeQuestionId,
+  sanitizeQuestionMission,
+  sanitizeQuestionTemplate,
   sanitizeRetainedTaskTimers,
   sanitizeScheduleEvent,
   sanitizeStopwatchLogEntry,
@@ -41,6 +45,7 @@ import {
   sanitizeText,
   sanitizeTimerEpochMs,
   sortBacklogJobs,
+  sortQuestionMissions,
   type BacklogJob,
   type DailyMissionHistoryEntry,
   type DailyRecord,
@@ -49,6 +54,8 @@ import {
   type MistakeEntry,
   type NextStudyFocusState,
   type OtherStuffItem,
+  type QuestionMission,
+  type QuestionMissionTemplate,
   type StopwatchLogEntry,
   type StudyTemplate,
   type WeeklyScheduleEvent,
@@ -1741,6 +1748,257 @@ export async function deleteBacklogJobFromCloud(uid: string, jobId: string): Pro
   const path = `users/${uid}/backlog/${safeId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'backlog', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToQuestionMissions(
+  uid: string,
+  onData: (missions: QuestionMission[], fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/questionMissions`;
+  const q = query(
+    collection(db, 'users', uid, 'questionMissions'),
+    where('ownerId', '==', uid),
+    limit(QUESTION_MISSION_LIMITS.MAX_MISSIONS)
+  );
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: QuestionMission[] = [];
+      for (const d of snapshot.docs) {
+        const raw = d.data();
+        const tsCreated = raw.createdAt as Timestamp | undefined;
+        const tsUpdated = raw.updatedAt as Timestamp | undefined;
+        const fallbackMs = computeStableTimestampFallback(d.id);
+        const createdAtMs =
+          typeof raw.createdAtMs === 'number' && Number.isFinite(raw.createdAtMs)
+            ? raw.createdAtMs
+            : tsCreated && typeof tsCreated.toMillis === 'function'
+              ? tsCreated.toMillis()
+              : fallbackMs;
+        const updatedAtMs =
+          typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
+            ? raw.updatedAtMs
+            : tsUpdated && typeof tsUpdated.toMillis === 'function'
+              ? tsUpdated.toMillis()
+              : createdAtMs;
+
+        const parsed = sanitizeQuestionMission(
+          {
+            id: d.id,
+            title: typeof raw.title === 'string' ? raw.title : '',
+            dateKey: typeof raw.dateKey === 'string' ? raw.dateKey : '',
+            carriedOverFromDateKey:
+              typeof raw.carriedOverFromDateKey === 'string' && raw.carriedOverFromDateKey
+                ? raw.carriedOverFromDateKey
+                : undefined,
+            templateId:
+              typeof raw.templateId === 'string' && raw.templateId ? raw.templateId : undefined,
+            waves: Array.isArray(raw.waves) ? raw.waves : [],
+            createdAtMs,
+            updatedAtMs,
+          },
+          d.id,
+          typeof raw.dateKey === 'string' ? raw.dateKey : '1970-01-01',
+          createdAtMs
+        );
+        if (parsed) {
+          list.push(parsed);
+        }
+      }
+      onData(sortQuestionMissions(list), snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveQuestionMissionToCloud(
+  uid: string,
+  mission: QuestionMission,
+  existsInCloud: boolean
+): Promise<void> {
+  const clean = sanitizeQuestionMission(mission, mission.id, mission.dateKey, mission.createdAtMs);
+  if (!clean) return;
+  const safeId = sanitizeQuestionId(clean.id, `qm_${Date.now()}`);
+  const path = `users/${uid}/questionMissions/${safeId}`;
+  const ref = doc(db, 'users', uid, 'questionMissions', safeId);
+
+  const payload: Record<string, unknown> = {
+    title: clean.title,
+    dateKey: clean.dateKey,
+    carriedOverFromDateKey: clean.carriedOverFromDateKey ?? '',
+    templateId: clean.templateId ?? '',
+    waves: clean.waves.map((w) => {
+      const waveOut: Record<string, unknown> = {
+        id: w.id,
+        subject: w.subject,
+        targetCount: w.targetCount,
+        sentCount: w.sentCount,
+        answeredCount: w.answeredCount,
+      };
+      if (w.label) waveOut.label = w.label;
+      if (w.notes && w.notes.length > 0) {
+        waveOut.notes = w.notes.map((n) => ({
+          id: n.id,
+          text: n.text,
+          status: n.status,
+        }));
+      }
+      return waveOut;
+    }),
+    updatedAtMs: clean.updatedAtMs,
+  };
+
+  try {
+    await writeOwnedDocument(
+      ref,
+      uid,
+      { ...payload, createdAtMs: clean.createdAtMs },
+      payload,
+      existsInCloud
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteQuestionMissionFromCloud(
+  uid: string,
+  missionId: string
+): Promise<void> {
+  const safeId = missionId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/questionMissions/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'questionMissions', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToQuestionTemplates(
+  uid: string,
+  onData: (templates: QuestionMissionTemplate[], fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/questionTemplates`;
+  const q = query(
+    collection(db, 'users', uid, 'questionTemplates'),
+    where('ownerId', '==', uid),
+    limit(QUESTION_MISSION_LIMITS.MAX_TEMPLATES)
+  );
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: QuestionMissionTemplate[] = [];
+      for (const d of snapshot.docs) {
+        const raw = d.data();
+        const tsCreated = raw.createdAt as Timestamp | undefined;
+        const tsUpdated = raw.updatedAt as Timestamp | undefined;
+        const fallbackMs = computeStableTimestampFallback(d.id);
+        const createdAtMs =
+          typeof raw.createdAtMs === 'number' && Number.isFinite(raw.createdAtMs)
+            ? raw.createdAtMs
+            : tsCreated && typeof tsCreated.toMillis === 'function'
+              ? tsCreated.toMillis()
+              : fallbackMs;
+        const updatedAtMs =
+          typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
+            ? raw.updatedAtMs
+            : tsUpdated && typeof tsUpdated.toMillis === 'function'
+              ? tsUpdated.toMillis()
+              : createdAtMs;
+
+        const parsed = sanitizeQuestionTemplate(
+          {
+            id: d.id,
+            name: typeof raw.name === 'string' ? raw.name : '',
+            missions: Array.isArray(raw.missions) ? raw.missions : [],
+            createdAtMs,
+            updatedAtMs,
+          },
+          d.id,
+          createdAtMs
+        );
+        if (parsed) {
+          list.push(parsed);
+        }
+      }
+      list.sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.id.localeCompare(b.id));
+      onData(list, snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveQuestionTemplateToCloud(
+  uid: string,
+  template: QuestionMissionTemplate,
+  existsInCloud: boolean
+): Promise<void> {
+  const clean = sanitizeQuestionTemplate(template, template.id, template.createdAtMs);
+  if (!clean) return;
+  const safeId = sanitizeQuestionId(clean.id, `qmt_${Date.now()}`);
+  const path = `users/${uid}/questionTemplates/${safeId}`;
+  const ref = doc(db, 'users', uid, 'questionTemplates', safeId);
+
+  const payload: Record<string, unknown> = {
+    name: clean.name,
+    missions: clean.missions.map((item) => ({
+      title: item.title,
+      waves: item.waves.map((w) => {
+        const waveOut: Record<string, unknown> = {
+          subject: w.subject,
+          targetCount: w.targetCount,
+        };
+        if (w.label) waveOut.label = w.label;
+        return waveOut;
+      }),
+    })),
+    updatedAtMs: clean.updatedAtMs,
+  };
+
+  try {
+    await writeOwnedDocument(
+      ref,
+      uid,
+      { ...payload, createdAtMs: clean.createdAtMs },
+      payload,
+      existsInCloud
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteQuestionTemplateFromCloud(
+  uid: string,
+  templateId: string
+): Promise<void> {
+  const safeId = templateId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/questionTemplates/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'questionTemplates', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

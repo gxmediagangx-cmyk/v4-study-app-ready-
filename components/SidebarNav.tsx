@@ -13,6 +13,7 @@ import {
   Layers,
   LayoutGrid,
   LogOut,
+  MessageCircleQuestion,
   Moon,
   NotebookPen,
   PanelLeftClose,
@@ -28,6 +29,7 @@ export type ActiveTab =
   | 'study'
   | 'backlog'
   | 'focus'
+  | 'questions'
   | 'mistakes'
   | 'prayers'
   | 'progress'
@@ -58,6 +60,7 @@ const NAV_ITEMS: { id: ActiveTab; label: string; Icon: React.ComponentType<{ cla
   { id: 'study', label: 'Study Plan', Icon: BookOpen },
   { id: 'backlog', label: 'Backlog', Icon: Layers },
   { id: 'focus', label: 'Stopwatch', Icon: Timer },
+  { id: 'questions', label: 'Questions', Icon: MessageCircleQuestion },
   { id: 'mistakes', label: 'Mistakes Review', Icon: NotebookPen },
   { id: 'prayers', label: 'Prayers & Habits', Icon: Moon },
   { id: 'progress', label: 'Insights', Icon: BarChart3 },

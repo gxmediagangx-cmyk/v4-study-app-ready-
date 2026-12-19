@@ -11,6 +11,8 @@ import {
   deleteBacklogJobFromCloud,
   deleteMistakeFromCloud,
   deleteOtherStuffFromCloud,
+  deleteQuestionMissionFromCloud,
+  deleteQuestionTemplateFromCloud,
   deleteScheduleEventFromCloud,
   deleteStopwatchLogFromCloud,
   deleteTemplateFromCloud,
@@ -18,14 +20,20 @@ import {
   saveDailyState,
   saveMistakeToCloud,
   saveOtherStuffToCloud,
+  saveQuestionMissionToCloud,
+  saveQuestionTemplateToCloud,
   saveScheduleEventToCloud,
   saveStopwatchLogToCloud,
   saveTemplateToCloud,
 } from '@/lib/firestore-sync';
 import {
+  addWaveQuestionNote,
+  addWaveToMission,
   adjustTaskFocusForManualMinutesDelta,
   advanceNextAfterTaskCompleted,
+  advanceWaveAnswered,
   appendTemplateSubtasks,
+  applyQuestionMissionTemplate,
   archiveAndResetDay,
   buildOtherStuffFromScheduleEvent,
   buildRetainedTaskTimer,
@@ -44,6 +52,8 @@ import {
   computeTaskCompletionFromSubtasks,
   computeTrendAnalysis,
   continueStudyTaskFocus,
+  createQuestionMissionFromDraft,
+  cycleWaveQuestionNoteStatus,
   dismissNextStudyTask,
   dropAndJumpToToday,
   finishStudyTaskTimer,
@@ -52,6 +62,7 @@ import {
   formatTime12h,
   getLocalDateKey,
   hasStopwatchLogFocusData,
+  isMissionCompleted,
   isSharedElapsedActive,
   LESSON_SUBTASK_PRESET,
   LIMITS,
@@ -59,7 +70,10 @@ import {
   normalizeSubject,
   noteStudyTaskActivity,
   pauseStudyTaskFocus,
+  QUESTION_MISSION_LIMITS,
   recordStudyTaskFocusSplit,
+  removeWaveFromMission,
+  removeWaveQuestionNote,
   reorderStudySubtask,
   reorderStudyTask,
   resetAllWatchTimers,
@@ -68,6 +82,7 @@ import {
   resolveEquippedAvatar,
   resolveTaskDuration,
   resumeStudyTaskFocus,
+  rolloverQuestionMissionsForNewDay,
   sanitizeFriendCount,
   sanitizeMinutes,
   sanitizeMistakeEntry,
@@ -75,19 +90,26 @@ import {
   sanitizeNextStudyFocus,
   sanitizeNote,
   sanitizeOtherStuffItem,
+  sanitizeQuestionTemplate,
   sanitizeScheduleEvent,
   sanitizeStopwatchLogEntry,
   sanitizeStudyTemplate,
   sanitizeText,
   sealRetainedTaskTimers,
+  SENIOR_3_SUBJECTS,
   setNextStudyTask,
   setScheduleDateOverride,
   sortBacklogJobs,
+  sortQuestionMissions,
   splitSecondsToLoggedMinutes,
   startStudyTaskTimer,
   stopAndSaveStudyTaskTimer,
   stripStopwatchLogFocus,
   switchStudyTaskSubtaskFocus,
+  toggleMissionDone,
+  toggleQuestionSlot,
+  toggleWaveDone,
+  toggleWaveWaiting,
   computeDailyMissionsStats,
   sanitizeDailyMissionHistory,
   sanitizeOtherStuffList,
@@ -97,6 +119,7 @@ import {
   syncBacklogJobFromStudyTask,
   syncStudyTaskFromBacklogJob,
   updateStudyTaskFocusSplit,
+  updateWaveTargetCount,
   WEEKDAY_NAMES,
   type BacklogJob,
   type BacklogPriority,
@@ -114,7 +137,12 @@ import {
   type OtherStuffItem,
   type OtherStuffPriority,
   type PrayerKey,
+  type QuestionMission,
+  type QuestionMissionTemplate,
+  type QuestionMissionTemplateItem,
+  type QuestionMissionWaveDraft,
   type ResolvedScheduleOccurrence,
+  type StarterQuestionTemplateSuggestion,
   type StopwatchLogAction,
   type StopwatchLogEntry,
   type StudySubtask,
@@ -128,6 +156,8 @@ import {
   clearLocalMistakesCopy,
   clearLocalOtherStuffCopy,
   clearLocalPhoneCopy,
+  clearLocalQuestionMissionsCopy,
+  clearLocalQuestionTemplatesCopy,
   clearLocalRecordsCopy,
   clearLocalScheduleCopy,
   clearLocalStopwatchLogsCopy,
@@ -142,6 +172,8 @@ import {
   saveLocalMistakes,
   saveLocalNextFocus,
   saveLocalOtherStuff,
+  saveLocalQuestionMissions,
+  saveLocalQuestionTemplates,
   saveLocalRecords,
   saveLocalSchedule,
   saveLocalState,
@@ -155,6 +187,7 @@ import { formatCloudErrorMessage, useRuvoAuthAndSync } from '@/hooks/useRuvoAuth
 import { AchievementsPanel } from './AchievementsPanel';
 import { BacklogWorkspace } from './BacklogWorkspace';
 import { DailyLogsView } from './DailyLogsView';
+import { DashboardQuestionsCard } from './DashboardQuestionsCard';
 import {
   DeleteRunningTaskDialog,
   type PendingDeleteRunningTask,
@@ -181,6 +214,7 @@ import { OtherStuffCard } from './OtherStuffCard';
 import { PrayerChecklist } from './PrayerChecklist';
 import { ProgressChart } from './ProgressChart';
 import { OfflineIndicator } from './PWAControls';
+import { QuestionMissionsView } from './QuestionMissionsView';
 import { ScoreStrip } from './ScoreStrip';
 import { SidebarNav, type ActiveTab } from './SidebarNav';
 import { StreakCalendarCard } from './StreakCalendarCard';
@@ -285,6 +319,10 @@ function MizanWorkspace() {
     setOtherStuff,
     backlogJobs,
     setBacklogJobs,
+    questionMissions,
+    setQuestionMissions,
+    questionTemplates,
+    setQuestionTemplates,
     stopwatchLogs,
     setStopwatchLogs,
     selectedAvatarId,
@@ -313,6 +351,14 @@ function MizanWorkspace() {
   } = useRuvoAuthAndSync();
 
   const canCloudSync = Boolean(user?.emailVerified);
+  const questionMissionsRef = useRef<QuestionMission[]>(questionMissions);
+  useEffect(() => {
+    questionMissionsRef.current = questionMissions;
+  }, [questionMissions]);
+  const questionTemplatesRef = useRef<QuestionMissionTemplate[]>(questionTemplates);
+  useEffect(() => {
+    questionTemplatesRef.current = questionTemplates;
+  }, [questionTemplates]);
 
   const showToast = useCallback((msg: string) => {
     setFeedbackMessage(msg);
@@ -3852,6 +3898,33 @@ function MizanWorkspace() {
     );
   };
 
+  const commitQuestionMissions = (nextList: QuestionMission[]) => {
+    const sorted = sortQuestionMissions(nextList);
+    questionMissionsRef.current = sorted;
+    setQuestionMissions(sorted);
+    saveLocalQuestionMissions(sorted);
+  };
+
+  const runQuestionMissionsRollover = async (nextDateKey: string): Promise<number> => {
+    const { nextMissions, carriedOver, removed } = rolloverQuestionMissionsForNewDay(
+      questionMissionsRef.current,
+      nextDateKey,
+      getEventTimestampMs()
+    );
+    if (removed.length > 0) {
+      commitQuestionMissions(nextMissions);
+      if (canCloudSync && user) {
+        try {
+          await Promise.all(removed.map((m) => deleteQuestionMissionFromCloud(user.uid, m.id)));
+          clearLocalQuestionMissionsCopy();
+        } catch (err) {
+          setSyncError(formatCloudErrorMessage(err));
+        }
+      }
+    }
+    return carriedOver.length;
+  };
+
   const handleConfirmNewDay = async ({
     overrideDayLabel,
     carryOverUnfinishedStudy,
@@ -3889,9 +3962,15 @@ function MizanWorkspace() {
       }
     }
 
+    const carriedQuestions = await runQuestionMissionsRollover(nextDayState.dateKey);
+    const carriedSuffix =
+      carriedQuestions > 0
+        ? ` ${carriedQuestions} unfinished question ${carriedQuestions === 1 ? 'mission' : 'missions'} stayed on your list.`
+        : '';
+
     setNewDayOpen(false);
     showToast(
-      `Saved "${archivedRecord.dayLabel}" (${archivedRecord.overallScore}%). Now on ${nextDayState.dayLabel}.`
+      `Saved "${archivedRecord.dayLabel}" (${archivedRecord.overallScore}%). Now on ${nextDayState.dayLabel}.${carriedSuffix}`
     );
   };
 
@@ -3917,6 +3996,8 @@ function MizanWorkspace() {
         setSyncError(formatCloudErrorMessage(err));
       }
     }
+
+    await runQuestionMissionsRollover(nextDayState.dateKey);
 
     setNewDayOpen(false);
     showToast(`Dropped old day and jumped to Today (${nextDayState.dayLabel}).`);
@@ -3958,6 +4039,36 @@ function MizanWorkspace() {
     () => resolveEquippedAvatar(achievements, selectedAvatarId),
     [achievements, selectedAvatarId]
   );
+
+  const availableQuestionSubjects = useMemo(() => {
+    const hidden = new Set(backlogSubjects.hiddenSubjects.map((s) => s.toLowerCase()));
+    const list: string[] = [];
+    const seen = new Set<string>();
+    const push = (raw: string | undefined) => {
+      const clean = normalizeSubject(raw);
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(clean);
+    };
+    for (const s of SENIOR_3_SUBJECTS) {
+      if (!hidden.has(s.toLowerCase())) push(s);
+    }
+    for (const s of backlogSubjects.customSubjects) push(s);
+    for (const t of dailyState.studyTasks) {
+      if (t.subject) push(t.subject);
+    }
+    for (const m of questionMissions) {
+      for (const w of m.waves) push(w.subject);
+    }
+    return list.length > 0 ? list : [...SENIOR_3_SUBJECTS];
+  }, [
+    backlogSubjects.hiddenSubjects,
+    backlogSubjects.customSubjects,
+    dailyState.studyTasks,
+    questionMissions,
+  ]);
 
   const userInitial = (user?.displayName?.[0] || user?.email?.[0] || 'R').toUpperCase();
 
@@ -4004,6 +4115,300 @@ function MizanWorkspace() {
     }
   };
 
+  const syncQuestionMissionDoc = (mission: QuestionMission, isNew: boolean) => {
+    if (!canCloudSync || !user) return;
+    void saveQuestionMissionToCloud(user.uid, mission, !isNew)
+      .then(() => {
+        clearLocalQuestionMissionsCopy();
+      })
+      .catch((err) => {
+        setSyncError(formatCloudErrorMessage(err));
+      });
+  };
+
+  const notifyQuestionMissionCompleted = (
+    wasDone: boolean,
+    nowDone: boolean,
+    title: string
+  ) => {
+    if (!wasDone && nowDone) {
+      showToast(`Checked off "${title}".`);
+    }
+  };
+
+  const handleCreateQuestionMission = (payload: {
+    title: string;
+    waves: QuestionMissionWaveDraft[];
+  }) => {
+    const current = questionMissionsRef.current;
+    if (current.length >= QUESTION_MISSION_LIMITS.MAX_MISSIONS) {
+      showToast(`Maximum of ${QUESTION_MISSION_LIMITS.MAX_MISSIONS} question missions reached.`);
+      return;
+    }
+    const now = getEventTimestampMs();
+    const id = `qm_${now}_${getRandomIdSuffix()}`;
+    const created = createQuestionMissionFromDraft({
+      id,
+      title: payload.title,
+      dateKey: dailyState.dateKey,
+      waves: payload.waves,
+      nowMs: now,
+    });
+    if (!created) return;
+    commitQuestionMissions([...current, created]);
+    syncQuestionMissionDoc(created, true);
+    showToast(`Added "${created.title}".`);
+  };
+
+  const handleDeleteQuestionMission = (missionId: string) => {
+    const nextList = questionMissionsRef.current.filter((m) => m.id !== missionId);
+    commitQuestionMissions(nextList);
+    if (canCloudSync && user) {
+      void deleteQuestionMissionFromCloud(user.uid, missionId)
+        .then(() => clearLocalQuestionMissionsCopy())
+        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+    }
+  };
+
+  const handleClearCompletedQuestionMissions = () => {
+    const current = questionMissionsRef.current;
+    const completed = current.filter((m) => isMissionCompleted(m));
+    if (completed.length === 0) return;
+    const remaining = current.filter((m) => !isMissionCompleted(m));
+    commitQuestionMissions(remaining);
+    if (canCloudSync && user) {
+      void Promise.all(completed.map((m) => deleteQuestionMissionFromCloud(user.uid, m.id)))
+        .then(() => clearLocalQuestionMissionsCopy())
+        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+    }
+    showToast(`Cleared ${completed.length} completed ${completed.length === 1 ? 'mission' : 'missions'}.`);
+  };
+
+  const handleToggleQuestionMissionDone = (missionId: string) => {
+    const current = questionMissionsRef.current;
+    const target = current.find((m) => m.id === missionId);
+    if (!target) return;
+    const wasDone = isMissionCompleted(target);
+    const res = toggleMissionDone(target, getEventTimestampMs());
+    if (!res.changed) return;
+    commitQuestionMissions(current.map((m) => (m.id === missionId ? res.mission : m)));
+    syncQuestionMissionDoc(res.mission, false);
+    notifyQuestionMissionCompleted(wasDone, res.completedMission, res.mission.title);
+  };
+
+  const handleToggleQuestionWaveDone = (missionId: string, waveId: string) => {
+    const current = questionMissionsRef.current;
+    const target = current.find((m) => m.id === missionId);
+    if (!target) return;
+    const wasDone = isMissionCompleted(target);
+    const res = toggleWaveDone(target, waveId, getEventTimestampMs());
+    if (!res.changed) return;
+    commitQuestionMissions(current.map((m) => (m.id === missionId ? res.mission : m)));
+    syncQuestionMissionDoc(res.mission, false);
+    notifyQuestionMissionCompleted(wasDone, res.completedMission, res.mission.title);
+  };
+
+  const handleToggleQuestionWaveWaiting = (missionId: string, waveId: string) => {
+    const current = questionMissionsRef.current;
+    const target = current.find((m) => m.id === missionId);
+    if (!target) return;
+    const res = toggleWaveWaiting(target, waveId, getEventTimestampMs());
+    if (!res.changed) return;
+    commitQuestionMissions(current.map((m) => (m.id === missionId ? res.mission : m)));
+    syncQuestionMissionDoc(res.mission, false);
+  };
+
+  const handleToggleQuestionSlot = (missionId: string, waveId: string, slotIndex: number) => {
+    const current = questionMissionsRef.current;
+    const target = current.find((m) => m.id === missionId);
+    if (!target) return;
+    const wasDone = isMissionCompleted(target);
+    const res = toggleQuestionSlot(target, waveId, slotIndex, getEventTimestampMs());
+    if (!res.changed) return;
+    commitQuestionMissions(current.map((m) => (m.id === missionId ? res.mission : m)));
+    syncQuestionMissionDoc(res.mission, false);
+    notifyQuestionMissionCompleted(wasDone, res.completedMission, res.mission.title);
+  };
+
+  const handleAdvanceQuestionAnswered = (missionId: string, waveId: string, delta: number) => {
+    const current = questionMissionsRef.current;
+    const target = current.find((m) => m.id === missionId);
+    if (!target) return;
+    const wasDone = isMissionCompleted(target);
+    const res = advanceWaveAnswered(target, waveId, delta, getEventTimestampMs());
+    if (!res.changed) return;
+    commitQuestionMissions(current.map((m) => (m.id === missionId ? res.mission : m)));
+    syncQuestionMissionDoc(res.mission, false);
+    notifyQuestionMissionCompleted(wasDone, res.completedMission, res.mission.title);
+  };
+
+  const handleUpdateQuestionWaveTarget = (
+    missionId: string,
+    waveId: string,
+    nextTarget: number
+  ) => {
+    const current = questionMissionsRef.current;
+    const target = current.find((m) => m.id === missionId);
+    if (!target) return;
+    const wasDone = isMissionCompleted(target);
+    const res = updateWaveTargetCount(target, waveId, nextTarget, getEventTimestampMs());
+    if (!res.changed) return;
+    commitQuestionMissions(current.map((m) => (m.id === missionId ? res.mission : m)));
+    syncQuestionMissionDoc(res.mission, false);
+    notifyQuestionMissionCompleted(wasDone, res.completedMission, res.mission.title);
+  };
+
+  const handleAddWaveToQuestionMission = (
+    missionId: string,
+    draft: QuestionMissionWaveDraft
+  ) => {
+    const current = questionMissionsRef.current;
+    const target = current.find((m) => m.id === missionId);
+    if (!target) return;
+    const now = getEventTimestampMs();
+    const updated = addWaveToMission(
+      target,
+      draft,
+      `qmw_${now.toString(36)}_${getRandomIdSuffix()}`,
+      now
+    );
+    if (updated === target) return;
+    commitQuestionMissions(current.map((m) => (m.id === missionId ? updated : m)));
+    syncQuestionMissionDoc(updated, false);
+  };
+
+  const handleRemoveWaveFromQuestionMission = (missionId: string, waveId: string) => {
+    const current = questionMissionsRef.current;
+    const target = current.find((m) => m.id === missionId);
+    if (!target) return;
+    const updated = removeWaveFromMission(target, waveId, getEventTimestampMs());
+    if (updated === target) return;
+    commitQuestionMissions(current.map((m) => (m.id === missionId ? updated : m)));
+    syncQuestionMissionDoc(updated, false);
+  };
+
+  const handleAddQuestionWaveNote = (missionId: string, waveId: string, text: string) => {
+    const current = questionMissionsRef.current;
+    const target = current.find((m) => m.id === missionId);
+    if (!target) return;
+    const now = getEventTimestampMs();
+    const updated = addWaveQuestionNote(
+      target,
+      waveId,
+      text,
+      `qmn_${now.toString(36)}_${getRandomIdSuffix()}`,
+      now
+    );
+    if (updated === target) return;
+    commitQuestionMissions(current.map((m) => (m.id === missionId ? updated : m)));
+    syncQuestionMissionDoc(updated, false);
+  };
+
+  const handleCycleQuestionWaveNote = (missionId: string, waveId: string, noteId: string) => {
+    const current = questionMissionsRef.current;
+    const target = current.find((m) => m.id === missionId);
+    if (!target) return;
+    const wasDone = isMissionCompleted(target);
+    const res = cycleWaveQuestionNoteStatus(target, waveId, noteId, getEventTimestampMs(), true);
+    if (!res.changed) return;
+    commitQuestionMissions(current.map((m) => (m.id === missionId ? res.mission : m)));
+    syncQuestionMissionDoc(res.mission, false);
+    notifyQuestionMissionCompleted(wasDone, res.completedMission, res.mission.title);
+  };
+
+  const handleRemoveQuestionWaveNote = (missionId: string, waveId: string, noteId: string) => {
+    const current = questionMissionsRef.current;
+    const target = current.find((m) => m.id === missionId);
+    if (!target) return;
+    const updated = removeWaveQuestionNote(target, waveId, noteId, getEventTimestampMs());
+    if (updated === target) return;
+    commitQuestionMissions(current.map((m) => (m.id === missionId ? updated : m)));
+    syncQuestionMissionDoc(updated, false);
+  };
+
+  const handleSaveQuestionTemplate = (name: string, items: QuestionMissionTemplateItem[]) => {
+    const currentTemplates = questionTemplatesRef.current;
+    if (currentTemplates.length >= QUESTION_MISSION_LIMITS.MAX_TEMPLATES) {
+      showToast(`Maximum of ${QUESTION_MISSION_LIMITS.MAX_TEMPLATES} templates reached.`);
+      return;
+    }
+    const now = getEventTimestampMs();
+    const id = `qmt_${now}_${getRandomIdSuffix()}`;
+    const created = sanitizeQuestionTemplate(
+      { id, name, missions: items, createdAtMs: now, updatedAtMs: now },
+      id,
+      now
+    );
+    if (!created) return;
+    const nextTemplates = [created, ...currentTemplates];
+    questionTemplatesRef.current = nextTemplates;
+    setQuestionTemplates(nextTemplates);
+    saveLocalQuestionTemplates(nextTemplates);
+    if (canCloudSync && user) {
+      void saveQuestionTemplateToCloud(user.uid, created, false)
+        .then(() => clearLocalQuestionTemplatesCopy())
+        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+    }
+    showToast(`Saved template "${created.name}".`);
+    return created;
+  };
+
+  const handleApplyQuestionTemplate = (template: {
+    id?: string;
+    name: string;
+    missions: ReadonlyArray<QuestionMissionTemplateItem>;
+  }) => {
+    const current = questionMissionsRef.current;
+    const headroom = QUESTION_MISSION_LIMITS.MAX_MISSIONS - current.length;
+    if (headroom <= 0) {
+      showToast(`Maximum of ${QUESTION_MISSION_LIMITS.MAX_MISSIONS} question missions reached.`);
+      return;
+    }
+    const now = getEventTimestampMs();
+    const created = applyQuestionMissionTemplate(
+      template,
+      dailyState.dateKey,
+      now,
+      (idx) => `qm_${now}_${idx + 1}_${getRandomIdSuffix()}`
+    ).slice(0, headroom);
+    if (created.length === 0) return;
+    commitQuestionMissions([...current, ...created]);
+    if (canCloudSync && user) {
+      void Promise.all(created.map((m) => saveQuestionMissionToCloud(user.uid, m, false)))
+        .then(() => clearLocalQuestionMissionsCopy())
+        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+    }
+    showToast(
+      `Loaded ${created.length} ${created.length === 1 ? 'mission' : 'missions'} from "${template.name}".`
+    );
+  };
+
+  const handleDeleteQuestionTemplate = (templateId: string) => {
+    const nextTemplates = questionTemplatesRef.current.filter((t) => t.id !== templateId);
+    questionTemplatesRef.current = nextTemplates;
+    setQuestionTemplates(nextTemplates);
+    saveLocalQuestionTemplates(nextTemplates);
+    if (canCloudSync && user) {
+      void deleteQuestionTemplateFromCloud(user.uid, templateId)
+        .then(() => clearLocalQuestionTemplatesCopy())
+        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+    }
+  };
+
+  const handleUseStarterQuestionTemplate = (
+    starter: StarterQuestionTemplateSuggestion,
+    alsoSave: boolean
+  ) => {
+    if (alsoSave) {
+      const saved = handleSaveQuestionTemplate(starter.name, starter.missions);
+      if (saved) {
+        handleApplyQuestionTemplate(saved);
+        return;
+      }
+    }
+    handleApplyQuestionTemplate({ name: starter.name, missions: starter.missions });
+  };
+
   const firstName = user?.displayName?.split(' ')[0];
   const greetingText = hydrated
     ? `${getTimeGreeting()}${firstName ? `, ${firstName}` : ''}`
@@ -4023,6 +4428,8 @@ function MizanWorkspace() {
       ? 'Study Backlog'
       : activeTab === 'focus'
       ? 'Focus Stopwatch'
+      : activeTab === 'questions'
+      ? 'Question Missions'
       : activeTab === 'mistakes'
       ? 'Daily Mistakes Review'
       : activeTab === 'prayers'
@@ -4048,6 +4455,8 @@ function MizanWorkspace() {
       ? 'Keep unfinished lessons and worksheets organized by subject and add them cleanly into your Study Plan.'
       : activeTab === 'focus'
       ? 'Circular study stopwatch linked live to your active subject, task steps, Focused time, and Elapsed time.'
+      : activeTab === 'questions'
+      ? 'Keep a simple checklist of questions to send, check them off anytime in any order, and reuse daily templates.'
       : activeTab === 'mistakes'
       ? 'Capture end-of-day mistakes by category block, record lessons learned, and track what you will never repeat.'
       : activeTab === 'prayers'
@@ -4285,6 +4694,17 @@ function MizanWorkspace() {
                         onViewSchedule={() => setActiveTab('prayers')}
                       />
 
+                      <DashboardQuestionsCard
+                        missions={questionMissions}
+                        templates={questionTemplates}
+                        todayDateKey={dailyState.dateKey}
+                        onOpenQuestionsTab={() => setActiveTab('questions')}
+                        onToggleMissionDone={handleToggleQuestionMissionDone}
+                        onToggleWaveDone={handleToggleQuestionWaveDone}
+                        onToggleWaveWaiting={handleToggleQuestionWaveWaiting}
+                        onApplyTemplate={handleApplyQuestionTemplate}
+                      />
+
                       <ProgressChart
                         records={records}
                         todayState={dailyState}
@@ -4471,6 +4891,33 @@ function MizanWorkspace() {
                   stopwatchLogs={stopwatchLogs}
                   onDeleteStopwatchLog={handleDeleteStopwatchLog}
                   onClearStopwatchLogs={handleClearStopwatchLogs}
+                />
+              )}
+
+              {activeTab === 'questions' && (
+                <QuestionMissionsView
+                  missions={questionMissions}
+                  templates={questionTemplates}
+                  todayDateKey={dailyState.dateKey}
+                  availableSubjects={availableQuestionSubjects}
+                  onCreateMission={handleCreateQuestionMission}
+                  onDeleteMission={handleDeleteQuestionMission}
+                  onClearCompleted={handleClearCompletedQuestionMissions}
+                  onToggleMissionDone={handleToggleQuestionMissionDone}
+                  onToggleWaveDone={handleToggleQuestionWaveDone}
+                  onToggleWaveWaiting={handleToggleQuestionWaveWaiting}
+                  onToggleQuestionSlot={handleToggleQuestionSlot}
+                  onAdvanceAnswered={handleAdvanceQuestionAnswered}
+                  onUpdateWaveTarget={handleUpdateQuestionWaveTarget}
+                  onAddWaveToMission={handleAddWaveToQuestionMission}
+                  onRemoveWaveFromMission={handleRemoveWaveFromQuestionMission}
+                  onAddWaveNote={handleAddQuestionWaveNote}
+                  onCycleWaveNote={handleCycleQuestionWaveNote}
+                  onRemoveWaveNote={handleRemoveQuestionWaveNote}
+                  onSaveTemplate={handleSaveQuestionTemplate}
+                  onApplyTemplate={handleApplyQuestionTemplate}
+                  onDeleteTemplate={handleDeleteQuestionTemplate}
+                  onUseStarterTemplate={handleUseStarterQuestionTemplate}
                 />
               )}
 
