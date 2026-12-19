@@ -39,6 +39,7 @@ import {
   type StudyTask,
 } from '@/lib/daily-tracker';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+import { DoctorDoomStopwatchFX } from './DoctorDoomEffects';
 import { StopwatchHistorySection } from './StopwatchHistorySection';
 import { getSubjectIcon } from './subject-icons';
 
@@ -831,7 +832,16 @@ export function FocusStopwatchView({
         </div>
 
         {/* Circular Stopwatch Dial */}
-        <div className="relative mt-6 w-[292px] h-[292px] sm:w-[356px] sm:h-[356px] flex items-center justify-center select-none">
+        <div className="doom-dial-shell relative mt-6 w-[292px] h-[292px] sm:w-[356px] sm:h-[356px] flex items-center justify-center select-none">
+          <DoctorDoomStopwatchFX
+            isRunning={isRunning}
+            isPaused={isPaused}
+            isFinished={isFinished}
+            isSavedStopped={isSavedStopped}
+            focusedRatio={focusedRatio}
+            secondSweepAngle={secondSweepAngle}
+            splitCount={currentTask.focusSplits?.length ?? 0}
+          />
           <svg
             viewBox="0 0 360 360"
             className="w-full h-full"
@@ -961,7 +971,7 @@ export function FocusStopwatchView({
             </span>
             <span
               data-testid="stopwatch-focused-clock"
-              className={`mt-1 font-mono ${focusedClockSizeClass} font-bold tracking-tight ${focusedTextClass} tabular-nums leading-none`}
+              className={`doom-clock-text mt-1 font-mono ${focusedClockSizeClass} font-bold tracking-tight ${focusedTextClass} tabular-nums leading-none`}
             >
               {formatLiveTimerClock(timing.focusedSec)}
             </span>

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Moon, Palette, RotateCcw, Sun, Type } from 'lucide-react';
+import { Check, Moon, Palette, RotateCcw, Sun, Type, Zap } from 'lucide-react';
 import {
   DARK_THEME_CATEGORY_ORDER,
   DEFAULT_FONT_SCALE,
@@ -176,7 +176,11 @@ function ThemeSwatchPreview({
       aria-hidden="true"
       style={{
         backgroundColor: theme.preview.canvas,
-        borderColor: theme.preview.border,
+        borderColor: theme.id === 'doctor-doom' ? '#B0914F' : theme.preview.border,
+        boxShadow:
+          theme.id === 'doctor-doom'
+            ? '0 0 10px rgba(40, 199, 111, 0.16), inset 0 0 0 1px rgba(176, 145, 79, 0.22)'
+            : undefined,
       }}
       className={`${
         compact ? 'w-9 h-9 p-1' : 'w-12 h-11 p-1.5'
@@ -494,6 +498,8 @@ export function ThemePickerPopover() {
                   : undefined
               }
               className={`group flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors ${
+                theme.id === 'doctor-doom' && active ? 'doom-theme-card-glow ' : ''
+              }${
                 active
                   ? 'bg-violet-500/10 ring-1 ring-inset ring-violet-500/50'
                   : 'border-slate-200 dark:border-[#1E243B] hover:border-violet-500/40 bg-slate-50/70 dark:bg-[#12172B]'
@@ -501,12 +507,17 @@ export function ThemePickerPopover() {
             >
               <ThemeSwatchPreview theme={theme} compact />
               <span className="min-w-0 flex-1">
-                <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight">
-                  {theme.name}
+                <span className="flex items-center gap-1 text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight">
+                  <span>{theme.name}</span>
+                  {theme.id === 'doctor-doom' && (
+                    <Zap className="w-3 h-3 text-[#28C76F] shrink-0" aria-hidden="true" />
+                  )}
                 </span>
                 <span className="mt-0.5 block text-[10px] text-slate-500 dark:text-slate-400">
                   {theme.id === DEFAULT_SURFACE
                     ? 'Dark · Default'
+                    : theme.id === 'doctor-doom'
+                    ? 'Dark · Live FX'
                     : theme.mode === 'dark'
                     ? 'Dark'
                     : 'Light'}
@@ -635,6 +646,8 @@ export function ThemeStudioPanel() {
                   : undefined
               }
               className={`p-3 rounded-xl border text-left transition-colors flex items-start gap-3 ${
+                theme.id === 'doctor-doom' && active ? 'doom-theme-card-glow ' : ''
+              }${
                 active
                   ? 'bg-violet-500/10 ring-1 ring-inset ring-violet-500/50'
                   : 'border-slate-200 dark:border-[#242B45] bg-slate-50/70 dark:bg-[#12172B] hover:border-violet-500/40'
@@ -643,13 +656,21 @@ export function ThemeStudioPanel() {
               <ThemeSwatchPreview theme={theme} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-900 dark:text-white leading-tight truncate">
-                    {theme.name}
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white leading-tight truncate">
+                    <span>{theme.name}</span>
+                    {theme.id === 'doctor-doom' && (
+                      <Zap className="w-3.5 h-3.5 text-[#28C76F] shrink-0" aria-hidden="true" />
+                    )}
                   </span>
                   <span className="flex items-center gap-1.5 shrink-0">
                     {theme.id === DEFAULT_SURFACE && (
                       <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
                         Default
+                      </span>
+                    )}
+                    {theme.id === 'doctor-doom' && !active && (
+                      <span className="text-[10px] font-semibold text-[#C4A55A]">
+                        Animated
                       </span>
                     )}
                     {active && (

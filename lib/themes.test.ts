@@ -16,6 +16,19 @@ import {
   SURFACE_THEMES,
   toggleModeSurface,
 } from './themes.ts';
+import {
+  computeBezelReflectionAngle,
+  computeCloudIllumination,
+  computeLeaderReveal,
+  computeLightningAlpha,
+  computeTremorOffset,
+  DOCTOR_DOOM_THEME_ID,
+  fbm2D,
+  generateChronometerTicks,
+  generateGearTeeth,
+  generateLightningBolt,
+  isDoctorDoomSurface,
+} from './doctor-doom-fx.ts';
 
 function relativeLuminance(hex: string): number {
   const clean = hex.replace('#', '');
@@ -33,9 +46,9 @@ function contrastRatio(hexA: string, hexB: string): number {
   return (bright + 0.05) / (dark + 0.05);
 }
 
-test('SURFACE_THEMES provides all 63 curated color themes (50 dark, 13 light) with Obsidian Blue default', () => {
-  assert.equal(SURFACE_THEMES.length, 63);
-  assert.equal(DARK_SURFACE_IDS.length, 50);
+test('SURFACE_THEMES provides all 64 curated color themes (51 dark, 13 light) with Obsidian Blue default', () => {
+  assert.equal(SURFACE_THEMES.length, 64);
+  assert.equal(DARK_SURFACE_IDS.length, 51);
   assert.equal(LIGHT_SURFACE_IDS.length, 13);
   assert.equal(DEFAULT_SURFACE, 'obsidian-blue');
   assert.equal(DEFAULT_DARK_SURFACE, 'obsidian-blue');
@@ -82,6 +95,7 @@ test('SURFACE_THEMES provides all 63 curated color themes (50 dark, 13 light) wi
     'antique-bronze': { canvas: '#0D0906', card: '#17110C', accent: '#C78D52' },
     'imperial-jade': { canvas: '#060D0A', card: '#0C1914', accent: '#059669' },
     'astral-lilac': { canvas: '#0A0810', card: '#13101C', accent: '#B794F4' },
+    'doctor-doom': { canvas: '#050706', card: '#0C100E', accent: '#28C76F' },
     'cloud-white': { canvas: '#F5F7FB', card: '#FFFFFF', accent: '#2563EB' },
     'warm-paper': { canvas: '#F5F0E6', card: '#FFF9EF', accent: '#9A6A3A' },
     'porcelain-blue': { canvas: '#F0F5FC', card: '#FFFFFF', accent: '#477DBB' },
@@ -219,4 +233,84 @@ test('Typography preference normalizers validate scale and weight cleanly', () =
     scale: 'default',
     weight: 'default',
   });
+});
+
+test('Doctor Doom lightning generator produces valid branching bolts and flicker envelope', () => {
+  assert.equal(isDoctorDoomSurface(DOCTOR_DOOM_THEME_ID), true);
+  assert.equal(isDoctorDoomSurface('obsidian-blue'), false);
+  assert.equal(isDoctorDoomSurface(null), false);
+
+  let seed = 42;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const segments = generateLightningBolt(10, 20, 210, 180, {
+    generations: 4,
+    branchChance: 0.9,
+    baseWidth: 2.2,
+    rng,
+  });
+  assert.ok(segments.length >= 2, 'should emit main bolt and at least one branch');
+  const main = segments[0];
+  assert.equal(main.isBranch, false);
+  assert.equal(main.points[0].x, 10);
+  assert.equal(main.points[0].y, 20);
+  assert.equal(main.points[main.points.length - 1].x, 210);
+  assert.equal(main.points[main.points.length - 1].y, 180);
+  for (const seg of segments) {
+    assert.ok(seg.points.length >= 2);
+    for (const pt of seg.points) {
+      assert.ok(Number.isFinite(pt.x) && Number.isFinite(pt.y));
+    }
+  }
+
+  // Stepped-leader reveal climbs monotonically and locks at 1.0
+  assert.equal(computeLeaderReveal(0, 0.1), 0);
+  assert.ok(computeLeaderReveal(0.05, 0.1) > 0 && computeLeaderReveal(0.05, 0.1) < 1);
+  assert.equal(computeLeaderReveal(0.1, 0.1), 1);
+  assert.equal(computeLeaderReveal(0.8, 0.1), 1);
+
+  // Flicker & cloud scatter stay bounded within [0, 1] and fade to exact 0
+  for (const t of [-0.1, 0, 0.05, 0.1, 0.18, 0.27, 0.5, 0.85, 1, 1.2]) {
+    const a = computeLightningAlpha(t);
+    assert.ok(a >= 0 && a <= 1, `alpha ${a} out of range for t=${t}`);
+    const c = computeCloudIllumination(t);
+    assert.ok(c >= 0 && c <= 1, `cloud scatter ${c} out of range for t=${t}`);
+  }
+  assert.equal(computeLightningAlpha(0), 0);
+  assert.equal(computeLightningAlpha(1), 0);
+  assert.ok(computeLightningAlpha(0.06) > 0.9);
+  assert.ok(computeLightningAlpha(0.28) > computeLightningAlpha(0.21));
+  assert.equal(computeCloudIllumination(0), 0);
+  assert.equal(computeCloudIllumination(1), 0);
+
+  // FBM storm noise stays deterministic and bounded in [0, 1]
+  const n1 = fbm2D(1.3, 2.7, 4, 2027);
+  const n2 = fbm2D(1.3, 2.7, 4, 2027);
+  assert.equal(n1, n2);
+  assert.ok(n1 >= 0 && n1 <= 1);
+
+  // Damped tremor decays smoothly to exact origin
+  assert.deepEqual(computeTremorOffset(0, 0.25, 2), { x: 0, y: 0 });
+  assert.deepEqual(computeTremorOffset(0.25, 0.25, 2), { x: 0, y: 0 });
+  const mid = computeTremorOffset(0.05, 0.25, 2);
+  assert.ok(Math.hypot(mid.x, mid.y) > 0 && Math.hypot(mid.x, mid.y) <= 2.5);
+
+  // Multi-tier branching carries depth metadata
+  assert.ok(segments.some((s) => s.depth === 0));
+  assert.ok(segments.some((s) => s.depth === 1));
+
+  // Chronometer engraved graduations, gear teeth, and bezel specular angle
+  const ticks = generateChronometerTicks(120);
+  assert.equal(ticks.length, 120);
+  assert.equal(ticks.filter((t) => t.isCardinal).length, 4);
+  assert.equal(ticks.filter((t) => t.isMajor).length, 8);
+
+  const teeth = generateGearTeeth(72, 195, 199);
+  assert.equal(teeth.length, 72);
+  assert.ok(teeth[0].outerR > teeth[0].innerR);
+
+  assert.equal(computeBezelReflectionAngle(100, 100, 100, 100, 1.25), 1.25);
+  assert.ok(Math.abs(computeBezelReflectionAngle(200, 100, 100, 100, 1.25)) < 1e-6);
 });

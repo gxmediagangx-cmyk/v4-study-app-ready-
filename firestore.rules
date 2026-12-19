@@ -236,7 +236,7 @@ service cloud.firestore {
           'slate-ivory', 'charcoal-sage', 'cocoa-linen', 'nord-dusk',
           'matcha-slate', 'mist-cobalt', 'plum-dusk', 'moss-stone',
           'sandstone-night', 'harbor-teal', 'alabaster-ink', 'oatmeal-serif',
-          'mist-eucalyptus', 'horizon-paper', 'chalk-lavender'
+          'mist-eucalyptus', 'horizon-paper', 'chalk-lavender', 'doctor-doom'
         ]
         && isValidNextFocusMap(data.nextFocus)
         && (!('backlogPrefs' in data) || isValidBacklogPrefsMap(data.backlogPrefs))

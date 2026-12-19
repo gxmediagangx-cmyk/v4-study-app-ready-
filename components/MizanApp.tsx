@@ -155,6 +155,7 @@ import {
   DeleteRunningTaskDialog,
   type PendingDeleteRunningTask,
 } from './DeleteRunningTaskDialog';
+import { DoctorDoomAmbientFX } from './DoctorDoomEffects';
 import { ErrorBoundary } from './ErrorBoundary';
 import { FocusStopwatchView } from './FocusStopwatchView';
 import { HabitsChecklist } from './HabitsChecklist';
@@ -3653,6 +3654,7 @@ function MizanWorkspace() {
 
   return (
     <div id="top" className="min-h-screen flex bg-[#F5F7FB] dark:bg-[#080D18] transition-colors">
+      <DoctorDoomAmbientFX />
       <SidebarNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}

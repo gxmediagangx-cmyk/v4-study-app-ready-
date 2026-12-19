@@ -291,6 +291,12 @@
     color: #f5f3ff;
   }
 
+  html.dark[data-surface="doctor-doom"],
+  html.dark[data-surface="doctor-doom"] body {
+    background-color: #050908;
+    color: #eefdf4;
+  }
+
   html:not(.dark)[data-surface="porcelain-blue"],
   html:not(.dark)[data-surface="porcelain-blue"] body {
     background-color: #f0f5fc;
@@ -2336,6 +2342,239 @@ html:not(.dark)[data-surface="chalk-lavender"] {
   --color-indigo-500: #655299;
   --color-indigo-600: #554485;
   --color-indigo-700: #45366e;
+}
+
+/* 64. Doctor Doom — Sovereign Citadel (Forged Iron, FBM Storm & Antique Brass) */
+html.dark[data-surface="doctor-doom"] {
+  --ruvo-canvas: #050706;
+  --ruvo-chrome: #080b0a;
+  --ruvo-card: #0c100e;
+  --ruvo-inner: #111714;
+  --ruvo-elevated: #171f1b;
+  --ruvo-border-subtle: #1e2723;
+  --ruvo-border: #2d3a34;
+  --ruvo-accent: #28c76f;
+  --ruvo-accent-hover: #48d888;
+  --ruvo-accent-pressed: #1ea65a;
+  --ruvo-on-accent: #041009;
+
+  --color-violet-50: #ecf7f1;
+  --color-violet-100: #d1eede;
+  --color-violet-200: #a2ddb9;
+  --color-violet-300: #6fcf9a;
+  --color-violet-400: #3ec87c;
+  --color-violet-500: #28c76f;
+  --color-violet-600: #28c76f;
+  --color-violet-700: #1ea65a;
+  --color-violet-800: #147440;
+  --color-violet-900: #0c4427;
+  --color-violet-950: #041009;
+  --color-indigo-400: #6fcf9a;
+  --color-indigo-500: #28c76f;
+  --color-indigo-600: #1ea65a;
+  --color-indigo-700: #147440;
+
+  --doom-brass: #b0914f;
+  --doom-steel: #8a9b93;
+}
+
+@keyframes doom-intro-fade {
+  0% { opacity: 0; background-color: rgba(2, 4, 3, 0); }
+  14% { opacity: 1; background-color: rgba(2, 4, 3, 0.56); }
+  58% { opacity: 1; background-color: rgba(2, 4, 3, 0.24); }
+  100% { opacity: 0; background-color: rgba(2, 4, 3, 0); }
+}
+
+@keyframes doom-visor-slash {
+  0% { transform: translateX(-115%) skewX(-18deg); opacity: 0; }
+  18% { opacity: 0.9; }
+  52% { transform: translateX(115%) skewX(-18deg); opacity: 0.35; }
+  100% { transform: translateX(140%) skewX(-18deg); opacity: 0; }
+}
+
+@keyframes doom-wordmark-rise {
+  0% { opacity: 0; transform: translateY(8px) scale(0.96); letter-spacing: 1.05em; filter: blur(4px); }
+  22% { opacity: 0.96; transform: translateY(0) scale(1); letter-spacing: 0.78em; filter: blur(0px); }
+  72% { opacity: 0.88; transform: translateY(0) scale(1); letter-spacing: 0.74em; filter: blur(0px); }
+  100% { opacity: 0; transform: translateY(-4px) scale(1.02); letter-spacing: 0.82em; filter: blur(2px); }
+}
+
+.doom-intro-overlay {
+  animation: doom-intro-fade 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.doom-intro-slash {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 42%,
+    rgba(220, 236, 228, 0.14) 48%,
+    rgba(158, 245, 196, 0.34) 50%,
+    rgba(220, 236, 228, 0.14) 52%,
+    transparent 58%,
+    transparent 100%
+  );
+  animation: doom-visor-slash 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.doom-intro-wordmark {
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.95), 0 0 22px rgba(40, 199, 111, 0.22);
+  animation: doom-wordmark-rise 2.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doom-intro-overlay,
+  .doom-intro-slash,
+  .doom-intro-wordmark {
+    animation: none !important;
+  }
+}
+
+html.dark[data-surface="doctor-doom"] #top {
+  position: relative;
+  background-color: #050706;
+  background-image:
+    radial-gradient(ellipse 75% 44% at 74% -6%, rgba(28, 78, 54, 0.24), transparent 64%),
+    radial-gradient(ellipse 56% 42% at 12% 104%, rgba(16, 48, 34, 0.22), transparent 62%),
+    radial-gradient(circle at 50% 34%, rgba(176, 145, 79, 0.03), transparent 58%),
+    repeating-linear-gradient(
+      128deg,
+      rgba(170, 186, 178, 0.016) 0px,
+      rgba(170, 186, 178, 0.016) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 0);
+  background-size: auto, auto, auto, auto, 4px 4px;
+  background-attachment: fixed;
+}
+
+html.dark[data-surface="doctor-doom"] #top {
+  isolation: isolate;
+}
+
+html.dark[data-surface="doctor-doom"] #top > aside,
+html.dark[data-surface="doctor-doom"] #top main {
+  position: relative;
+  z-index: 10;
+}
+
+html.dark[data-surface="doctor-doom"] main :is(.rounded-2xl, .rounded-xl).border {
+  background-image: linear-gradient(
+    168deg,
+    rgba(190, 206, 198, 0.04) 0%,
+    rgba(12, 16, 14, 0) 32%,
+    rgba(4, 6, 5, 0.22) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(206, 218, 212, 0.09),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.48),
+    0 14px 36px rgba(0, 0, 0, 0.58);
+  transition: border-color 240ms ease, box-shadow 240ms ease;
+}
+
+html.dark[data-surface="doctor-doom"] main :is(.rounded-2xl).border:hover {
+  border-color: rgba(138, 155, 147, 0.44);
+  box-shadow:
+    inset 0 1px 0 rgba(214, 228, 220, 0.16),
+    0 18px 42px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(40, 199, 111, 0.12);
+}
+
+html.dark[data-surface="doctor-doom"] aside {
+  border-color: rgba(176, 145, 79, 0.16);
+  background-image: linear-gradient(
+    180deg,
+    rgba(18, 24, 22, 0.94) 0%,
+    rgba(7, 10, 9, 0.98) 100%
+  );
+  box-shadow: 6px 0 36px rgba(0, 0, 0, 0.64);
+}
+
+html.dark[data-surface="doctor-doom"] header {
+  border-color: rgba(176, 145, 79, 0.14);
+  background-image: linear-gradient(
+    90deg,
+    rgba(138, 155, 147, 0.04) 0%,
+    transparent 45%,
+    rgba(176, 145, 79, 0.035) 100%
+  );
+}
+
+html.dark[data-surface="doctor-doom"] .bg-violet-600.text-white {
+  background-image: linear-gradient(180deg, #32d37a 0%, #24b665 55%, #1b9451 100%);
+  color: #041009;
+  border: 1px solid rgba(158, 245, 196, 0.3);
+  box-shadow:
+    inset 0 1px 0 rgba(244, 255, 248, 0.4),
+    0 4px 16px rgba(0, 0, 0, 0.52),
+    0 0 14px rgba(40, 199, 111, 0.15);
+  transition: box-shadow 180ms ease, filter 180ms ease, border-color 180ms ease;
+}
+
+html.dark[data-surface="doctor-doom"] .bg-violet-600.text-white:hover:not(:disabled) {
+  filter: brightness(1.06);
+  border-color: rgba(158, 245, 196, 0.5);
+  box-shadow:
+    inset 0 1px 0 rgba(244, 255, 248, 0.54),
+    0 6px 20px rgba(0, 0, 0, 0.56),
+    0 0 18px rgba(40, 199, 111, 0.24);
+}
+
+html.dark[data-surface="doctor-doom"] ::selection {
+  background-color: rgba(40, 199, 111, 0.28);
+  color: #f4fff8;
+}
+
+html.dark[data-surface="doctor-doom"] ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+html.dark[data-surface="doctor-doom"] ::-webkit-scrollbar-track {
+  background: #060908;
+}
+
+html.dark[data-surface="doctor-doom"] ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #25302b, #384a42);
+  border-radius: 9999px;
+  border: 2px solid #060908;
+}
+
+html.dark[data-surface="doctor-doom"] ::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #2f3e38, #28c76f88);
+}
+
+html.dark[data-surface="doctor-doom"] .doom-dial-shell {
+  margin-top: 2.25rem;
+  margin-bottom: 1rem;
+  filter: drop-shadow(0 22px 42px rgba(0, 0, 0, 0.78));
+}
+
+html.dark[data-surface="doctor-doom"] .doom-clock-text {
+  color: #eef5f0;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85), 0 0 12px rgba(40, 199, 111, 0.16);
+}
+
+html.dark[data-surface="doctor-doom"] h1 {
+  letter-spacing: -0.015em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+
+html.dark[data-surface="doctor-doom"] .doom-theme-card-glow {
+  border-color: rgba(176, 145, 79, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(216, 190, 122, 0.22),
+    0 8px 22px rgba(0, 0, 0, 0.55);
+}
+
+html.dark[data-surface="doctor-doom"] main [data-testid="stopwatch-task-goal"] {
+  border-color: rgba(176, 145, 79, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(206, 218, 212, 0.08),
+    0 8px 24px rgba(0, 0, 0, 0.48);
 }
 
 /* ==========================================================================

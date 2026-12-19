@@ -65,6 +65,7 @@ export type SurfaceThemeId =
   | 'antique-bronze'
   | 'imperial-jade'
   | 'astral-lilac'
+  | 'doctor-doom'
   // Light (13 total: 8 existing + 5 eye-comfort matte paper)
   | 'cloud-white'
   | 'warm-paper'
@@ -947,6 +948,25 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
       text: '#F5F3FF',
       accent: '#B794F4',
       onAccent: '#0A0810',
+    },
+  },
+  {
+    id: 'doctor-doom',
+    name: 'Doctor Doom',
+    mode: 'dark',
+    category: 'royale-cosmic',
+    description: 'Forged Latverian iron, FBM storm clouds, stepped lightning & titanium chronometer',
+    preview: {
+      canvas: '#050706',
+      chrome: '#080B0A',
+      card: '#0C100E',
+      inner: '#111714',
+      elevated: '#171F1B',
+      borderSubtle: '#1E2723',
+      border: '#2D3A34',
+      text: '#E9EFEA',
+      accent: '#28C76F',
+      onAccent: '#041009',
     },
   },
 
