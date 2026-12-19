@@ -771,7 +771,16 @@ function MizanWorkspace() {
       if (nextActual !== undefined) next.actualMinutes = nextActual;
       else delete next.actualMinutes;
       if (deltaMinutes !== 0 && next.timerStartedAt !== undefined) {
-        const synced = adjustTaskFocusForManualMinutesDelta(next, deltaMinutes, now);
+        const activeSubInfo = resolveCurrentStopwatchSubtask(
+          next,
+          preferredSubtaskByTask[id] ?? null
+        );
+        const synced = adjustTaskFocusForManualMinutesDelta(
+          next,
+          deltaMinutes,
+          now,
+          activeSubInfo.subtask?.id ?? null
+        );
         if (synced !== next) {
           next = synced;
           appliedToFocus = true;
@@ -1151,11 +1160,22 @@ function MizanWorkspace() {
 
   const handleChangePreferredSubtask = (taskId: string, subtaskId: string | null) => {
     const target = dailyState.studyTasks.find((t) => t.id === taskId);
+    const runningSubId =
+      target &&
+      target.timerStartedAt !== undefined &&
+      target.timerFinishedAt === undefined &&
+      target.focusResumedAt !== undefined
+        ? (target.subtasks ?? []).find((s) => !s.cancelled && s.focusResumedAt !== undefined)
+            ?.id ?? null
+        : null;
     const activeSubInfo = target
-      ? resolveCurrentStopwatchSubtask(target, preferredSubtaskByTask[taskId] ?? null)
+      ? resolveCurrentStopwatchSubtask(
+          target,
+          runningSubId ?? preferredSubtaskByTask[taskId] ?? null
+        )
       : { subtask: null, stepNumber: 0, totalActive: 0 };
     const prevSubtaskId =
-      preferredSubtaskByTask[taskId] ?? activeSubInfo.subtask?.id ?? null;
+      runningSubId ?? preferredSubtaskByTask[taskId] ?? activeSubInfo.subtask?.id ?? null;
 
     if (
       target &&
@@ -2085,9 +2105,18 @@ function MizanWorkspace() {
 
     const nextTasks = dailyState.studyTasks.map((t) => {
       if (t.id !== pending.taskId) return t;
+      const activeSubInfo = resolveCurrentStopwatchSubtask(
+        t,
+        preferredSubtaskByTask[t.id] ?? null
+      );
+      const activeSubId =
+        !options.addAsSubtask && activeSubInfo.subtask && !activeSubInfo.subtask.cancelled
+          ? activeSubInfo.subtask.id
+          : undefined;
       const res = recordStudyTaskFocusSplit(t, saveNow, {
         splitName: cleanName,
         addAsSubtask: options.addAsSubtask,
+        subtaskId: activeSubId,
         maxFocusedSec: pending.capturedFocusedSec,
       });
       loggedMin = res.loggedMinutes;
@@ -2405,7 +2434,12 @@ function MizanWorkspace() {
         }),
       };
       if (deltaMinutes !== 0 && nextTask.timerStartedAt !== undefined) {
-        const synced = adjustTaskFocusForManualMinutesDelta(nextTask, deltaMinutes, now);
+        const synced = adjustTaskFocusForManualMinutesDelta(
+          nextTask,
+          deltaMinutes,
+          now,
+          subtaskId
+        );
         if (synced !== nextTask) {
           nextTask = synced;
           appliedToFocus = true;

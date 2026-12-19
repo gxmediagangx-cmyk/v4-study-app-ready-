@@ -319,13 +319,21 @@ export function FocusStopwatchView({
     [tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession]
   );
 
+  const runningSubtaskId = useMemo(() => {
+    if (!currentTask || !currentTask.focusResumedAt || currentTask.timerFinishedAt) return null;
+    const runningSub = (currentTask.subtasks ?? []).find(
+      (s) => !s.cancelled && s.focusResumedAt !== undefined
+    );
+    return runningSub?.id ?? null;
+  }, [currentTask]);
+
   const currentSubtaskInfo = useMemo(
     () =>
       resolveCurrentStopwatchSubtask(
         currentTask,
-        currentTask ? preferredSubtaskByTask[currentTask.id] ?? null : null
+        runningSubtaskId ?? (currentTask ? preferredSubtaskByTask[currentTask.id] ?? null : null)
       ),
-    [currentTask, preferredSubtaskByTask]
+    [currentTask, runningSubtaskId, preferredSubtaskByTask]
   );
 
   if (!currentTask) {
@@ -452,6 +460,14 @@ export function FocusStopwatchView({
     ? subtaskBreakdown.items.find((item) => item.id === currentSub.id) ?? null
     : null;
   const activeSubFocusSec = activeSubBreakdown ? activeSubBreakdown.focusSec : currentSplitSec;
+  const activeSubProgressSec = activeSubBreakdown
+    ? activeSubBreakdown.progressSec
+    : activeSubFocusSec;
+  const taskGoalProgressSec =
+    activeSubtasks.length > 0
+      ? Math.max(timing.focusedSec, subtaskBreakdown.totalProgressSec)
+      : timing.focusedSec;
+  const isOverTaskGoal = Boolean(plannedSec && taskGoalProgressSec > plannedSec);
   const subtaskPlannedMinutes =
     currentSub?.plannedMinutes && currentSub.plannedMinutes > 0
       ? currentSub.plannedMinutes
@@ -459,10 +475,12 @@ export function FocusStopwatchView({
   const subtaskPlannedSec = subtaskPlannedMinutes
     ? Math.round(subtaskPlannedMinutes * 60)
     : null;
-  const taskGoalPct = plannedSec ? Math.min(100, Math.round((timing.focusedSec / plannedSec) * 100)) : 0;
-  const isStepOverTarget = Boolean(subtaskPlannedSec && activeSubFocusSec > subtaskPlannedSec);
+  const taskGoalPct = plannedSec
+    ? Math.min(100, Math.round((taskGoalProgressSec / plannedSec) * 100))
+    : 0;
+  const isStepOverTarget = Boolean(subtaskPlannedSec && activeSubProgressSec > subtaskPlannedSec);
   const stepGoalPct = subtaskPlannedSec
-    ? Math.min(100, Math.round((activeSubFocusSec / subtaskPlannedSec) * 100))
+    ? Math.min(100, Math.round((activeSubProgressSec / subtaskPlannedSec) * 100))
     : 0;
   const showStepGoalCard = Boolean(subtaskPlannedSec || currentSub);
 
@@ -1050,7 +1068,7 @@ export function FocusStopwatchView({
                       : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
                   }`}
                 >
-                  {isOverTarget ? 'OVER' : `${taskGoalPct}%`}
+                  {isOverTaskGoal ? 'OVER' : `${taskGoalPct}%`}
                 </span>
               ) : (
                 <span className="font-mono text-[10px] font-medium text-slate-500 dark:text-slate-400">
@@ -1061,15 +1079,15 @@ export function FocusStopwatchView({
 
             <p
               className={`mt-1.5 font-mono text-sm sm:text-base font-bold tabular-nums leading-tight ${
-                isOverTarget
+                isOverTaskGoal
                   ? 'text-amber-700 dark:text-amber-300'
                   : 'text-slate-900 dark:text-white'
               }`}
             >
               {plannedSec
-                ? timing.focusedSec <= plannedSec
-                  ? `${formatSavedStudyDuration(Math.max(0, plannedSec - timing.focusedSec))} left`
-                  : `+${formatSavedStudyDuration(timing.focusedSec - plannedSec)} over`
+                ? taskGoalProgressSec <= plannedSec
+                  ? `${formatSavedStudyDuration(Math.max(0, plannedSec - taskGoalProgressSec))} left`
+                  : `+${formatSavedStudyDuration(taskGoalProgressSec - plannedSec)} over`
                 : focusedHoursCompleted > 0
                 ? `Hour ${focusedHoursCompleted + 1}`
                 : 'Unlimited'}
@@ -1079,7 +1097,7 @@ export function FocusStopwatchView({
               <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-[width] duration-300 ${
-                    isOverTarget || isPaused ? 'bg-amber-500' : 'bg-emerald-500'
+                    isOverTaskGoal || isPaused ? 'bg-amber-500' : 'bg-emerald-500'
                   }`}
                   style={{ width: `${taskGoalPct}%` }}
                 />
@@ -1088,7 +1106,9 @@ export function FocusStopwatchView({
 
             <p className="mt-1.5 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
               {plannedSec
-                ? `${formatLiveTimerClock(timing.focusedSec)} of ${resolvedDur.plannedMinutes}m`
+                ? taskGoalProgressSec > timing.focusedSec
+                  ? `${formatLiveTimerClock(taskGoalProgressSec)} of ${resolvedDur.plannedMinutes}m (${formatLiveTimerClock(timing.focusedSec)} watch)`
+                  : `${formatLiveTimerClock(timing.focusedSec)} of ${resolvedDur.plannedMinutes}m`
                 : `${formatLiveTimerClock(timing.focusedSec)} focused`}
             </p>
           </div>
@@ -1141,11 +1161,11 @@ export function FocusStopwatchView({
                 }`}
               >
                 {subtaskPlannedSec
-                  ? activeSubFocusSec <= subtaskPlannedSec
+                  ? activeSubProgressSec <= subtaskPlannedSec
                     ? `${formatSavedStudyDuration(
-                        Math.max(0, subtaskPlannedSec - activeSubFocusSec)
+                        Math.max(0, subtaskPlannedSec - activeSubProgressSec)
                       )} left`
-                    : `+${formatSavedStudyDuration(activeSubFocusSec - subtaskPlannedSec)} over`
+                    : `+${formatSavedStudyDuration(activeSubProgressSec - subtaskPlannedSec)} over`
                   : formatLiveTimerClock(activeSubFocusSec)}
               </p>
 
@@ -1162,7 +1182,9 @@ export function FocusStopwatchView({
 
               <p className="mt-1.5 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
                 {subtaskPlannedSec
-                  ? `${formatLiveTimerClock(activeSubFocusSec)} of ${subtaskPlannedMinutes}m`
+                  ? activeSubProgressSec > activeSubFocusSec
+                    ? `${formatLiveTimerClock(activeSubProgressSec)} of ${subtaskPlannedMinutes}m (${formatLiveTimerClock(activeSubFocusSec)} watch)`
+                    : `${formatLiveTimerClock(activeSubFocusSec)} of ${subtaskPlannedMinutes}m`
                   : currentSub
                   ? `${formatLiveTimerClock(activeSubFocusSec)} on this step`
                   : 'No step goal set'}
@@ -1761,8 +1783,11 @@ export function FocusStopwatchView({
                   <span className="text-slate-600 dark:text-slate-300">
                     Total so far:{' '}
                     <strong className="font-semibold text-slate-900 dark:text-white">
-                      {formatLiveTimerClock(subtaskBreakdown.totalFocusSec)}
+                      {formatLiveTimerClock(subtaskBreakdown.totalProgressSec)}
                     </strong>
+                    {subtaskBreakdown.totalProgressSec > subtaskBreakdown.totalFocusSec && (
+                      <span> ({formatLiveTimerClock(subtaskBreakdown.totalFocusSec)} watch)</span>
+                    )}
                     {subtaskBreakdown.totalPlannedSec !== null && (
                       <>
                         {' '}

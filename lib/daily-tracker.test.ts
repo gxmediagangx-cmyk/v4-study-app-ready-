@@ -3890,6 +3890,208 @@ test('independent per-subtask focus timers track each subtask separately and rol
   assert.equal(cleared.subtasks?.[2]?.focusResumedAt, undefined);
 });
 
+test('logged actualMinutes on unfinished subtasks sync into focus breakdown without double-counting', () => {
+  const t0 = 1_765_000_000_000;
+  // Exact screenshot scenario: Step 1 has 82.3m logged (4938s) on an 85m goal,
+  // while skewed legacy migration placed all 1:39:44 (5984s) on Step 3 (90m goal).
+  const skewedTask: StudyTask = {
+    id: 'task_complex',
+    title: 'complex numbers part 1',
+    subject: 'Math',
+    completed: false,
+    timerStartedAt: t0,
+    focusAccumulatedSec: 5984,
+    subtasks: [
+      { id: 's1', title: 'study elmoaser', completed: false, plannedMinutes: 85, actualMinutes: 82.3, focusAccumulatedSec: 0 },
+      { id: 's2', title: 'quick look', completed: false, plannedMinutes: 15 },
+      { id: 's3', title: 'solve homework', completed: false, plannedMinutes: 90, focusAccumulatedSec: 5984 },
+      { id: 's4', title: 'analyze mistakes', completed: false, plannedMinutes: 60 },
+    ],
+  };
+
+  // Breakdown immediately rebalances without touching total seconds (exact 5984s!)
+  const b = computeSubtaskFocusBreakdown(skewedTask, t0 + 10_000, 's1');
+  assert.equal(b.totalFocusSec, 5984);
+  assert.equal(computeStudyTaskTimings(skewedTask, t0 + 10_000).focusedSec, 5984);
+  const s1 = b.items.find((i) => i.id === 's1')!;
+  const s3 = b.items.find((i) => i.id === 's3')!;
+  assert.equal(s1.focusSec, 4938);
+  assert.equal(s1.remainingSec, 5100 - 4938); // 162s left (2.7m) instead of 1h 25m!
+  assert.equal(s1.overSec, 0);
+  assert.equal(s3.focusSec, 1046);
+  assert.equal(s3.remainingSec, 5400 - 1046); // no longer falsely +9m over!
+  assert.equal(s3.overSec, 0);
+  assert.equal(b.totalPlannedSec, 250 * 60);
+  assert.equal(b.remainingSec, 250 * 60 - 5984);
+
+  // Switching persists the balanced clocks permanently while conserving total seconds
+  const persisted = switchStudyTaskSubtaskFocus(skewedTask, 's2', t0 + 20_000, 's1');
+  assert.equal(persisted.subtasks?.[0]?.focusAccumulatedSec, 4938);
+  assert.equal(persisted.subtasks?.[2]?.focusAccumulatedSec, 1046);
+  assert.equal(persisted.focusAccumulatedSec, 5984);
+
+  // Pure legacy task upgrade with logged actualMinutes on Step 1 credits Step 1 first
+  const legacyLogged: StudyTask = {
+    id: 'task_legacy_logged',
+    title: 'complex legacy',
+    subject: 'Math',
+    completed: false,
+    timerStartedAt: t0,
+    focusAccumulatedSec: 5984,
+    subtasks: [
+      { id: 's1', title: 'study elmoaser', completed: false, plannedMinutes: 85, actualMinutes: 82.3 },
+      { id: 's3', title: 'solve homework', completed: false, plannedMinutes: 90 },
+    ],
+  };
+  const upgraded = switchStudyTaskSubtaskFocus(legacyLogged, 's3', t0 + 5_000, 's3');
+  assert.equal(upgraded.subtasks?.[0]?.focusAccumulatedSec, 4938);
+  assert.equal(upgraded.subtasks?.[1]?.focusAccumulatedSec, 1046);
+  assert.equal(upgraded.focusAccumulatedSec, 5984);
+
+  // Manual actualMinutes with NO stopwatch timer still reflects in breakdown without touching timer stats
+  const manualOnly: StudyTask = {
+    id: 'task_manual',
+    title: 'manual task',
+    subject: 'Math',
+    completed: false,
+    subtasks: [
+      { id: 'm1', title: 'part 1', completed: false, plannedMinutes: 60, actualMinutes: 45 },
+    ],
+  };
+  const mb = computeSubtaskFocusBreakdown(manualOnly, t0, 'm1');
+  assert.equal(mb.items[0].focusSec, 0);
+  assert.equal(mb.items[0].progressSec, 2700);
+  assert.equal(mb.items[0].remainingSec, 900);
+  assert.equal(computeStudyTaskTimings(manualOnly, t0).focusedSec, 0);
+
+  // Recording a split onto a pre-existing manual subtask logs actualMinutes without
+  // marking it as created-from-split (so editing the split never deletes the manual subtask)
+  const splitTask = startStudyTaskTimer(
+    {
+      id: 'task_split_link',
+      title: 'split link',
+      subject: 'Math',
+      completed: false,
+      subtasks: [{ id: 'st1', title: 'step 1', completed: false, plannedMinutes: 30 }],
+    },
+    t0
+  );
+  const splitRes = recordStudyTaskFocusSplit(splitTask, t0 + 120_000, {
+    subtaskId: 'st1',
+    splitName: 'part a',
+    addAsSubtask: false,
+  });
+  assert.equal('focusSplitSubtaskIds' in splitRes.task, false);
+  assert.equal(splitRes.task.subtasks?.[0]?.actualMinutes, 2);
+  const splitBreakdown = computeSubtaskFocusBreakdown(splitRes.task, t0 + 120_000, 'st1');
+  assert.equal(splitBreakdown.items[0].focusSec, 120);
+  assert.equal(splitBreakdown.items[0].remainingSec, 1800 - 120);
+});
+
+test('manual minutes typed on a subtask update that subtask timer directly and recover orphaned task delta (bgdd scenario)', () => {
+  const t0 = 1_765_000_000_000;
+  // Active multi-subtask task matching bgdd screenshot
+  const bgddBase: StudyTask = {
+    id: 'task_bgdd',
+    title: 'bgdd',
+    subject: 'Chemistry',
+    completed: false,
+    timerStartedAt: t0,
+    focusAccumulatedSec: 15 + 0 + 584, // 599s banked across s1 & s3
+    focusResumedAt: t0 + 100_000,
+    subtasks: [
+      { id: 's1', title: 'xccscs', completed: false, plannedMinutes: 47, actualMinutes: 0.6, focusAccumulatedSec: 15 },
+      { id: 's2', title: 'czccvsc', completed: false, plannedMinutes: 80, focusAccumulatedSec: 0, focusResumedAt: t0 + 100_000 },
+      { id: 's3', title: 'cccvvvvvvv', completed: false, plannedMinutes: 79, focusAccumulatedSec: 584 },
+    ],
+  };
+  const now = t0 + 140_000; // 40s running on s2
+
+  // 1) New manual edit (+41m on s2) applies directly to s2's independent focus timer
+  const with41 = adjustTaskFocusForManualMinutesDelta(
+    {
+      ...bgddBase,
+      subtasks: bgddBase.subtasks!.map((s) => (s.id === 's2' ? { ...s, actualMinutes: 41 } : s)),
+    },
+    41,
+    now,
+    's2'
+  );
+  assert.equal(with41.subtasks?.[1]?.focusAccumulatedSec, 2460);
+  assert.equal(with41.focusAccumulatedSec, 599 + 2460);
+  assert.equal(computeStudyTaskTimings(with41, now).focusedSec, 599 + 2460 + 40);
+  const bNew = computeSubtaskFocusBreakdown(with41, now, 's2');
+  const s2New = bNew.items.find((i) => i.id === 's2')!;
+  assert.equal(s2New.focusSec, 2500); // 41:40!
+  assert.equal(s2New.remainingSec, 4800 - 2500); // 38m 20s left of 80m!
+
+  // 2) Already-corrupted saved task (old buggy code added +41m ONLY to task.focusAccumulatedSec)
+  const orphaned: StudyTask = {
+    ...bgddBase,
+    focusAccumulatedSec: 599 + 2460,
+    subtasks: bgddBase.subtasks!.map((s) => (s.id === 's2' ? { ...s, actualMinutes: 41 } : s)),
+  };
+  assert.equal(computeStudyTaskTimings(orphaned, now).focusedSec, 599 + 2460 + 40);
+  const bOrphan = computeSubtaskFocusBreakdown(orphaned, now, 's2');
+  assert.equal(bOrphan.items.find((i) => i.id === 's2')!.focusSec, 2500);
+  assert.equal(bOrphan.items.find((i) => i.id === 's2')!.remainingSec, 4800 - 2500);
+  // Pause permanently saves recovered +41m onto s2 instead of wiping it!
+  const paused = pauseStudyTaskFocus(orphaned, now);
+  assert.equal(paused.subtasks?.[1]?.focusAccumulatedSec, 2500);
+  assert.equal(paused.focusAccumulatedSec, 599 + 2500);
+
+  // 3) Even if orphanDelta was already wiped to 0, focusSec keeps ticking every second
+  //    (NEVER freezes behind logged actualMinutes), while progressSec uses max(timer, logged)
+  const wipedOrphan: StudyTask = {
+    ...bgddBase,
+    focusAccumulatedSec: 599,
+    subtasks: bgddBase.subtasks!.map((s) => (s.id === 's2' ? { ...s, actualMinutes: 41 } : s)),
+  };
+  const bWiped = computeSubtaskFocusBreakdown(wipedOrphan, now, 's2');
+  const bWipedNext = computeSubtaskFocusBreakdown(wipedOrphan, now + 5_000, 's2');
+  assert.equal(bWiped.items.find((i) => i.id === 's2')!.focusSec, 40);
+  assert.equal(bWipedNext.items.find((i) => i.id === 's2')!.focusSec, 45); // ticks live!
+  assert.equal(bWiped.items.find((i) => i.id === 's2')!.progressSec, 2460); // 41:00
+  assert.equal(bWiped.items.find((i) => i.id === 's2')!.remainingSec, 4800 - 2460); // 39 min left!
+  assert.equal(computeStudyTaskTimings(wipedOrphan, now).focusedSec, 639);
+  assert.equal(bWiped.totalFocusSec, 639);
+
+  // 4) Subtask with 15s banked and 0.6m (36s) logged still ticks 15 -> 16 -> 17 (never stuck at 00:36)
+  const s1Running: StudyTask = {
+    ...bgddBase,
+    focusResumedAt: now,
+    subtasks: [
+      { id: 's1', title: 'xccscs', completed: false, plannedMinutes: 47, actualMinutes: 0.6, focusAccumulatedSec: 15, focusResumedAt: now },
+      { id: 's2', title: 'czccvsc', completed: false, plannedMinutes: 80, actualMinutes: 41, focusAccumulatedSec: 40 },
+      { id: 's3', title: 'cccvvvvvvv', completed: false, plannedMinutes: 79, focusAccumulatedSec: 584 },
+    ],
+  };
+  assert.equal(computeSubtaskFocusBreakdown(s1Running, now, 's1').items[0].focusSec, 15);
+  assert.equal(computeSubtaskFocusBreakdown(s1Running, now + 1_000, 's1').items[0].focusSec, 16);
+  assert.equal(computeSubtaskFocusBreakdown(s1Running, now + 2_000, 's1').items[0].focusSec, 17);
+  assert.equal(computeSubtaskFocusBreakdown(s1Running, now + 2_000, 's1').items[0].progressSec, 36);
+
+  // 5) resolveCurrentStopwatchSubtask picks the actively running subtask when no preference is set,
+  //    while still honoring an explicit preferredSubtaskId override
+  assert.equal(resolveCurrentStopwatchSubtask(bgddBase, null).subtask?.id, 's2');
+  assert.equal(resolveCurrentStopwatchSubtask(s1Running, null).subtask?.id, 's1');
+  assert.equal(resolveCurrentStopwatchSubtask(bgddBase, 's1').subtask?.id, 's1');
+
+  // 6) Running task with independent timers but missing sub.focusResumedAt falls back to task.focusResumedAt
+  const missingSubResumed: StudyTask = {
+    ...bgddBase,
+    focusResumedAt: now,
+    subtasks: [
+      { id: 's1', title: 'xccscs', completed: false, plannedMinutes: 47, focusAccumulatedSec: 15 },
+      { id: 's2', title: 'czccvsc', completed: false, plannedMinutes: 80, focusAccumulatedSec: 40 },
+    ],
+  };
+  assert.equal(computeStudyTaskTimings(missingSubResumed, now + 7_000).focusedSec, 62);
+  assert.equal(computeSubtaskFocusBreakdown(missingSubResumed, now + 7_000, 's1').items[0].focusSec, 22);
+  const pausedMissing = pauseStudyTaskFocus(missingSubResumed, now + 7_000);
+  assert.equal(pausedMissing.focusAccumulatedSec, 62);
+});
+
 
 
 
