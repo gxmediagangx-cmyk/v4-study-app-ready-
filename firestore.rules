@@ -579,6 +579,44 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMistakeCoachRuleMap(rule) {
+      return rule is map
+        && rule.keys().hasAll(['category', 'text'])
+        && rule.category is string && rule.category.size() >= 1 && rule.category.size() <= 256
+        && rule.text is string && rule.text.size() >= 1 && rule.text.size() <= 2000
+        && (!('why' in rule) || (rule.why is string && rule.why.size() <= 1600));
+    }
+
+    function isValidMistakeCoachRulesList(rules) {
+      return rules is list
+        && rules.size() <= 25
+        && (rules.size() == 0 || isValidMistakeCoachRuleMap(rules[0]));
+    }
+
+    function isValidMistakeCoachSummary(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'focus', 'title', 'overview', 'dos', 'donts',
+          'mistakesAnalyzed', 'unresolvedCount', 'dateRangeLabel',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && data.focus in [
+          'all', 'studying', 'time-management', 'focus', 'energy',
+          'exam-strategy', 'planning', 'mindset', 'other'
+        ]
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 800
+        && data.overview is string && data.overview.size() <= 8000
+        && isValidMistakeCoachRulesList(data.dos)
+        && isValidMistakeCoachRulesList(data.donts)
+        && data.mistakesAnalyzed is number && data.mistakesAnalyzed >= 0
+        && data.unresolvedCount is number && data.unresolvedCount >= 0 && data.unresolvedCount <= data.mistakesAnalyzed
+        && data.dateRangeLabel is string && data.dateRangeLabel.size() <= 500
+        && (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 1))
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 1))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId}/private/{docId} {
       allow get: if isOwner(userId) && isValidId(userId) && docId in ['profile', 'preferences'];
@@ -831,6 +869,25 @@ service cloud.firestore {
         && isCreatedAtPreservedOrBackfilled()
         && incoming().updatedAt == request.time;
       allow delete: if isOwner(userId) && isValidId(userId) && isValidId(templateId);
+    }
+
+    match /users/{userId}/mistakeCoachSummaries/{summaryId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(summaryId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(summaryId)
+        && isValidMistakeCoachSummary(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(summaryId)
+        && isValidMistakeCoachSummary(incoming(), userId)
+        && isOwnerPreservedOrBackfilled(userId)
+        && isCreatedAtPreservedOrBackfilled()
+        && incoming().updatedAt == request.time;
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(summaryId);
     }
   }
 }

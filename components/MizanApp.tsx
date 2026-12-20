@@ -9,6 +9,7 @@ import {
   clearStopwatchLogFocusInCloud,
   deleteArchivedRecord,
   deleteBacklogJobFromCloud,
+  deleteMistakeCoachSummaryFromCloud,
   deleteMistakeFromCloud,
   deleteOtherStuffFromCloud,
   deleteQuestionMissionFromCloud,
@@ -18,6 +19,7 @@ import {
   deleteTemplateFromCloud,
   saveBacklogJobToCloud,
   saveDailyState,
+  saveMistakeCoachSummaryToCloud,
   saveMistakeToCloud,
   saveOtherStuffToCloud,
   saveQuestionMissionToCloud,
@@ -66,6 +68,7 @@ import {
   isSharedElapsedActive,
   LESSON_SUBTASK_PRESET,
   LIMITS,
+  MISTAKE_COACH_LIMITS,
   mergeRetainedTaskTimers,
   normalizeSubject,
   noteStudyTaskActivity,
@@ -131,6 +134,7 @@ import {
   type DailyState,
   type MissionRoutineTemplate,
   type MistakeCategoryId,
+  type MistakeCoachSummary,
   type MistakeEntry,
   type NextDayMode,
   type NextStudyFocusState,
@@ -153,6 +157,7 @@ import {
 import {
   addPendingClearedStopwatchLogIds,
   clearLocalBacklogCopy,
+  clearLocalMistakeCoachSummariesCopy,
   clearLocalMistakesCopy,
   clearLocalOtherStuffCopy,
   clearLocalPhoneCopy,
@@ -169,6 +174,7 @@ import {
   saveLocalBacklogSubjectPreferences,
   saveLocalMissionHistory,
   saveLocalMissionTemplates,
+  saveLocalMistakeCoachSummaries,
   saveLocalMistakes,
   saveLocalNextFocus,
   saveLocalOtherStuff,
@@ -208,6 +214,7 @@ import {
   type PendingEditSplit,
   type PendingMarkSplit,
 } from './MarkSplitDialog';
+import { MistakeCoachView } from './MistakeCoachView';
 import { MistakesReview } from './MistakesReview';
 import { NewDayDialog } from './NewDayDialog';
 import { OtherStuffCard } from './OtherStuffCard';
@@ -323,6 +330,8 @@ function MizanWorkspace() {
     setQuestionMissions,
     questionTemplates,
     setQuestionTemplates,
+    mistakeCoachSummaries,
+    setMistakeCoachSummaries,
     stopwatchLogs,
     setStopwatchLogs,
     selectedAvatarId,
@@ -359,6 +368,10 @@ function MizanWorkspace() {
   useEffect(() => {
     questionTemplatesRef.current = questionTemplates;
   }, [questionTemplates]);
+  const mistakeCoachSummariesRef = useRef<MistakeCoachSummary[]>(mistakeCoachSummaries);
+  useEffect(() => {
+    mistakeCoachSummariesRef.current = mistakeCoachSummaries;
+  }, [mistakeCoachSummaries]);
 
   const showToast = useCallback((msg: string) => {
     setFeedbackMessage(msg);
@@ -4409,6 +4422,44 @@ function MizanWorkspace() {
     handleApplyQuestionTemplate({ name: starter.name, missions: starter.missions });
   };
 
+  const handleGetAuthToken = useCallback(async (): Promise<string | null> => {
+    if (!user) return null;
+    try {
+      return await user.getIdToken();
+    } catch {
+      return null;
+    }
+  }, [user]);
+
+  const handleSaveMistakeCoachSummary = (summary: MistakeCoachSummary) => {
+    const nextList = [
+      summary,
+      ...mistakeCoachSummariesRef.current.filter((item) => item.id !== summary.id),
+    ].slice(0, MISTAKE_COACH_LIMITS.MAX_SUMMARIES);
+    mistakeCoachSummariesRef.current = nextList;
+    setMistakeCoachSummaries(nextList);
+    saveLocalMistakeCoachSummaries(nextList);
+    if (canCloudSync && user) {
+      void saveMistakeCoachSummaryToCloud(user.uid, summary, false)
+        .then(() => clearLocalMistakeCoachSummariesCopy())
+        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+    }
+    showToast('Saved Mistake Coach summary.');
+  };
+
+  const handleDeleteMistakeCoachSummary = (summaryId: string) => {
+    const nextList = mistakeCoachSummariesRef.current.filter((item) => item.id !== summaryId);
+    mistakeCoachSummariesRef.current = nextList;
+    setMistakeCoachSummaries(nextList);
+    saveLocalMistakeCoachSummaries(nextList);
+    if (canCloudSync && user) {
+      void deleteMistakeCoachSummaryFromCloud(user.uid, summaryId)
+        .then(() => clearLocalMistakeCoachSummariesCopy())
+        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+    }
+    showToast('Deleted Mistake Coach summary.');
+  };
+
   const firstName = user?.displayName?.split(' ')[0];
   const greetingText = hydrated
     ? `${getTimeGreeting()}${firstName ? `, ${firstName}` : ''}`
@@ -4432,6 +4483,8 @@ function MizanWorkspace() {
       ? 'Question Missions'
       : activeTab === 'mistakes'
       ? 'Daily Mistakes Review'
+      : activeTab === 'mistake-coach'
+      ? 'Mistake Coach'
       : activeTab === 'prayers'
       ? 'Prayers, Connections & Recharge'
       : activeTab === 'progress'
@@ -4459,6 +4512,8 @@ function MizanWorkspace() {
       ? 'Keep a simple checklist of questions to send, check them off anytime in any order, and reuse daily templates.'
       : activeTab === 'mistakes'
       ? 'Capture end-of-day mistakes by category block, record lessons learned, and track what you will never repeat.'
+      : activeTab === 'mistake-coach'
+      ? 'Generate clear Do & Don’t summaries from your logged mistakes and revisit saved reviews anytime.'
       : activeTab === 'prayers'
       ? 'Track your five daily prayers alongside friends, physical activity, and daily review video.'
       : activeTab === 'progress'
@@ -4928,6 +4983,17 @@ function MizanWorkspace() {
                   onSaveMistake={handleSaveMistake}
                   onToggleResolved={handleToggleMistakeResolved}
                   onDeleteMistake={handleDeleteMistake}
+                />
+              )}
+
+              {activeTab === 'mistake-coach' && (
+                <MistakeCoachView
+                  mistakes={mistakes}
+                  summaries={mistakeCoachSummaries}
+                  onSaveSummary={handleSaveMistakeCoachSummary}
+                  onDeleteSummary={handleDeleteMistakeCoachSummary}
+                  onOpenMistakesTab={() => setActiveTab('mistakes')}
+                  getAuthToken={handleGetAuthToken}
                 />
               )}
 

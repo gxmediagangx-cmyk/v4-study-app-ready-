@@ -922,6 +922,87 @@
         }
       },
       "required": ["ownerId", "name", "missions", "createdAt", "updatedAt"]
+    },
+    "MistakeCoachSummary": {
+      "title": "MistakeCoachSummary",
+      "description": "AI-generated Do and Don't coaching summary derived from the user's logged mistakes.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "focus": {
+          "type": "string",
+          "description": "Mistake focus filter ('all' | 'studying' | 'time-management' | 'focus' | 'energy' | 'exam-strategy' | 'planning' | 'mindset' | 'other')."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short summary headline (UTF-8 generous rules limit <= 800 bytes).",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "overview": {
+          "type": "string",
+          "description": "Plain-language 2-3 sentence summary of key patterns.",
+          "maxLength": 2000
+        },
+        "dos": {
+          "type": "array",
+          "description": "Up to 12 concrete rules to follow (rules allow <= 25), each with category, text, and optional why."
+        },
+        "donts": {
+          "type": "array",
+          "description": "Up to 12 concrete traps to avoid (rules allow <= 25), each with category, text, and optional why."
+        },
+        "mistakesAnalyzed": {
+          "type": "number",
+          "description": "Total number of matching mistakes analyzed when this summary was generated."
+        },
+        "unresolvedCount": {
+          "type": "number",
+          "description": "Number of unresolved mistakes included in this summary (<= mistakesAnalyzed)."
+        },
+        "dateRangeLabel": {
+          "type": "string",
+          "description": "Human-readable date range label covering the analyzed mistakes.",
+          "maxLength": 120
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in epoch milliseconds."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client last-update timestamp in epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "focus",
+        "title",
+        "overview",
+        "dos",
+        "donts",
+        "mistakesAnalyzed",
+        "unresolvedCount",
+        "dateRangeLabel",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -968,6 +1049,10 @@
     "/users/{userId}/questionTemplates/{templateId}": {
       "schema": { "$ref": "#/entities/QuestionMissionTemplate" },
       "description": "Reusable one-click daily Question Mission templates (single chains or parallel mission sets)."
+    },
+    "/users/{userId}/mistakeCoachSummaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/MistakeCoachSummary" },
+      "description": "Saved AI Mistake Coach Do & Don't summaries generated from the user's logged mistakes."
     }
   }
 }

@@ -7,6 +7,7 @@ export * from './achievements-domain.ts';
 export * from './stopwatch-logs-domain.ts';
 export * from './backlog-domain.ts';
 export * from './question-missions.ts';
+export * from './mistake-coach.ts';
 
 import { computeAchievements } from './achievements-domain.ts';
 import {

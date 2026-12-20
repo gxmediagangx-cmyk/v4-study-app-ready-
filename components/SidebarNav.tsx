@@ -7,6 +7,7 @@ import {
   Award,
   BarChart3,
   BookOpen,
+  Bot,
   CalendarDays,
   Cloud,
   History,
@@ -31,6 +32,7 @@ export type ActiveTab =
   | 'focus'
   | 'questions'
   | 'mistakes'
+  | 'mistake-coach'
   | 'prayers'
   | 'progress'
   | 'history'
@@ -62,6 +64,7 @@ const NAV_ITEMS: { id: ActiveTab; label: string; Icon: React.ComponentType<{ cla
   { id: 'focus', label: 'Stopwatch', Icon: Timer },
   { id: 'questions', label: 'Questions', Icon: MessageCircleQuestion },
   { id: 'mistakes', label: 'Mistakes Review', Icon: NotebookPen },
+  { id: 'mistake-coach', label: 'Mistake Coach', Icon: Bot },
   { id: 'prayers', label: 'Prayers & Habits', Icon: Moon },
   { id: 'progress', label: 'Insights', Icon: BarChart3 },
   { id: 'history', label: 'Schedule', Icon: CalendarDays },

@@ -25,12 +25,15 @@ import {
   createEmptySocialConnections,
   createInitialDailyState,
   LIMITS,
+  MISTAKE_COACH_LIMITS,
   QUESTION_MISSION_LIMITS,
   sanitizeBacklogJob,
   sanitizeDailyMissionHistory,
   sanitizeDailyState,
   sanitizeFriendCount,
   sanitizeMissionRoutineTemplates,
+  sanitizeMistakeCoachId,
+  sanitizeMistakeCoachSummary,
   sanitizeMistakeEntry,
   sanitizeNote,
   sanitizeOtherStuffItem,
@@ -51,6 +54,7 @@ import {
   type DailyRecord,
   type DailyState,
   type MissionRoutineTemplate,
+  type MistakeCoachSummary,
   type MistakeEntry,
   type NextStudyFocusState,
   type OtherStuffItem,
@@ -1999,6 +2003,134 @@ export async function deleteQuestionTemplateFromCloud(
   const path = `users/${uid}/questionTemplates/${safeId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'questionTemplates', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToMistakeCoachSummaries(
+  uid: string,
+  onData: (summaries: MistakeCoachSummary[], fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/mistakeCoachSummaries`;
+  const q = query(
+    collection(db, 'users', uid, 'mistakeCoachSummaries'),
+    where('ownerId', '==', uid),
+    limit(MISTAKE_COACH_LIMITS.MAX_SUMMARIES)
+  );
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: MistakeCoachSummary[] = [];
+      for (const d of snapshot.docs) {
+        const raw = d.data();
+        const tsCreated = raw.createdAt as Timestamp | undefined;
+        const tsUpdated = raw.updatedAt as Timestamp | undefined;
+        const fallbackMs = computeStableTimestampFallback(d.id);
+        const createdAtMs =
+          typeof raw.createdAtMs === 'number' && Number.isFinite(raw.createdAtMs)
+            ? raw.createdAtMs
+            : tsCreated && typeof tsCreated.toMillis === 'function'
+              ? tsCreated.toMillis()
+              : fallbackMs;
+        const updatedAtMs =
+          typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
+            ? raw.updatedAtMs
+            : tsUpdated && typeof tsUpdated.toMillis === 'function'
+              ? tsUpdated.toMillis()
+              : createdAtMs;
+
+        const parsed = sanitizeMistakeCoachSummary(
+          {
+            id: d.id,
+            focus: raw.focus,
+            title: raw.title,
+            overview: raw.overview,
+            dos: raw.dos,
+            donts: raw.donts,
+            mistakesAnalyzed: raw.mistakesAnalyzed,
+            unresolvedCount: raw.unresolvedCount,
+            dateRangeLabel: raw.dateRangeLabel,
+            createdAtMs,
+            updatedAtMs,
+          },
+          d.id,
+          createdAtMs
+        );
+        if (parsed) {
+          list.push(parsed);
+        }
+      }
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs || a.id.localeCompare(b.id));
+      onData(list, snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveMistakeCoachSummaryToCloud(
+  uid: string,
+  summary: MistakeCoachSummary,
+  existsInCloud: boolean
+): Promise<void> {
+  const clean = sanitizeMistakeCoachSummary(summary, summary.id, summary.createdAtMs);
+  if (!clean) return;
+  const safeId = sanitizeMistakeCoachId(clean.id, `mcs_${Date.now()}`);
+  const path = `users/${uid}/mistakeCoachSummaries/${safeId}`;
+  const ref = doc(db, 'users', uid, 'mistakeCoachSummaries', safeId);
+
+  const mapRule = (rule: { category: string; text: string; why?: string }) => {
+    const out: Record<string, unknown> = {
+      category: rule.category,
+      text: rule.text,
+    };
+    if (rule.why) out.why = rule.why;
+    return out;
+  };
+
+  const payload: Record<string, unknown> = {
+    focus: clean.focus,
+    title: clean.title,
+    overview: clean.overview,
+    dos: clean.dos.map(mapRule),
+    donts: clean.donts.map(mapRule),
+    mistakesAnalyzed: clean.mistakesAnalyzed,
+    unresolvedCount: clean.unresolvedCount,
+    dateRangeLabel: clean.dateRangeLabel,
+    updatedAtMs: clean.updatedAtMs,
+  };
+
+  try {
+    await writeOwnedDocument(
+      ref,
+      uid,
+      { ...payload, createdAtMs: clean.createdAtMs },
+      payload,
+      existsInCloud
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteMistakeCoachSummaryFromCloud(
+  uid: string,
+  summaryId: string
+): Promise<void> {
+  const safeId = summaryId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/mistakeCoachSummaries/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'mistakeCoachSummaries', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

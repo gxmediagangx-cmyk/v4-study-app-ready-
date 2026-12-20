@@ -7,6 +7,7 @@ import {
   sanitizeDailyMissionHistory,
   sanitizeDailyState,
   sanitizeMissionRoutineTemplates,
+  sanitizeMistakeCoachSummaries,
   sanitizeMistakesList,
   sanitizeOtherStuffList,
   sanitizeQuestionMissions,
@@ -20,6 +21,7 @@ import {
   type DailyRecord,
   type DailyState,
   type MissionRoutineTemplate,
+  type MistakeCoachSummary,
   type MistakeEntry,
   type NextStudyFocusState,
   type OtherStuffItem,
@@ -51,6 +53,7 @@ const STORAGE_PENDING_CLEARED_STOPWATCH_LOGS_KEY = 'ruvo_pending_cleared_stopwat
 const STORAGE_STOPWATCH_HISTORY_VISIBLE_KEY = 'ruvo_stopwatch_history_visible_v1';
 const STORAGE_QUESTION_MISSIONS_KEY = 'ruvo_question_missions_v1';
 const STORAGE_QUESTION_TEMPLATES_KEY = 'ruvo_question_templates_v1';
+const STORAGE_MISTAKE_COACH_KEY = 'ruvo_mistake_coach_summaries_v1';
 
 export interface LocalCodexPairing {
   enabled: boolean;
@@ -791,6 +794,40 @@ export function clearLocalQuestionTemplatesCopy(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(STORAGE_QUESTION_TEMPLATES_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export function loadLocalMistakeCoachSummaries(): MistakeCoachSummary[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_MISTAKE_COACH_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeMistakeCoachSummaries(parsed as Partial<MistakeCoachSummary>[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalMistakeCoachSummaries(summaries: MistakeCoachSummary[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_MISTAKE_COACH_KEY,
+      JSON.stringify(sanitizeMistakeCoachSummaries(summaries))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearLocalMistakeCoachSummariesCopy(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_MISTAKE_COACH_KEY);
   } catch {
     // Ignore storage errors gracefully
   }
