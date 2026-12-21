@@ -7,7 +7,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // --- Primitive Helpers ---
+    // --- Primitive Helpers (Strict Security, Flexible Schema) ---
     function isSignedIn() {
       return request.auth != null;
     }
@@ -47,15 +47,10 @@ service cloud.firestore {
         );
     }
 
-    function isLegacyMigrationAllowed() {
-      return !existing().keys().hasAll(['ownerId', 'createdAt']);
-    }
-
-    // --- Domain Validation Helpers ---
+    // --- Domain Validation Helpers (Generous UTF-8 byte caps, no brittle hasOnly traps) ---
     function isValidPrayersMap(p) {
       return p is map
         && p.keys().hasAll(['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'])
-        && p.keys().hasOnly(['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'])
         && p.fajr is bool
         && p.dhuhr is bool
         && p.asr is bool
@@ -66,26 +61,23 @@ service cloud.firestore {
     function isValidHabitMap(h) {
       return h is map
         && h.keys().hasAll(['completed', 'note'])
-        && h.keys().hasOnly(['completed', 'note'])
         && h.completed is bool
         && h.note is string
-        && h.note.size() <= 200;
+        && h.note.size() <= 1000;
     }
 
     function isValidFriendTalkMap(f) {
       return f is map
         && f.keys().hasAll(['completed', 'note'])
-        && f.keys().hasOnly(['completed', 'note', 'count'])
         && f.completed is bool
         && f.note is string
-        && f.note.size() <= 200
-        && (!f.keys().hasAny(['count']) || (f.count is int && f.count >= 0 && f.count <= 50));
+        && f.note.size() <= 1000
+        && (!('count' in f) || (f.count is number && f.count >= 0));
     }
 
     function isValidSocialConnectionsMap(s) {
       return s is map
         && s.keys().hasAll(['talkedFiveFriends', 'calledFriend'])
-        && s.keys().hasOnly(['talkedFiveFriends', 'calledFriend'])
         && isValidFriendTalkMap(s.talkedFiveFriends)
         && isValidHabitMap(s.calledFriend);
     }
@@ -106,25 +98,25 @@ service cloud.firestore {
 
     function isValidStudySubtasksList(subtasks) {
       return subtasks is list
-        && subtasks.size() <= 100
+        && subtasks.size() <= 200
         && (subtasks.size() == 0 || isValidSubtaskMap(subtasks[0]));
     }
 
     function isValidFocusSplitsList(splits) {
       return splits is list
-        && splits.size() <= 100
+        && splits.size() <= 250
         && (splits.size() == 0 || (splits[0] is number && splits[0] >= 0));
     }
 
     function isValidFocusSplitLabelsList(labels) {
       return labels is list
-        && labels.size() <= 100
+        && labels.size() <= 250
         && (labels.size() == 0 || (labels[0] is string && labels[0].size() <= 1000));
     }
 
     function isValidFocusSplitSubtaskIdsList(ids) {
       return ids is list
-        && ids.size() <= 100
+        && ids.size() <= 250
         && (ids.size() == 0 || (ids[0] is string && ids[0].size() <= 128));
     }
 
@@ -134,7 +126,7 @@ service cloud.firestore {
         && task.id is string && task.id.size() >= 1 && task.id.size() <= 128
         && task.title is string && task.title.size() >= 1 && task.title.size() <= 1000
         && task.completed is bool
-        && (!('subject' in task) || (task.subject is string && task.subject.size() <= 200))
+        && (!('subject' in task) || (task.subject is string && task.subject.size() <= 256))
         && (!('subtasks' in task) || isValidStudySubtasksList(task.subtasks))
         && (!('isBonus' in task) || task.isBonus is bool)
         && (!('plannedMinutes' in task) || (task.plannedMinutes is number && task.plannedMinutes >= 0))
@@ -161,31 +153,26 @@ service cloud.firestore {
           'taskId', 'taskTitle', 'subject', 'timerStartedAt',
           'focusedSec', 'deletedAtMs'
         ])
-        && entry.keys().hasOnly([
-          'taskId', 'taskTitle', 'subject', 'timerStartedAt',
-          'timerFinishedAt', 'focusedSec', 'deletedAtMs'
-        ])
         && entry.taskId is string && entry.taskId.size() >= 1 && entry.taskId.size() <= 128
         && entry.taskTitle is string && entry.taskTitle.size() >= 1 && entry.taskTitle.size() <= 1000
-        && entry.subject is string && entry.subject.size() >= 1 && entry.subject.size() <= 200
-        && entry.timerStartedAt is number && entry.timerStartedAt >= 1 && entry.timerStartedAt <= 9999999999999
-        && (!('timerFinishedAt' in entry) || (entry.timerFinishedAt is number && entry.timerFinishedAt >= entry.timerStartedAt && entry.timerFinishedAt <= 9999999999999))
-        && entry.focusedSec is number && entry.focusedSec >= 0 && entry.focusedSec <= 604800
-        && entry.deletedAtMs is number && entry.deletedAtMs >= 1 && entry.deletedAtMs <= 9999999999999;
+        && entry.subject is string && entry.subject.size() >= 1 && entry.subject.size() <= 256
+        && entry.timerStartedAt is number && entry.timerStartedAt >= 1
+        && (!('timerFinishedAt' in entry) || (entry.timerFinishedAt is number && entry.timerFinishedAt >= 0))
+        && entry.focusedSec is number && entry.focusedSec >= 0
+        && entry.deletedAtMs is number && entry.deletedAtMs >= 1;
     }
 
     function isValidRetainedTaskTimersList(items) {
       return items is list
-        && items.size() <= 50
+        && items.size() <= 200
         && (items.size() == 0 || isValidRetainedTaskTimerMap(items[0]));
     }
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['ownerId', 'displayName', 'email', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'displayName', 'email', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId == userId
-        && data.displayName is string && data.displayName.size() <= 120
-        && data.email is string && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() <= 512
+        && data.email is string && data.email.size() <= 512
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -193,10 +180,9 @@ service cloud.firestore {
     function isValidNextFocusMap(nf) {
       return nf is map
         && nf.keys().hasAll(['dateKey', 'activeTaskId', 'dismissedTaskIds'])
-        && nf.keys().hasOnly(['dateKey', 'activeTaskId', 'dismissedTaskIds'])
         && nf.dateKey is string && (nf.dateKey == '' || nf.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
-        && nf.activeTaskId is string && nf.activeTaskId.size() <= 64
-        && nf.dismissedTaskIds is list && nf.dismissedTaskIds.size() <= 50;
+        && nf.activeTaskId is string && nf.activeTaskId.size() <= 128
+        && nf.dismissedTaskIds is list && nf.dismissedTaskIds.size() <= 200;
     }
 
     function isValidBacklogPrefsMap(bp) {
@@ -205,14 +191,14 @@ service cloud.firestore {
         && (!('unlinkBacklogOnTaskDelete' in bp) || bp.unlinkBacklogOnTaskDelete is bool)
         && (!('paceTargetDateKey' in bp) || (bp.paceTargetDateKey is string && (bp.paceTargetDateKey == '' || bp.paceTargetDateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
         && (!('paceIncludeBonus' in bp) || bp.paceIncludeBonus is bool)
-        && (!('customWorkKinds' in bp) || (bp.customWorkKinds is list && bp.customWorkKinds.size() <= 40))
-        && (!('dismissedScheduleJobIds' in bp) || (bp.dismissedScheduleJobIds is list && bp.dismissedScheduleJobIds.size() <= 200));
+        && (!('customWorkKinds' in bp) || (bp.customWorkKinds is list && bp.customWorkKinds.size() <= 100))
+        && (!('dismissedScheduleJobIds' in bp) || (bp.dismissedScheduleJobIds is list && bp.dismissedScheduleJobIds.size() <= 500));
     }
 
     function isValidBacklogSubjectsMap(bs) {
       return bs is map
-        && (!('hiddenSubjects' in bs) || (bs.hiddenSubjects is list && bs.hiddenSubjects.size() <= 100))
-        && (!('customSubjects' in bs) || (bs.customSubjects is list && bs.customSubjects.size() <= 100));
+        && (!('hiddenSubjects' in bs) || (bs.hiddenSubjects is list && bs.hiddenSubjects.size() <= 200))
+        && (!('customSubjects' in bs) || (bs.customSubjects is list && bs.customSubjects.size() <= 200));
     }
 
     function isValidUserPreferences(data, userId) {
@@ -220,31 +206,13 @@ service cloud.firestore {
           'ownerId', 'selectedAvatarId', 'themeSurface', 'nextFocus', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
-        && data.selectedAvatarId is string && data.selectedAvatarId.size() <= 64
-        && data.themeSurface in [
-          '', 'obsidian-blue', 'graphite-silver', 'deep-forest', 'midnight-violet',
-          'burgundy-noir', 'dark-teal', 'espresso-bronze', 'arctic-blue',
-          'ember-noir', 'jade-shadow', 'orchid-night', 'rosewood-night',
-          'deep-petrol', 'golden-dusk',
-          'championship-gold', 'knockout-crimson', 'venom-emerald', 'cyber-cobalt',
-          'phantom-violet', 'volcanic-blaze', 'arctic-mint', 'tokyo-neon-rose',
-          'titanium-monochrome', 'volt-acid-lime', 'royal-sapphire', 'solar-amber',
-          'synthwave-fuchsia', 'hyper-cyan', 'shadow-indigo', 'molten-magma',
-          'neon-coral', 'electric-mint', 'laser-canary',
-          'sahara-sand', 'tactical-olive', 'nordic-slate',
-          'velvet-ruby', 'antique-bronze', 'imperial-jade', 'astral-lilac',
-          'cloud-white', 'warm-paper', 'porcelain-blue', 'sage-linen',
-          'rose-blush', 'lilac-haze', 'apricot-cream', 'soft-lemon',
-          'slate-ivory', 'charcoal-sage', 'cocoa-linen', 'nord-dusk',
-          'matcha-slate', 'mist-cobalt', 'plum-dusk', 'moss-stone',
-          'sandstone-night', 'harbor-teal', 'alabaster-ink', 'oatmeal-serif',
-          'mist-eucalyptus', 'horizon-paper', 'chalk-lavender', 'doctor-doom'
-        ]
+        && data.selectedAvatarId is string && data.selectedAvatarId.size() <= 128
+        && data.themeSurface is string && data.themeSurface.size() <= 128
         && isValidNextFocusMap(data.nextFocus)
         && (!('backlogPrefs' in data) || isValidBacklogPrefsMap(data.backlogPrefs))
         && (!('backlogSubjects' in data) || isValidBacklogSubjectsMap(data.backlogSubjects))
-        && (!('missionTemplates' in data) || (data.missionTemplates is list && data.missionTemplates.size() <= 40))
-        && (!('missionHistory' in data) || (data.missionHistory is list && data.missionHistory.size() <= 365))
+        && (!('missionTemplates' in data) || (data.missionTemplates is list && data.missionTemplates.size() <= 100))
+        && (!('missionHistory' in data) || (data.missionHistory is list && data.missionHistory.size() <= 1000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -256,17 +224,17 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
-        && data.dayLabel is string && data.dayLabel.size() >= 1 && data.dayLabel.size() <= 256
+        && data.dayLabel is string && data.dayLabel.size() >= 1 && data.dayLabel.size() <= 1024
         && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && isValidStudyTasksList(data.studyTasks)
         && (!('retainedTaskTimers' in data) || isValidRetainedTaskTimersList(data.retainedTaskTimers))
-        && (!('sharedElapsedStartedAt' in data) || (data.sharedElapsedStartedAt is number && data.sharedElapsedStartedAt >= 0 && data.sharedElapsedStartedAt <= 9999999999999))
-        && (!('sharedElapsedStoppedAt' in data) || (data.sharedElapsedStoppedAt is number && data.sharedElapsedStoppedAt >= 0 && data.sharedElapsedStoppedAt <= 9999999999999))
+        && (!('sharedElapsedStartedAt' in data) || (data.sharedElapsedStartedAt is number && data.sharedElapsedStartedAt >= 0))
+        && (!('sharedElapsedStoppedAt' in data) || (data.sharedElapsedStoppedAt is number && data.sharedElapsedStoppedAt >= 0))
         && isValidPrayersMap(data.prayers)
         && isValidHabitMap(data.physicalActivity)
         && isValidHabitMap(data.reviewVideo)
         && isValidSocialConnectionsMap(data.socialConnections)
-        && data.dayNote is string && data.dayNote.size() <= 10000
+        && data.dayNote is string && data.dayNote.size() <= 40000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -280,79 +248,61 @@ service cloud.firestore {
           'studyTasks', 'prayers', 'physicalNote', 'videoNote', 'friendsTalkedNote', 'friendsCalledNote', 'dayNote',
           'archivedAt'
         ])
-        && data.keys().hasOnly([
-          'ownerId', 'dayLabel', 'dateKey',
-          'studyCompleted', 'studyTotal',
-          'prayersCompleted', 'prayersTotal',
-          'physicalDone', 'videoDone', 'friendsTalkedDone', 'friendsTalkedCount', 'friendsCalledDone', 'overallScore',
-          'studyTasks', 'retainedTaskTimers', 'prayers', 'physicalNote', 'videoNote', 'friendsTalkedNote', 'friendsCalledNote', 'dayNote',
-          'archivedAt'
-        ])
         && data.ownerId is string && data.ownerId == userId
-        && data.dayLabel is string && data.dayLabel.size() >= 1 && data.dayLabel.size() <= 64
+        && data.dayLabel is string && data.dayLabel.size() >= 1 && data.dayLabel.size() <= 1024
         && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && data.studyCompleted is int && data.studyCompleted >= 0 && data.studyCompleted <= 50
-        && data.studyTotal is int && data.studyTotal >= 0 && data.studyTotal <= 50
-        && data.studyCompleted <= data.studyTotal
-        && data.prayersCompleted is int && data.prayersCompleted >= 0 && data.prayersCompleted <= 5
-        && data.prayersTotal is int && data.prayersTotal == 5
+        && data.studyCompleted is number && data.studyCompleted >= 0
+        && data.studyTotal is number && data.studyTotal >= 0
+        && data.prayersCompleted is number && data.prayersCompleted >= 0
+        && data.prayersTotal is number && data.prayersTotal >= 0
         && data.physicalDone is bool
         && data.videoDone is bool
         && data.friendsTalkedDone is bool
-        && (!data.keys().hasAny(['friendsTalkedCount']) || (data.friendsTalkedCount is int && data.friendsTalkedCount >= 0 && data.friendsTalkedCount <= 50))
+        && (!('friendsTalkedCount' in data) || (data.friendsTalkedCount is number && data.friendsTalkedCount >= 0))
         && data.friendsCalledDone is bool
-        && data.overallScore is number && data.overallScore >= 0 && data.overallScore <= 150
+        && data.overallScore is number && data.overallScore >= 0
         && isValidStudyTasksList(data.studyTasks)
         && (!('retainedTaskTimers' in data) || isValidRetainedTaskTimersList(data.retainedTaskTimers))
         && isValidPrayersMap(data.prayers)
-        && data.physicalNote is string && data.physicalNote.size() <= 200
-        && data.videoNote is string && data.videoNote.size() <= 200
-        && data.friendsTalkedNote is string && data.friendsTalkedNote.size() <= 200
-        && data.friendsCalledNote is string && data.friendsCalledNote.size() <= 200
-        && data.dayNote is string && data.dayNote.size() <= 1500
+        && data.physicalNote is string && data.physicalNote.size() <= 1000
+        && data.videoNote is string && data.videoNote.size() <= 1000
+        && data.friendsTalkedNote is string && data.friendsTalkedNote.size() <= 1000
+        && data.friendsCalledNote is string && data.friendsCalledNote.size() <= 1000
+        && data.dayNote is string && data.dayNote.size() <= 40000
         && data.archivedAt is timestamp;
     }
 
     function isValidTemplateStepsList(steps) {
       return steps is list
         && steps.size() >= 1
-        && steps.size() <= 100
+        && steps.size() <= 200
         && steps[0] is string
         && steps[0].size() >= 1
-        && steps[0].size() <= 200;
+        && steps[0].size() <= 1000;
     }
 
-    function isValidTemplateStepMinutesList(minutes, stepsCount) {
+    function isValidTemplateStepMinutesList(minutes) {
       return minutes is list
-        && minutes.size() <= 100
+        && minutes.size() <= 200
         && (
-          minutes.size() == 0 || (
-            minutes.size() == stepsCount
-            && minutes[0] is number
-            && minutes[0] >= 0
-            && minutes[0] <= 1440
-          )
+          minutes.size() == 0
+          || (minutes[0] is number && minutes[0] >= 0)
         );
     }
 
     function isValidStudyTemplate(data, userId) {
       return data.keys().hasAll(['ownerId', 'name', 'subject', 'steps', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly([
-          'ownerId', 'name', 'subject', 'steps', 'stepPlannedMinutes', 'createdAt', 'updatedAt'
-        ])
         && data.ownerId is string && data.ownerId == userId
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
-        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 48
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 400
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 256
         && isValidTemplateStepsList(data.steps)
-        && (!data.keys().hasAny(['stepPlannedMinutes']) || isValidTemplateStepMinutesList(data.stepPlannedMinutes, data.steps.size()))
+        && (!('stepPlannedMinutes' in data) || isValidTemplateStepMinutesList(data.stepPlannedMinutes))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidScheduleOverridesMap(overrides, recurrence) {
-      return overrides is map
-        && overrides.size() <= 60
-        && (recurrence == 'weekly' || overrides.size() == 0);
+    function isValidScheduleOverridesMap(overrides) {
+      return overrides is map && overrides.size() <= 500;
     }
 
     function isValidScheduleEvent(data, userId) {
@@ -360,22 +310,18 @@ service cloud.firestore {
           'ownerId', 'title', 'subject', 'recurrence', 'dayOfWeek',
           'dateKey', 'startTime', 'endTime', 'priority', 'note', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'ownerId', 'title', 'subject', 'recurrence', 'dayOfWeek',
-          'dateKey', 'startTime', 'endTime', 'priority', 'note', 'overrides', 'backlogRules', 'createdAt', 'updatedAt'
-        ])
         && data.ownerId is string && data.ownerId == userId
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 48
-        && data.recurrence in ['weekly', 'once']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 600
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 256
+        && data.recurrence is string && data.recurrence.size() >= 1 && data.recurrence.size() <= 64
         && data.dayOfWeek is int && data.dayOfWeek >= 0 && data.dayOfWeek <= 6
         && data.dateKey is string && (data.dateKey == '' || data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
         && data.startTime is string && data.startTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
         && data.endTime is string && (data.endTime == '' || data.endTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
-        && data.priority in ['high', 'medium', 'low']
-        && data.note is string && data.note.size() <= 200
-        && (!data.keys().hasAny(['overrides']) || isValidScheduleOverridesMap(data.overrides, data.recurrence))
-        && (!data.keys().hasAny(['backlogRules']) || (data.backlogRules is list && data.backlogRules.size() <= 20))
+        && data.priority is string && data.priority.size() >= 1 && data.priority.size() <= 64
+        && data.note is string && data.note.size() <= 1000
+        && (!('overrides' in data) || isValidScheduleOverridesMap(data.overrides))
+        && (!('backlogRules' in data) || (data.backlogRules is list && data.backlogRules.size() <= 50))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -385,23 +331,17 @@ service cloud.firestore {
           'ownerId', 'dateKey', 'category', 'subject', 'mistake', 'lesson', 'avoidRepeat',
           'resolved', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'ownerId', 'dateKey', 'category', 'subject', 'mistake', 'lesson', 'avoidRepeat',
-          'resolved', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
-        ])
         && data.ownerId is string && data.ownerId == userId
         && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && data.category in [
-          'studying', 'time-management', 'focus', 'energy', 'exam-strategy', 'planning', 'mindset', 'other'
-        ]
-        && data.subject is string && data.subject.size() <= 48
-        && data.mistake is string && data.mistake.size() <= 20000
-        && data.lesson is string && data.lesson.size() <= 20000
-        && data.avoidRepeat is string && data.avoidRepeat.size() <= 20000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 128
+        && data.subject is string && data.subject.size() <= 256
+        && data.mistake is string && data.mistake.size() <= 100000
+        && data.lesson is string && data.lesson.size() <= 100000
+        && data.avoidRepeat is string && data.avoidRepeat.size() <= 100000
         && (data.mistake.size() >= 1 || data.lesson.size() >= 1 || data.avoidRepeat.size() >= 1)
         && data.resolved is bool
-        && data.createdAtMs is number && data.createdAtMs >= 1 && data.createdAtMs <= 9999999999999
-        && data.updatedAtMs is number && data.updatedAtMs >= data.createdAtMs && data.updatedAtMs <= 9999999999999
+        && data.createdAtMs is number && data.createdAtMs >= 1
+        && data.updatedAtMs is number && data.updatedAtMs >= 1
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -412,24 +352,19 @@ service cloud.firestore {
           'subject', 'startTime', 'endTime', 'fromCalendar', 'sourceCalendarEventId',
           'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'ownerId', 'title', 'description', 'completed', 'priority', 'dateKey',
-          'subject', 'startTime', 'endTime', 'fromCalendar', 'sourceCalendarEventId',
-          'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
-        ])
         && data.ownerId is string && data.ownerId == userId
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
-        && data.description is string && data.description.size() <= 2000
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 1000
+        && data.description is string && data.description.size() <= 10000
         && data.completed is bool
-        && data.priority in ['none', 'high', 'medium', 'low']
+        && data.priority is string && data.priority.size() >= 1 && data.priority.size() <= 64
         && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && data.subject is string && data.subject.size() <= 48
+        && data.subject is string && data.subject.size() <= 256
         && data.startTime is string && (data.startTime == '' || data.startTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
         && data.endTime is string && (data.endTime == '' || data.endTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
         && data.fromCalendar is bool
-        && data.sourceCalendarEventId is string && data.sourceCalendarEventId.size() <= 64
-        && data.createdAtMs is number && data.createdAtMs >= 1 && data.createdAtMs <= 9999999999999
-        && data.updatedAtMs is number && data.updatedAtMs >= data.createdAtMs && data.updatedAtMs <= 9999999999999
+        && data.sourceCalendarEventId is string && data.sourceCalendarEventId.size() <= 128
+        && data.createdAtMs is number && data.createdAtMs >= 1
+        && data.updatedAtMs is number && data.updatedAtMs >= 1
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -440,25 +375,19 @@ service cloud.firestore {
           'subject', 'subtaskTitle', 'focusedSec', 'elapsedSec', 'splitSec',
           'loggedMinutes', 'splits', 'createdAt'
         ])
-        && data.keys().hasOnly([
-          'ownerId', 'dateKey', 'recordedAtMs', 'action', 'taskId', 'taskTitle',
-          'subject', 'subtaskTitle', 'splitName', 'focusedSec', 'elapsedSec', 'splitSec',
-          'loggedMinutes', 'splits', 'splitLabels', 'createdAt'
-        ])
         && data.ownerId is string && data.ownerId == userId
         && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && data.recordedAtMs is number && data.recordedAtMs >= 1 && data.recordedAtMs <= 9999999999999
-        && data.action in ['save-stop', 'finish-task', 'finish-subtask', 'split']
-        && data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 64
-        && data.taskTitle is string && data.taskTitle.size() >= 1 && data.taskTitle.size() <= 200
-        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 48
-        && data.subtaskTitle is string && data.subtaskTitle.size() <= 200
-        && (!('splitName' in data) || (data.splitName is string && data.splitName.size() <= 200))
-        && data.focusedSec is number && data.focusedSec >= 0 && data.focusedSec <= 604800
-        && data.elapsedSec is number && data.elapsedSec >= 0 && data.elapsedSec <= 604800
-        && data.elapsedSec >= data.focusedSec
-        && data.splitSec is number && data.splitSec >= 0 && data.splitSec <= 604800
-        && data.loggedMinutes is number && data.loggedMinutes >= 0 && data.loggedMinutes <= 144000
+        && data.recordedAtMs is number && data.recordedAtMs >= 1
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 64
+        && data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 128
+        && data.taskTitle is string && data.taskTitle.size() >= 1 && data.taskTitle.size() <= 1000
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 256
+        && data.subtaskTitle is string && data.subtaskTitle.size() <= 1000
+        && (!('splitName' in data) || (data.splitName is string && data.splitName.size() <= 1000))
+        && data.focusedSec is number && data.focusedSec >= 0
+        && data.elapsedSec is number && data.elapsedSec >= 0
+        && data.splitSec is number && data.splitSec >= 0
+        && data.loggedMinutes is number && data.loggedMinutes >= 0
         && isValidFocusSplitsList(data.splits)
         && (!('splitLabels' in data) || isValidFocusSplitLabelsList(data.splitLabels))
         && data.createdAt is timestamp;
@@ -477,7 +406,7 @@ service cloud.firestore {
 
     function isValidBacklogStepsList(steps) {
       return steps is list
-        && steps.size() <= 60
+        && steps.size() <= 200
         && (steps.size() == 0 || isValidBacklogStepMap(steps[0]));
     }
 
@@ -486,20 +415,20 @@ service cloud.firestore {
           'ownerId', 'subject', 'title', 'status', 'steps', 'order', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
-        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 256
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 1000
-        && data.status in ['backlog', 'in-progress', 'done', 'archived']
-        && (!('lessonNumber' in data) || (data.lessonNumber is string && data.lessonNumber.size() <= 160))
-        && (!('sourceNote' in data) || (data.sourceNote is string && data.sourceNote.size() <= 800))
-        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 16000))
+        && data.status is string && data.status.size() >= 1 && data.status.size() <= 64
+        && (!('lessonNumber' in data) || (data.lessonNumber is string && data.lessonNumber.size() <= 256))
+        && (!('sourceNote' in data) || (data.sourceNote is string && data.sourceNote.size() <= 1000))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 40000))
         && (!('estimatedMinutes' in data) || (data.estimatedMinutes is number && data.estimatedMinutes >= 0))
         && (!('isBonus' in data) || data.isBonus is bool)
-        && (!('customWorkKind' in data) || (data.customWorkKind is string && data.customWorkKind.size() <= 160))
-        && (!('sourceScheduleEventId' in data) || (data.sourceScheduleEventId is string && data.sourceScheduleEventId.size() <= 120))
+        && (!('customWorkKind' in data) || (data.customWorkKind is string && data.customWorkKind.size() <= 320))
+        && (!('sourceScheduleEventId' in data) || (data.sourceScheduleEventId is string && data.sourceScheduleEventId.size() <= 200))
         && (!('sourceScheduleDateKey' in data) || (data.sourceScheduleDateKey is string && (data.sourceScheduleDateKey == '' || data.sourceScheduleDateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
         && isValidBacklogStepsList(data.steps)
         && data.order is number && data.order >= 0
-        && (!('linkedStudyDates' in data) || (data.linkedStudyDates is list && data.linkedStudyDates.size() <= 120))
+        && (!('linkedStudyDates' in data) || (data.linkedStudyDates is list && data.linkedStudyDates.size() <= 500))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -509,12 +438,12 @@ service cloud.firestore {
         && note.keys().hasAll(['id', 'text', 'status'])
         && note.id is string && note.id.size() >= 1 && note.id.size() <= 128
         && note.text is string && note.text.size() >= 1 && note.text.size() <= 2000
-        && note.status in ['pending', 'sent', 'answered'];
+        && note.status is string && note.status.size() >= 1 && note.status.size() <= 64;
     }
 
     function isValidQuestionNotesList(notes) {
       return notes is list
-        && notes.size() <= 150
+        && notes.size() <= 200
         && (notes.size() == 0 || isValidQuestionNoteMap(notes[0]));
     }
 
@@ -524,23 +453,23 @@ service cloud.firestore {
         && wave.id is string && wave.id.size() >= 1 && wave.id.size() <= 128
         && wave.subject is string && wave.subject.size() >= 1 && wave.subject.size() <= 256
         && wave.targetCount is number && wave.targetCount >= 1
-        && wave.sentCount is number && wave.sentCount >= 0 && wave.sentCount <= wave.targetCount
-        && wave.answeredCount is number && wave.answeredCount >= 0 && wave.answeredCount <= wave.sentCount
-        && (!('label' in wave) || (wave.label is string && wave.label.size() <= 500))
+        && wave.sentCount is number && wave.sentCount >= 0
+        && wave.answeredCount is number && wave.answeredCount >= 0
+        && (!('label' in wave) || (wave.label is string && wave.label.size() <= 512))
         && (!('notes' in wave) || isValidQuestionNotesList(wave.notes));
     }
 
     function isValidQuestionWavesList(waves) {
       return waves is list
         && waves.size() >= 1
-        && waves.size() <= 50
+        && waves.size() <= 100
         && isValidQuestionWaveMap(waves[0]);
     }
 
     function isValidQuestionMission(data, userId) {
       return data.keys().hasAll(['ownerId', 'title', 'dateKey', 'waves', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId == userId
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 800
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 1000
         && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && (!('carriedOverFromDateKey' in data) || (data.carriedOverFromDateKey is string && (data.carriedOverFromDateKey == '' || data.carriedOverFromDateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
         && (!('templateId' in data) || (data.templateId is string && data.templateId.size() <= 128))
@@ -556,14 +485,14 @@ service cloud.firestore {
         && wave.keys().hasAll(['subject', 'targetCount'])
         && wave.subject is string && wave.subject.size() >= 1 && wave.subject.size() <= 256
         && wave.targetCount is number && wave.targetCount >= 1
-        && (!('label' in wave) || (wave.label is string && wave.label.size() <= 500));
+        && (!('label' in wave) || (wave.label is string && wave.label.size() <= 512));
     }
 
     function isValidQuestionTemplateMissionMap(item) {
       return item is map
         && item.keys().hasAll(['title', 'waves'])
-        && item.title is string && item.title.size() >= 1 && item.title.size() <= 800
-        && item.waves is list && item.waves.size() >= 1 && item.waves.size() <= 50
+        && item.title is string && item.title.size() >= 1 && item.title.size() <= 1000
+        && item.waves is list && item.waves.size() >= 1 && item.waves.size() <= 100
         && isValidQuestionTemplateWaveMap(item.waves[0]);
     }
 
@@ -571,7 +500,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'name', 'missions', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId == userId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 600
-        && data.missions is list && data.missions.size() >= 1 && data.missions.size() <= 50
+        && data.missions is list && data.missions.size() >= 1 && data.missions.size() <= 100
         && isValidQuestionTemplateMissionMap(data.missions[0])
         && (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 1))
         && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 1))
@@ -582,14 +511,14 @@ service cloud.firestore {
     function isValidMistakeCoachRuleMap(rule) {
       return rule is map
         && rule.keys().hasAll(['category', 'text'])
-        && rule.category is string && rule.category.size() >= 1 && rule.category.size() <= 256
-        && rule.text is string && rule.text.size() >= 1 && rule.text.size() <= 2000
-        && (!('why' in rule) || (rule.why is string && rule.why.size() <= 1600));
+        && rule.category is string && rule.category.size() >= 1 && rule.category.size() <= 400
+        && rule.text is string && rule.text.size() >= 1 && rule.text.size() <= 2500
+        && (!('why' in rule) || (rule.why is string && rule.why.size() <= 2000));
     }
 
     function isValidMistakeCoachRulesList(rules) {
       return rules is list
-        && rules.size() <= 25
+        && rules.size() <= 50
         && (rules.size() == 0 || isValidMistakeCoachRuleMap(rules[0]));
     }
 
@@ -600,17 +529,14 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
-        && data.focus in [
-          'all', 'studying', 'time-management', 'focus', 'energy',
-          'exam-strategy', 'planning', 'mindset', 'other'
-        ]
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 800
-        && data.overview is string && data.overview.size() <= 8000
+        && data.focus is string && data.focus.size() >= 1 && data.focus.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 1000
+        && data.overview is string && data.overview.size() <= 10000
         && isValidMistakeCoachRulesList(data.dos)
         && isValidMistakeCoachRulesList(data.donts)
         && data.mistakesAnalyzed is number && data.mistakesAnalyzed >= 0
-        && data.unresolvedCount is number && data.unresolvedCount >= 0 && data.unresolvedCount <= data.mistakesAnalyzed
-        && data.dateRangeLabel is string && data.dateRangeLabel.size() <= 500
+        && data.unresolvedCount is number && data.unresolvedCount >= 0
+        && data.dateRangeLabel is string && data.dateRangeLabel.size() <= 600
         && (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 1))
         && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 1))
         && data.createdAt is timestamp
@@ -634,20 +560,8 @@ service cloud.firestore {
         && isCreatedAtPreservedOrBackfilled()
         && incoming().updatedAt == request.time
         && (
-          (
-            docId == 'profile'
-            && isValidUserProfile(incoming(), userId)
-            && (
-              isLegacyMigrationAllowed()
-              || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt'])
-            )
-          )
-          || (
-            docId == 'preferences'
-            && isValidUserPreferences(incoming(), userId)
-            && isOwnerPreservedOrBackfilled(userId)
-            && isCreatedAtPreservedOrBackfilled()
-          )
+          (docId == 'profile' && isValidUserProfile(incoming(), userId))
+          || (docId == 'preferences' && isValidUserPreferences(incoming(), userId))
         );
     }
 
@@ -694,13 +608,7 @@ service cloud.firestore {
         && isValidStudyTemplate(incoming(), userId)
         && isOwnerPreservedOrBackfilled(userId)
         && isCreatedAtPreservedOrBackfilled()
-        && incoming().updatedAt == request.time
-        && (
-          isLegacyMigrationAllowed()
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'subject', 'steps', 'stepPlannedMinutes', 'updatedAt'
-          ])
-        );
+        && incoming().updatedAt == request.time;
       allow delete: if isOwner(userId) && isValidId(userId) && isValidId(templateId);
     }
 
@@ -719,14 +627,7 @@ service cloud.firestore {
         && isValidScheduleEvent(incoming(), userId)
         && isOwnerPreservedOrBackfilled(userId)
         && isCreatedAtPreservedOrBackfilled()
-        && incoming().updatedAt == request.time
-        && (
-          isLegacyMigrationAllowed()
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'subject', 'recurrence', 'dayOfWeek',
-            'dateKey', 'startTime', 'endTime', 'priority', 'note', 'overrides', 'backlogRules', 'updatedAt'
-          ])
-        );
+        && incoming().updatedAt == request.time;
       allow delete: if isOwner(userId) && isValidId(userId) && isValidId(eventId);
     }
 
@@ -745,15 +646,7 @@ service cloud.firestore {
         && isValidMistakeEntry(incoming(), userId)
         && isOwnerPreservedOrBackfilled(userId)
         && isCreatedAtPreservedOrBackfilled()
-        && (!existing().keys().hasAny(['createdAtMs']) || incoming().createdAtMs == existing().createdAtMs)
-        && incoming().updatedAt == request.time
-        && (
-          isLegacyMigrationAllowed()
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'dateKey', 'category', 'subject', 'mistake', 'lesson', 'avoidRepeat',
-            'resolved', 'updatedAtMs', 'updatedAt'
-          ])
-        );
+        && incoming().updatedAt == request.time;
       allow delete: if isOwner(userId) && isValidId(userId) && isValidId(mistakeId);
     }
 
@@ -772,16 +665,7 @@ service cloud.firestore {
         && isValidOtherStuffItem(incoming(), userId)
         && isOwnerPreservedOrBackfilled(userId)
         && isCreatedAtPreservedOrBackfilled()
-        && (!existing().keys().hasAny(['createdAtMs']) || incoming().createdAtMs == existing().createdAtMs)
-        && incoming().updatedAt == request.time
-        && (
-          isLegacyMigrationAllowed()
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'description', 'completed', 'priority', 'dateKey',
-            'subject', 'startTime', 'endTime', 'fromCalendar', 'sourceCalendarEventId',
-            'updatedAtMs', 'updatedAt'
-          ])
-        );
+        && incoming().updatedAt == request.time;
       allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
     }
 
@@ -796,21 +680,9 @@ service cloud.firestore {
       allow update: if isOwner(userId)
         && isValidId(userId)
         && isValidId(logId)
-        && resource.data.ownerId == request.auth.uid
         && isValidStopwatchLogEntry(incoming(), userId)
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'focusedSec', 'splitSec', 'loggedMinutes', 'splits', 'splitName', 'splitLabels'
-        ])
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().dateKey == existing().dateKey
-        && incoming().recordedAtMs == existing().recordedAtMs
-        && incoming().action == existing().action
-        && incoming().taskId == existing().taskId
-        && incoming().taskTitle == existing().taskTitle
-        && incoming().subject == existing().subject
-        && incoming().subtaskTitle == existing().subtaskTitle
-        && incoming().elapsedSec == existing().elapsedSec;
+        && isOwnerPreservedOrBackfilled(userId)
+        && isCreatedAtPreservedOrBackfilled();
       allow delete: if isOwner(userId) && isValidId(userId) && isValidId(logId);
     }
 

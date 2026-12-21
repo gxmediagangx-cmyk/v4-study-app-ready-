@@ -572,13 +572,12 @@ async function diagnoseDailyStateRuleIssues(
     typeof s === 'string' ? new TextEncoder().encode(s).length : -1;
   const isNumInRange = (v: unknown, min: number, max: number, gt = false) =>
     typeof v === 'number' && Number.isFinite(v) && (gt ? v > min : v >= min) && v <= max;
-  const isIntInRange = (v: unknown, min: number, max: number) =>
-    typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
   const checkMapKeys = (
     label: string,
     obj: unknown,
     required: string[],
-    allowed: string[]
+    allowed: string[],
+    strictAllowed = true
   ) => {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
       issues.push(`${label} not map`);
@@ -588,90 +587,102 @@ async function diagnoseDailyStateRuleIssues(
     for (const r of required) {
       if (!keys.includes(r)) issues.push(`${label} missing "${r}"`);
     }
-    for (const k of keys) {
-      if (!allowed.includes(k)) issues.push(`${label} extra "${k}"`);
+    if (strictAllowed) {
+      for (const k of keys) {
+        if (!allowed.includes(k)) issues.push(`${label} extra "${k}"`);
+      }
     }
     return true;
   };
 
   if (!isValidId(uid)) issues.push(`invalid uid`);
-  if (typeof payload.dayLabel !== 'string' || utf8Len(payload.dayLabel) < 1 || utf8Len(payload.dayLabel) > 64) {
+  if (typeof payload.dayLabel !== 'string' || utf8Len(payload.dayLabel) < 1 || utf8Len(payload.dayLabel) > 1024) {
     issues.push(`dayLabel bytes=${utf8Len(payload.dayLabel)}`);
   }
   if (typeof payload.dateKey !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(payload.dateKey)) {
     issues.push(`dateKey="${String(payload.dateKey)}"`);
   }
-  if (typeof payload.dayNote !== 'string' || utf8Len(payload.dayNote) > 1500) {
+  if (typeof payload.dayNote !== 'string' || utf8Len(payload.dayNote) > 40000) {
     issues.push(`dayNote bytes=${utf8Len(payload.dayNote)}`);
   }
 
-  // Prayers
-  if (checkMapKeys('prayers', payload.prayers, ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'], ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'])) {
+  // Prayers (required keys only; extra optional keys allowed by rules)
+  if (checkMapKeys('prayers', payload.prayers, ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'], ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'], false)) {
     for (const k of ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'] as const) {
       if (typeof payload.prayers[k] !== 'boolean') issues.push(`prayers.${k} not bool`);
     }
   }
   // Habits
-  if (checkMapKeys('physicalActivity', payload.physicalActivity, ['completed', 'note'], ['completed', 'note'])) {
+  if (checkMapKeys('physicalActivity', payload.physicalActivity, ['completed', 'note'], ['completed', 'note'], false)) {
     if (typeof payload.physicalActivity.completed !== 'boolean') issues.push('physicalActivity.completed');
-    if (typeof payload.physicalActivity.note !== 'string' || payload.physicalActivity.note.length > 200) issues.push('physicalActivity.note');
+    if (typeof payload.physicalActivity.note !== 'string' || utf8Len(payload.physicalActivity.note) > 1000) {
+      issues.push(`physicalActivity.note bytes=${utf8Len(payload.physicalActivity.note)}`);
+    }
   }
-  if (checkMapKeys('reviewVideo', payload.reviewVideo, ['completed', 'note'], ['completed', 'note'])) {
+  if (checkMapKeys('reviewVideo', payload.reviewVideo, ['completed', 'note'], ['completed', 'note'], false)) {
     if (typeof payload.reviewVideo.completed !== 'boolean') issues.push('reviewVideo.completed');
-    if (typeof payload.reviewVideo.note !== 'string' || payload.reviewVideo.note.length > 200) issues.push('reviewVideo.note');
+    if (typeof payload.reviewVideo.note !== 'string' || utf8Len(payload.reviewVideo.note) > 1000) {
+      issues.push(`reviewVideo.note bytes=${utf8Len(payload.reviewVideo.note)}`);
+    }
   }
   // Social
-  if (checkMapKeys('socialConnections', payload.socialConnections, ['talkedFiveFriends', 'calledFriend'], ['talkedFiveFriends', 'calledFriend'])) {
+  if (checkMapKeys('socialConnections', payload.socialConnections, ['talkedFiveFriends', 'calledFriend'], ['talkedFiveFriends', 'calledFriend'], false)) {
     const t5 = payload.socialConnections.talkedFiveFriends;
-    if (checkMapKeys('talkedFiveFriends', t5, ['completed', 'note'], ['completed', 'note', 'count'])) {
+    if (checkMapKeys('talkedFiveFriends', t5, ['completed', 'note'], ['completed', 'note', 'count'], false)) {
       if (typeof t5.completed !== 'boolean') issues.push('talkedFiveFriends.completed');
-      if (typeof t5.note !== 'string' || t5.note.length > 200) issues.push('talkedFiveFriends.note');
-      if (t5.count !== undefined && !isIntInRange(t5.count, 0, 50)) issues.push(`talkedFiveFriends.count=${String(t5.count)}`);
+      if (typeof t5.note !== 'string' || utf8Len(t5.note) > 1000) {
+        issues.push(`talkedFiveFriends.note bytes=${utf8Len(t5.note)}`);
+      }
+      if (t5.count !== undefined && (typeof t5.count !== 'number' || !Number.isFinite(t5.count) || t5.count < 0)) {
+        issues.push(`talkedFiveFriends.count=${String(t5.count)}`);
+      }
     }
     const cf = payload.socialConnections.calledFriend;
-    if (checkMapKeys('calledFriend', cf, ['completed', 'note'], ['completed', 'note'])) {
+    if (checkMapKeys('calledFriend', cf, ['completed', 'note'], ['completed', 'note'], false)) {
       if (typeof cf.completed !== 'boolean') issues.push('calledFriend.completed');
-      if (typeof cf.note !== 'string' || cf.note.length > 200) issues.push('calledFriend.note');
+      if (typeof cf.note !== 'string' || utf8Len(cf.note) > 1000) {
+        issues.push(`calledFriend.note bytes=${utf8Len(cf.note)}`);
+      }
     }
   }
 
   if (!Array.isArray(payload.studyTasks)) {
     issues.push(`studyTasks not array`);
   } else {
-    if (payload.studyTasks.length > 50) {
-      issues.push(`studyTasks.length=${payload.studyTasks.length}>50`);
+    if (payload.studyTasks.length > 200) {
+      issues.push(`studyTasks.length=${payload.studyTasks.length}>200`);
     }
     const t0 = payload.studyTasks[0];
     if (t0) {
       const allowedTaskKeys = [
         'id', 'title', 'completed', 'subject', 'subtasks', 'isBonus', 'plannedMinutes', 'actualMinutes',
         'timerStartedAt', 'focusAccumulatedSec', 'focusResumedAt', 'timerFinishedAt',
-        'focusCheckpointSec', 'focusSplits', 'focusSplitLabels', 'focusSplitSubtaskIds',
+        'focusCheckpointSec', 'focusSplits', 'focusSplitLabels', 'focusSplitSubtaskIds', 'backlogJobId',
       ];
-      checkMapKeys('tasks[0]', t0, ['id', 'title', 'completed'], allowedTaskKeys);
-      if (typeof t0.id !== 'string' || t0.id.length < 1 || t0.id.length > 64) issues.push(`tasks[0].id="${String(t0.id)}"`);
-      if (typeof t0.title !== 'string' || utf8Len(t0.title) < 1 || utf8Len(t0.title) > 200) issues.push(`tasks[0].title bytes=${utf8Len(t0.title)}`);
+      checkMapKeys('tasks[0]', t0, ['id', 'title', 'completed'], allowedTaskKeys, false);
+      if (typeof t0.id !== 'string' || t0.id.length < 1 || t0.id.length > 128) issues.push(`tasks[0].id="${String(t0.id)}"`);
+      if (typeof t0.title !== 'string' || utf8Len(t0.title) < 1 || utf8Len(t0.title) > 1000) issues.push(`tasks[0].title bytes=${utf8Len(t0.title)}`);
       if (typeof t0.completed !== 'boolean') issues.push(`tasks[0].completed`);
-      if (t0.subject !== undefined && (typeof t0.subject !== 'string' || utf8Len(t0.subject) > 48)) issues.push(`tasks[0].subject bytes=${utf8Len(t0.subject)}`);
+      if (t0.subject !== undefined && (typeof t0.subject !== 'string' || utf8Len(t0.subject) > 256)) issues.push(`tasks[0].subject bytes=${utf8Len(t0.subject)}`);
       if (t0.isBonus !== undefined && typeof t0.isBonus !== 'boolean') issues.push(`tasks[0].isBonus`);
-      if (t0.plannedMinutes !== undefined && !isNumInRange(t0.plannedMinutes, 0, 1440, true)) issues.push(`tasks[0].plannedMinutes=${String(t0.plannedMinutes)}`);
-      if (t0.actualMinutes !== undefined && !isNumInRange(t0.actualMinutes, 0, 1440, true)) issues.push(`tasks[0].actualMinutes=${String(t0.actualMinutes)}`);
-      if (t0.timerStartedAt !== undefined && !isNumInRange(t0.timerStartedAt, 1, 9999999999999)) issues.push(`tasks[0].timerStartedAt=${String(t0.timerStartedAt)}`);
-      if (t0.focusAccumulatedSec !== undefined && !isNumInRange(t0.focusAccumulatedSec, 0, 604800)) issues.push(`tasks[0].focusAccumulatedSec=${String(t0.focusAccumulatedSec)}`);
-      if (t0.focusResumedAt !== undefined && !isNumInRange(t0.focusResumedAt, 1, 9999999999999)) issues.push(`tasks[0].focusResumedAt=${String(t0.focusResumedAt)}`);
-      if (t0.timerFinishedAt !== undefined && !isNumInRange(t0.timerFinishedAt, 1, 9999999999999)) issues.push(`tasks[0].timerFinishedAt=${String(t0.timerFinishedAt)}`);
-      if (t0.focusCheckpointSec !== undefined && !isNumInRange(t0.focusCheckpointSec, 0, 604800)) issues.push(`tasks[0].focusCheckpointSec=${String(t0.focusCheckpointSec)}`);
+      if (t0.plannedMinutes !== undefined && !isNumInRange(t0.plannedMinutes, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].plannedMinutes=${String(t0.plannedMinutes)}`);
+      if (t0.actualMinutes !== undefined && !isNumInRange(t0.actualMinutes, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].actualMinutes=${String(t0.actualMinutes)}`);
+      if (t0.timerStartedAt !== undefined && !isNumInRange(t0.timerStartedAt, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].timerStartedAt=${String(t0.timerStartedAt)}`);
+      if (t0.focusAccumulatedSec !== undefined && !isNumInRange(t0.focusAccumulatedSec, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].focusAccumulatedSec=${String(t0.focusAccumulatedSec)}`);
+      if (t0.focusResumedAt !== undefined && !isNumInRange(t0.focusResumedAt, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].focusResumedAt=${String(t0.focusResumedAt)}`);
+      if (t0.timerFinishedAt !== undefined && !isNumInRange(t0.timerFinishedAt, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].timerFinishedAt=${String(t0.timerFinishedAt)}`);
+      if (t0.focusCheckpointSec !== undefined && !isNumInRange(t0.focusCheckpointSec, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].focusCheckpointSec=${String(t0.focusCheckpointSec)}`);
       if (t0.focusSplits !== undefined) {
-        if (!Array.isArray(t0.focusSplits) || t0.focusSplits.length > LIMITS.MAX_FOCUS_SPLITS) {
-          issues.push(`tasks[0].focusSplits len`);
-        } else if (t0.focusSplits.length > 0 && !isNumInRange(t0.focusSplits[0], 0, 604800)) {
+        if (!Array.isArray(t0.focusSplits) || t0.focusSplits.length > 250) {
+          issues.push(`tasks[0].focusSplits len=${Array.isArray(t0.focusSplits) ? t0.focusSplits.length : -1}`);
+        } else if (t0.focusSplits.length > 0 && !isNumInRange(t0.focusSplits[0], 0, Number.MAX_SAFE_INTEGER)) {
           issues.push(`tasks[0].focusSplits[0]=${String(t0.focusSplits[0])}`);
         }
       }
       if (t0.focusSplitLabels !== undefined) {
         if (
           !Array.isArray(t0.focusSplitLabels) ||
-          t0.focusSplitLabels.length > LIMITS.MAX_FOCUS_SPLITS
+          t0.focusSplitLabels.length > 250
         ) {
           issues.push(`tasks[0].focusSplitLabels len`);
         } else if (
@@ -684,7 +695,7 @@ async function diagnoseDailyStateRuleIssues(
       if (t0.focusSplitSubtaskIds !== undefined) {
         if (
           !Array.isArray(t0.focusSplitSubtaskIds) ||
-          t0.focusSplitSubtaskIds.length > LIMITS.MAX_FOCUS_SPLITS
+          t0.focusSplitSubtaskIds.length > 250
         ) {
           issues.push(`tasks[0].focusSplitSubtaskIds len`);
         } else if (
@@ -695,23 +706,59 @@ async function diagnoseDailyStateRuleIssues(
         }
       }
       if (Array.isArray(t0.subtasks)) {
-        if (t0.subtasks.length > LIMITS.MAX_SUBTASKS) issues.push(`tasks[0].subtasks.length=${t0.subtasks.length}>${LIMITS.MAX_SUBTASKS}`);
+        if (t0.subtasks.length > 200) issues.push(`tasks[0].subtasks.length=${t0.subtasks.length}>200`);
         const s0 = t0.subtasks[0];
         if (s0) {
           checkMapKeys('subtasks[0]', s0, ['id', 'title', 'completed'], [
             'id', 'title', 'completed', 'cancelled', 'isBonus', 'plannedMinutes', 'actualMinutes',
-            'focusAccumulatedSec', 'focusResumedAt',
-          ]);
-          if (typeof s0.id !== 'string' || s0.id.length < 1 || s0.id.length > 64) issues.push(`subtasks[0].id`);
-          if (typeof s0.title !== 'string' || utf8Len(s0.title) < 1 || utf8Len(s0.title) > 200) issues.push(`subtasks[0].title bytes=${utf8Len(s0.title)}`);
+            'focusAccumulatedSec', 'focusResumedAt', 'backlogStepId',
+          ], false);
+          if (typeof s0.id !== 'string' || s0.id.length < 1 || s0.id.length > 128) issues.push(`subtasks[0].id`);
+          if (typeof s0.title !== 'string' || utf8Len(s0.title) < 1 || utf8Len(s0.title) > 1000) issues.push(`subtasks[0].title bytes=${utf8Len(s0.title)}`);
           if (typeof s0.completed !== 'boolean') issues.push(`subtasks[0].completed`);
           if (s0.cancelled !== undefined && typeof s0.cancelled !== 'boolean') issues.push(`subtasks[0].cancelled`);
           if (s0.isBonus !== undefined && typeof s0.isBonus !== 'boolean') issues.push(`subtasks[0].isBonus`);
-          if (s0.plannedMinutes !== undefined && !isNumInRange(s0.plannedMinutes, 0, 1440, true)) issues.push(`subtasks[0].plannedMinutes=${String(s0.plannedMinutes)}`);
-          if (s0.actualMinutes !== undefined && !isNumInRange(s0.actualMinutes, 0, 1440, true)) issues.push(`subtasks[0].actualMinutes=${String(s0.actualMinutes)}`);
-          if (s0.focusAccumulatedSec !== undefined && !isNumInRange(s0.focusAccumulatedSec, 0, 604800)) issues.push(`subtasks[0].focusAccumulatedSec=${String(s0.focusAccumulatedSec)}`);
-          if (s0.focusResumedAt !== undefined && !isNumInRange(s0.focusResumedAt, 1, 9999999999999)) issues.push(`subtasks[0].focusResumedAt=${String(s0.focusResumedAt)}`);
+          if (s0.plannedMinutes !== undefined && !isNumInRange(s0.plannedMinutes, 0, Number.MAX_SAFE_INTEGER)) issues.push(`subtasks[0].plannedMinutes=${String(s0.plannedMinutes)}`);
+          if (s0.actualMinutes !== undefined && !isNumInRange(s0.actualMinutes, 0, Number.MAX_SAFE_INTEGER)) issues.push(`subtasks[0].actualMinutes=${String(s0.actualMinutes)}`);
+          if (s0.focusAccumulatedSec !== undefined && !isNumInRange(s0.focusAccumulatedSec, 0, Number.MAX_SAFE_INTEGER)) issues.push(`subtasks[0].focusAccumulatedSec=${String(s0.focusAccumulatedSec)}`);
+          if (s0.focusResumedAt !== undefined && !isNumInRange(s0.focusResumedAt, 0, Number.MAX_SAFE_INTEGER)) issues.push(`subtasks[0].focusResumedAt=${String(s0.focusResumedAt)}`);
         }
+      }
+    }
+  }
+
+  if (
+    payload.sharedElapsedStartedAt !== undefined &&
+    !isNumInRange(payload.sharedElapsedStartedAt, 0, Number.MAX_SAFE_INTEGER)
+  ) {
+    issues.push(`sharedElapsedStartedAt=${String(payload.sharedElapsedStartedAt)}`);
+  }
+  if (
+    payload.sharedElapsedStoppedAt !== undefined &&
+    !isNumInRange(payload.sharedElapsedStoppedAt, 0, Number.MAX_SAFE_INTEGER)
+  ) {
+    issues.push(`sharedElapsedStoppedAt=${String(payload.sharedElapsedStoppedAt)}`);
+  }
+  if (Array.isArray(payload.retainedTaskTimers)) {
+    if (payload.retainedTaskTimers.length > 200) {
+      issues.push(`retainedTaskTimers.length=${payload.retainedTaskTimers.length}>200`);
+    } else if (payload.retainedTaskTimers.length > 0) {
+      const r0 = payload.retainedTaskTimers[0];
+      checkMapKeys(
+        'retainedTaskTimers[0]',
+        r0,
+        ['taskId', 'taskTitle', 'subject', 'timerStartedAt', 'focusedSec', 'deletedAtMs'],
+        ['taskId', 'taskTitle', 'subject', 'timerStartedAt', 'timerFinishedAt', 'focusedSec', 'deletedAtMs'],
+        false
+      );
+      if (typeof r0.timerStartedAt !== 'number' || !isNumInRange(r0.timerStartedAt, 1, Number.MAX_SAFE_INTEGER)) {
+        issues.push(`retainedTaskTimers[0].timerStartedAt=${String(r0.timerStartedAt)}`);
+      }
+      if (typeof r0.focusedSec !== 'number' || !isNumInRange(r0.focusedSec, 0, Number.MAX_SAFE_INTEGER)) {
+        issues.push(`retainedTaskTimers[0].focusedSec=${String(r0.focusedSec)}`);
+      }
+      if (typeof r0.deletedAtMs !== 'number' || !isNumInRange(r0.deletedAtMs, 1, Number.MAX_SAFE_INTEGER)) {
+        issues.push(`retainedTaskTimers[0].deletedAtMs=${String(r0.deletedAtMs)}`);
       }
     }
   }

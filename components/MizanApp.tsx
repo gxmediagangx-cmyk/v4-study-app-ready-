@@ -251,6 +251,7 @@ function getTimeGreeting(): string {
 
 function MizanWorkspace() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [showSyncDetails, setShowSyncDetails] = useState(false);
   const [selectedStopwatchTaskId, setSelectedStopwatchTaskId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     try {
@@ -312,6 +313,7 @@ function MizanWorkspace() {
     user,
     authLoading,
     stateExistsRef,
+    cloudBlockedRef,
     dailyState,
     setDailyState,
     records,
@@ -3960,6 +3962,7 @@ function MizanWorkspace() {
     setDailyState(nextDayState);
     saveLocalState(nextDayState);
 
+    let cloudArchived = true;
     if (canCloudSync && user) {
       try {
         await archiveDayAtomic(
@@ -3969,8 +3972,17 @@ function MizanWorkspace() {
           stateExistsRef.current
         );
         stateExistsRef.current = true;
+        cloudBlockedRef.current = false;
         clearLocalPhoneCopy();
       } catch (err) {
+        cloudArchived = false;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          msg.includes('Missing or insufficient permissions') ||
+          msg.includes('PERMISSION_DENIED')
+        ) {
+          cloudBlockedRef.current = true;
+        }
         setSyncError(formatCloudErrorMessage(err));
       }
     }
@@ -3983,7 +3995,9 @@ function MizanWorkspace() {
 
     setNewDayOpen(false);
     showToast(
-      `Saved "${archivedRecord.dayLabel}" (${archivedRecord.overallScore}%). Now on ${nextDayState.dayLabel}.${carriedSuffix}`
+      cloudArchived
+        ? `Saved "${archivedRecord.dayLabel}" (${archivedRecord.overallScore}%). Now on ${nextDayState.dayLabel}.${carriedSuffix}`
+        : `Saved "${archivedRecord.dayLabel}" locally (cloud sync blocked). Now on ${nextDayState.dayLabel}.${carriedSuffix}`
     );
   };
 
@@ -4639,32 +4653,63 @@ function MizanWorkspace() {
             </div>
           )}
 
-          {syncError && (
-            <div
-              role="alert"
-              className="bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 px-4 py-3 rounded-xl text-sm flex items-center justify-between gap-4"
-            >
-              <span>{syncError}</span>
-              <div className="flex items-center gap-3 shrink-0">
-                {canCloudSync && (
-                  <button
-                    type="button"
-                    onClick={retryCloudSync}
-                    className="text-xs font-semibold text-amber-900 dark:text-amber-200 underline"
-                  >
-                    Retry Sync
-                  </button>
+          {syncError && (() => {
+            const splitMarker = syncError.indexOf(' (existsInCloud=');
+            const fallbackMarker = splitMarker === -1 ? syncError.indexOf(' (Local check failed:') : splitMarker;
+            const tailIdx = fallbackMarker !== -1 ? syncError.indexOf('. All edits are saved locally', fallbackMarker) : -1;
+            const hasDetails = fallbackMarker !== -1 && tailIdx !== -1;
+            const summaryText = hasDetails
+              ? `${syncError.slice(0, fallbackMarker)}${syncError.slice(tailIdx)}`
+              : syncError;
+            const detailsText = hasDetails ? syncError.slice(fallbackMarker + 2, tailIdx - 1) : '';
+            return (
+              <div
+                role="alert"
+                className="bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 px-4 py-3 rounded-xl text-sm overflow-hidden"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                    {summaryText}
+                  </span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {hasDetails && (
+                      <button
+                        type="button"
+                        onClick={() => setShowSyncDetails((prev) => !prev)}
+                        className="text-xs font-medium text-amber-900 dark:text-amber-300 hover:underline whitespace-nowrap"
+                      >
+                        {showSyncDetails ? 'Hide details' : 'Details'}
+                      </button>
+                    )}
+                    {canCloudSync && (
+                      <button
+                        type="button"
+                        onClick={retryCloudSync}
+                        className="text-xs font-semibold text-amber-900 dark:text-amber-200 underline whitespace-nowrap"
+                      >
+                        Retry Sync
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSyncDetails(false);
+                        setSyncError(null);
+                      }}
+                      className="text-xs font-medium text-amber-900 dark:text-amber-300 hover:underline whitespace-nowrap"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+                {hasDetails && showSyncDetails && (
+                  <p className="mt-2 pt-2 border-t border-amber-200/70 dark:border-amber-800/70 font-mono text-[11px] leading-relaxed text-amber-900/80 dark:text-amber-200/80 break-all whitespace-pre-wrap">
+                    {detailsText}
+                  </p>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setSyncError(null)}
-                  className="text-xs font-medium text-amber-900 dark:text-amber-300 hover:underline"
-                >
-                  Dismiss
-                </button>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {!hydrated ? (
             <div className="space-y-5" aria-label="Loading workspace">

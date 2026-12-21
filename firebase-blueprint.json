@@ -15,13 +15,13 @@
         "displayName": {
           "type": "string",
           "description": "Display name for the user.",
-          "maxLength": 120
+          "maxLength": 512
         },
         "email": {
           "type": "string",
           "format": "email",
           "description": "User email address.",
-          "maxLength": 200
+          "maxLength": 512
         },
         "createdAt": {
           "type": "string",
@@ -51,12 +51,12 @@
         "selectedAvatarId": {
           "type": "string",
           "description": "Equipped pet reward ID, 'default', or empty string.",
-          "maxLength": 64
+          "maxLength": 128
         },
         "themeSurface": {
           "type": "string",
           "description": "Active surface theme palette ID or empty string.",
-          "maxLength": 40
+          "maxLength": 128
         },
         "nextFocus": {
           "type": "object",
@@ -72,11 +72,11 @@
         },
         "missionTemplates": {
           "type": "array",
-          "description": "Optional reusable Daily Mission routine templates (max 40)."
+          "description": "Optional reusable Daily Mission routine templates (max 100)."
         },
         "missionHistory": {
           "type": "array",
-          "description": "Optional standalone Daily Mission completion history entries (max 365). Never affects Overall Progress."
+          "description": "Optional standalone Daily Mission completion history entries (max 1000). Never affects Overall Progress."
         },
         "createdAt": {
           "type": "string",
@@ -107,7 +107,7 @@
           "type": "string",
           "description": "Human-readable label for the current active day.",
           "minLength": 1,
-          "maxLength": 64
+          "maxLength": 1024
         },
         "dateKey": {
           "type": "string",
@@ -118,40 +118,40 @@
         },
         "studyTasks": {
           "type": "array",
-          "description": "Bounded list of up to 50 daily study tasks, each with optional subject (<= 48 chars), optional isBonus bool, optional plannedMinutes/actualMinutes (>0..1440, decimals allowed e.g. 4.5), optional dual-timer integers (timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits up to 100, optional parallel focusSplitLabels up to 100 strings <= 200 chars / 1000 UTF-8 bytes, optional parallel focusSplitSubtaskIds up to 100 strings <= 128 chars with '' when not linked), and up to 100 subtasks (with optional cancelled/isBonus bools, optional plannedMinutes/actualMinutes >0..1440, and optional independent focusAccumulatedSec/focusResumedAt timer numbers)."
+          "description": "Bounded list of up to 200 daily study tasks, each with optional subject (<= 256 UTF-8 bytes), optional isBonus bool, optional plannedMinutes/actualMinutes (>= 0), optional dual-timer numbers (timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits up to 250, optional parallel focusSplitLabels up to 250 strings <= 1000 UTF-8 bytes, optional parallel focusSplitSubtaskIds up to 250 strings <= 128 chars), and up to 200 subtasks (with optional cancelled/isBonus bools, optional plannedMinutes/actualMinutes >= 0, optional independent focusAccumulatedSec/focusResumedAt timer numbers, and optional backlogStepId)."
         },
         "retainedTaskTimers": {
           "type": "array",
-          "description": "Optional bounded list of up to 50 timer snapshots preserved for deleted study tasks (taskId, taskTitle, subject, timerStartedAt, optional timerFinishedAt omitted while the shared elapsed timer keeps running independently, focusedSec, deletedAtMs) so the shared elapsed clock and retained focus totals are never lost."
+          "description": "Optional bounded list of up to 200 timer snapshots preserved for deleted study tasks (taskId, taskTitle, subject, timerStartedAt, optional timerFinishedAt omitted while the shared elapsed timer keeps running independently, focusedSec, deletedAtMs) so the shared elapsed clock and retained focus totals are never lost."
         },
         "sharedElapsedStartedAt": {
           "type": "number",
-          "description": "Optional epoch milliseconds (0..9999999999999, 0 when unset) marking when the independent day-level shared elapsed timer started so deleting, finishing, or resetting individual tasks never stops or resets it."
+          "description": "Optional epoch milliseconds (>= 0, 0 when unset) marking when the independent day-level shared elapsed timer started so deleting, finishing, or resetting individual tasks never stops or resets it."
         },
         "sharedElapsedStoppedAt": {
           "type": "number",
-          "description": "Optional epoch milliseconds (0..9999999999999, 0 when unset/running) marking when the user explicitly pressed Save & Stop to freeze the independent shared elapsed timer."
+          "description": "Optional epoch milliseconds (>= 0, 0 when unset/running) marking when the user explicitly pressed Save & Stop to freeze the independent shared elapsed timer."
         },
         "prayers": {
           "type": "object",
-          "description": "Fixed five daily Muslim prayers status map (fajr, dhuhr, asr, maghrib, isha)."
+          "description": "Fixed five daily Muslim prayers status map (fajr, dhuhr, asr, maghrib, isha); extra optional keys allowed."
         },
         "physicalActivity": {
           "type": "object",
-          "description": "Physical activity completion flag and optional short note."
+          "description": "Physical activity completion flag and optional note (<= 1000 UTF-8 bytes); extra optional keys allowed."
         },
         "reviewVideo": {
           "type": "object",
-          "description": "Daily review video completion flag and optional short note."
+          "description": "Daily review video completion flag and optional note (<= 1000 UTF-8 bytes); extra optional keys allowed."
         },
         "socialConnections": {
           "type": "object",
-          "description": "Healthy social connections status map (talkedFiveFriends with optional 0..50 count, and calledFriend)."
+          "description": "Healthy social connections status map (talkedFiveFriends with optional non-negative count, and calledFriend); extra optional keys allowed."
         },
         "dayNote": {
           "type": "string",
           "description": "Optional daily reflection note.",
-          "maxLength": 1500
+          "maxLength": 40000
         },
         "createdAt": {
           "type": "string",

@@ -160,7 +160,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          'Mistake Coach is not configured yet. Please check your Gemini API key in Settings > Secrets.',
+          'Mistake Coach is not configured yet. Add GEMINI_API_KEY in your Vercel Environment Variables (or hosting secrets) and redeploy.',
       },
       { status: 503, headers: { 'Cache-Control': 'no-store' } }
     );
@@ -266,7 +266,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            'AI quota limit reached right now. Please try again shortly or check your API key in Settings > Secrets.',
+            'AI quota limit reached right now. Please try again shortly or check GEMINI_API_KEY in your Vercel Environment Variables.',
         },
         { status: 429, headers: { 'Cache-Control': 'no-store' } }
       );
@@ -275,7 +275,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            'Could not connect to Gemini. Please verify your API key in Settings > Secrets.',
+            'Could not connect to Gemini. Please verify GEMINI_API_KEY in your Vercel Environment Variables.',
         },
         { status: 502, headers: { 'Cache-Control': 'no-store' } }
       );
