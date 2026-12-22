@@ -172,6 +172,7 @@ import {
   saveLocalBacklogJobs,
   saveLocalBacklogPreferences,
   saveLocalBacklogSubjectPreferences,
+  saveLocalCoachChecklistState,
   saveLocalMissionHistory,
   saveLocalMissionTemplates,
   saveLocalMistakeCoachSummaries,
@@ -189,6 +190,10 @@ import {
   saveSelectedAvatarId,
   type BacklogSubjectPreferences,
 } from '@/lib/local-storage';
+import {
+  sanitizeCoachDailyChecklistState,
+  toggleCoachChecklistItem,
+} from '@/lib/mistake-coach';
 import { moveSubjectInOrder } from '@/lib/study-view-prefs';
 import { useCodexBridge } from '@/hooks/useCodexBridge';
 import { formatCloudErrorMessage, useRuvoAuthAndSync } from '@/hooks/useRuvoAuthAndSync';
@@ -216,6 +221,7 @@ import {
   type PendingEditSplit,
   type PendingMarkSplit,
 } from './MarkSplitDialog';
+import { DashboardCoachChecklistCard } from './DashboardCoachChecklistCard';
 import { MistakeCoachView } from './MistakeCoachView';
 import { MistakesReview } from './MistakesReview';
 import { NewDayDialog } from './NewDayDialog';
@@ -354,6 +360,8 @@ function MizanWorkspace() {
     setMissionHistory,
     studyViewPrefs,
     setStudyViewPrefs,
+    coachChecklistState,
+    setCoachChecklistState,
     hydrated,
     syncError,
     setSyncError,
@@ -378,6 +386,10 @@ function MizanWorkspace() {
   useEffect(() => {
     studyViewPrefsRef.current = studyViewPrefs;
   }, [studyViewPrefs]);
+  const coachChecklistStateRef = useRef(coachChecklistState);
+  useEffect(() => {
+    coachChecklistStateRef.current = coachChecklistState;
+  }, [coachChecklistState]);
   const mistakeCoachSummariesRef = useRef<MistakeCoachSummary[]>(mistakeCoachSummaries);
   useEffect(() => {
     mistakeCoachSummariesRef.current = mistakeCoachSummaries;
@@ -4479,6 +4491,18 @@ function MizanWorkspace() {
         .then(() => clearLocalMistakeCoachSummariesCopy())
         .catch((err) => setSyncError(formatCloudErrorMessage(err)));
     }
+    if (coachChecklistStateRef.current.pinnedSummaryId === summaryId) {
+      const todayKey = dailyState.dateKey;
+      const cleared = {
+        pinnedSummaryId: null,
+        dateKey: todayKey,
+        checkedIds: [],
+      };
+      coachChecklistStateRef.current = cleared;
+      setCoachChecklistState(cleared);
+      saveLocalCoachChecklistState(cleared, todayKey);
+      syncUserPreferences({ coachChecklistState: cleared });
+    }
     showToast('Deleted Mistake Coach summary.');
   };
 
@@ -4516,6 +4540,59 @@ function MizanWorkspace() {
       syncUserPreferences({ studyViewPrefs: nextPrefs });
     },
     [setStudyViewPrefs, syncUserPreferences]
+  );
+
+  const handleToggleCoachChecklistItem = useCallback(
+    (itemId: string) => {
+      const todayKey = dailyState.dateKey;
+      const nextState = toggleCoachChecklistItem(
+        coachChecklistStateRef.current,
+        itemId,
+        todayKey
+      );
+      coachChecklistStateRef.current = nextState;
+      setCoachChecklistState(nextState);
+      saveLocalCoachChecklistState(nextState, todayKey);
+      syncUserPreferences({ coachChecklistState: nextState });
+    },
+    [dailyState.dateKey, setCoachChecklistState, syncUserPreferences]
+  );
+
+  const handleTogglePinCoachSummary = useCallback(
+    (summaryId: string) => {
+      const todayKey = dailyState.dateKey;
+      const base = sanitizeCoachDailyChecklistState(coachChecklistStateRef.current, todayKey);
+      const isCurrentlyPinned = base.pinnedSummaryId === summaryId;
+      const nextState = {
+        pinnedSummaryId: isCurrentlyPinned ? null : summaryId,
+        dateKey: todayKey,
+        checkedIds: isCurrentlyPinned ? base.checkedIds : [],
+      };
+      coachChecklistStateRef.current = nextState;
+      setCoachChecklistState(nextState);
+      saveLocalCoachChecklistState(nextState, todayKey);
+      syncUserPreferences({ coachChecklistState: nextState });
+      showToast(
+        isCurrentlyPinned
+          ? 'Unpinned Daily Mistake Guard from Dashboard.'
+          : 'Pinned Daily Mistake Guard to Dashboard.'
+      );
+    },
+    [dailyState.dateKey, setCoachChecklistState, syncUserPreferences, showToast]
+  );
+
+  const pinnedCoachSummary = useMemo(() => {
+    const pinnedId = coachChecklistState.pinnedSummaryId;
+    if (!pinnedId) return null;
+    const found = mistakeCoachSummaries.find((s) => s.id === pinnedId);
+    if (!found || !found.dailyChecklist || found.dailyChecklist.length === 0) return null;
+    return found;
+  }, [coachChecklistState.pinnedSummaryId, mistakeCoachSummaries]);
+
+  const activeCoachCheckedIds = useMemo(
+    () =>
+      coachChecklistState.dateKey === dailyState.dateKey ? coachChecklistState.checkedIds : [],
+    [coachChecklistState.checkedIds, coachChecklistState.dateKey, dailyState.dateKey]
   );
 
   const firstName = user?.displayName?.split(' ')[0];
@@ -4853,6 +4930,16 @@ function MizanWorkspace() {
                         onApplyTemplate={handleApplyQuestionTemplate}
                       />
 
+                      {pinnedCoachSummary && (
+                        <DashboardCoachChecklistCard
+                          summary={pinnedCoachSummary}
+                          checkedIds={activeCoachCheckedIds}
+                          onToggleItem={handleToggleCoachChecklistItem}
+                          onUnpin={() => handleTogglePinCoachSummary(pinnedCoachSummary.id)}
+                          onOpenCoachTab={() => setActiveTab('mistake-coach')}
+                        />
+                      )}
+
                       <ProgressChart
                         records={records}
                         todayState={dailyState}
@@ -5087,6 +5174,10 @@ function MizanWorkspace() {
                 <MistakeCoachView
                   mistakes={mistakes}
                   summaries={mistakeCoachSummaries}
+                  todayDateKey={dailyState.dateKey}
+                  coachChecklistState={coachChecklistState}
+                  onToggleChecklistItem={handleToggleCoachChecklistItem}
+                  onTogglePinSummary={handleTogglePinCoachSummary}
                   onSaveSummary={handleSaveMistakeCoachSummary}
                   onDeleteSummary={handleDeleteMistakeCoachSummary}
                   onOpenMistakesTab={() => setActiveTab('mistakes')}

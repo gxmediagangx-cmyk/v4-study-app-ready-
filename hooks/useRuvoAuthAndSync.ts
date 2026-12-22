@@ -90,6 +90,7 @@ import {
   loadLocalBacklogJobs,
   loadLocalBacklogPreferences,
   loadLocalBacklogSubjectPreferences,
+  loadLocalCoachChecklistState,
   loadLocalMissionHistory,
   loadLocalMissionTemplates,
   loadLocalMistakeCoachSummaries,
@@ -109,6 +110,7 @@ import {
   removePendingClearedStopwatchLogIds,
   saveLocalBacklogPreferences,
   saveLocalBacklogSubjectPreferences,
+  saveLocalCoachChecklistState,
   saveLocalMissionHistory,
   saveLocalMissionTemplates,
   saveLocalNextFocus,
@@ -118,6 +120,10 @@ import {
   type BacklogPreferences,
   type BacklogSubjectPreferences,
 } from '@/lib/local-storage';
+import {
+  sanitizeCoachDailyChecklistState,
+  type CoachDailyChecklistState,
+} from '@/lib/mistake-coach';
 import {
   DEFAULT_STUDY_VIEW_PREFERENCES,
   type StudyViewPreferences,
@@ -224,6 +230,11 @@ export function useRuvoAuthAndSync() {
     ...DEFAULT_STUDY_VIEW_PREFERENCES,
     subjectOrder: [],
   }));
+  const [coachChecklistState, setCoachChecklistState] = useState<CoachDailyChecklistState>(() => ({
+    pinnedSummaryId: null,
+    dateKey: '',
+    checkedIds: [],
+  }));
   const [hydrated, setHydrated] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNonce, setSyncNonce] = useState(0);
@@ -243,6 +254,11 @@ export function useRuvoAuthAndSync() {
   const studyViewPrefsRef = useRef<StudyViewPreferences>({
     ...DEFAULT_STUDY_VIEW_PREFERENCES,
     subjectOrder: [],
+  });
+  const coachChecklistStateRef = useRef<CoachDailyChecklistState>({
+    pinnedSummaryId: null,
+    dateKey: '',
+    checkedIds: [],
   });
   const themeSurfaceRef = useRef<SurfaceThemeId | null>(null);
   const localRevisionRef = useRef(0);
@@ -306,6 +322,10 @@ export function useRuvoAuthAndSync() {
     studyViewPrefsRef.current = studyViewPrefs;
   }, [studyViewPrefs]);
 
+  useEffect(() => {
+    coachChecklistStateRef.current = coachChecklistState;
+  }, [coachChecklistState]);
+
   const syncUserPreferences = useCallback(
     (patch: {
       selectedAvatarId?: string | null;
@@ -316,12 +336,16 @@ export function useRuvoAuthAndSync() {
       missionTemplates?: MissionRoutineTemplate[];
       missionHistory?: DailyMissionHistoryEntry[];
       studyViewPrefs?: StudyViewPreferences;
+      coachChecklistState?: CoachDailyChecklistState;
     }) => {
       if (!user || !user.emailVerified || prefsBlockedRef.current) {
         return;
       }
       if (patch.studyViewPrefs !== undefined) {
         studyViewPrefsRef.current = patch.studyViewPrefs;
+      }
+      if (patch.coachChecklistState !== undefined) {
+        coachChecklistStateRef.current = patch.coachChecklistState;
       }
       saveUserPreferences(
         user.uid,
@@ -354,6 +378,10 @@ export function useRuvoAuthAndSync() {
             patch.studyViewPrefs !== undefined
               ? patch.studyViewPrefs
               : studyViewPrefsRef.current,
+          coachChecklistState:
+            patch.coachChecklistState !== undefined
+              ? patch.coachChecklistState
+              : coachChecklistStateRef.current,
         },
         prefsExistsRef.current
       )
@@ -435,6 +463,9 @@ export function useRuvoAuthAndSync() {
       setMissionTemplates(loadLocalMissionTemplates());
       setMissionHistory(loadLocalMissionHistory());
       setStudyViewPrefs(loadLocalStudyViewPreferences());
+      const loadedCoachState = loadLocalCoachChecklistState(loadedState.dateKey);
+      setCoachChecklistState(loadedCoachState);
+      coachChecklistStateRef.current = loadedCoachState;
       setHydrated(true);
     });
     return () => {
@@ -978,6 +1009,7 @@ export function useRuvoAuthAndSync() {
                 missionTemplates: missionTemplatesRef.current,
                 missionHistory: missionHistoryRef.current,
                 studyViewPrefs: studyViewPrefsRef.current,
+                coachChecklistState: coachChecklistStateRef.current,
               },
               false
             )
@@ -1037,6 +1069,16 @@ export function useRuvoAuthAndSync() {
             setStudyViewPrefs(cloudPrefs.studyViewPrefs);
             studyViewPrefsRef.current = cloudPrefs.studyViewPrefs;
             saveLocalStudyViewPreferences(cloudPrefs.studyViewPrefs);
+          }
+          if (cloudPrefs.coachChecklistState) {
+            const activeDateKey = latestDailyStateRef.current.dateKey;
+            const normalizedCoachState = sanitizeCoachDailyChecklistState(
+              cloudPrefs.coachChecklistState,
+              activeDateKey
+            );
+            setCoachChecklistState(normalizedCoachState);
+            coachChecklistStateRef.current = normalizedCoachState;
+            saveLocalCoachChecklistState(normalizedCoachState, activeDateKey);
           }
         }
       },
@@ -1338,6 +1380,8 @@ export function useRuvoAuthAndSync() {
     setMissionHistory,
     studyViewPrefs,
     setStudyViewPrefs,
+    coachChecklistState,
+    setCoachChecklistState,
     themeSurfaceRef,
     hydrated,
     syncError,

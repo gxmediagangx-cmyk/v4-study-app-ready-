@@ -32,6 +32,7 @@ import {
   sanitizeDailyState,
   sanitizeFriendCount,
   sanitizeMissionRoutineTemplates,
+  sanitizeCoachDailyChecklistState,
   sanitizeMistakeCoachId,
   sanitizeMistakeCoachSummary,
   sanitizeMistakeEntry,
@@ -50,6 +51,7 @@ import {
   sortBacklogJobs,
   sortQuestionMissions,
   type BacklogJob,
+  type CoachDailyChecklistState,
   type DailyMissionHistoryEntry,
   type DailyRecord,
   type DailyState,
@@ -256,6 +258,7 @@ export interface CloudUserPreferences {
   missionTemplates?: MissionRoutineTemplate[];
   missionHistory?: DailyMissionHistoryEntry[];
   studyViewPrefs?: StudyViewPreferences;
+  coachChecklistState?: CoachDailyChecklistState;
 }
 
 export async function upsertUserProfile(user: User): Promise<void> {
@@ -424,6 +427,11 @@ export function subscribeToUserPreferences(
           ? sanitizeStudyViewPreferences(raw.studyViewPrefs)
           : undefined;
 
+      const coachChecklistState =
+        raw.coachChecklistState && typeof raw.coachChecklistState === 'object'
+          ? sanitizeCoachDailyChecklistState(raw.coachChecklistState, '')
+          : undefined;
+
       onData(
         {
           selectedAvatarId: rawAvatar,
@@ -434,6 +442,7 @@ export function subscribeToUserPreferences(
           ...(missionTemplates ? { missionTemplates } : {}),
           ...(missionHistory ? { missionHistory } : {}),
           ...(studyViewPrefs ? { studyViewPrefs } : {}),
+          ...(coachChecklistState ? { coachChecklistState } : {}),
         },
         true,
         snapshot.metadata.fromCache
@@ -521,6 +530,12 @@ export async function saveUserPreferences(
   }
   if (prefs.studyViewPrefs) {
     mutableFields.studyViewPrefs = sanitizeStudyViewPreferences(prefs.studyViewPrefs);
+  }
+  if (prefs.coachChecklistState) {
+    mutableFields.coachChecklistState = sanitizeCoachDailyChecklistState(
+      prefs.coachChecklistState,
+      prefs.coachChecklistState.dateKey
+    );
   }
 
   try {
@@ -2108,8 +2123,18 @@ export function subscribeToMistakeCoachSummaries(
           {
             id: d.id,
             focus: raw.focus,
+            ...(raw.mode ? { mode: raw.mode } : {}),
+            ...(Array.isArray(raw.activeSkills) ? { activeSkills: raw.activeSkills } : {}),
+            ...(raw.confidenceLevel ? { confidenceLevel: raw.confidenceLevel } : {}),
             title: raw.title,
             overview: raw.overview,
+            ...(raw.coreInsight ? { coreInsight: raw.coreInsight } : {}),
+            ...(raw.trendAssessment ? { trendAssessment: raw.trendAssessment } : {}),
+            ...(Array.isArray(raw.rootLoops) ? { rootLoops: raw.rootLoops } : {}),
+            ...(Array.isArray(raw.dailyChecklist) ? { dailyChecklist: raw.dailyChecklist } : {}),
+            ...(Array.isArray(raw.blindSpots) ? { blindSpots: raw.blindSpots } : {}),
+            ...(Array.isArray(raw.recoveryScripts) ? { recoveryScripts: raw.recoveryScripts } : {}),
+            ...(Array.isArray(raw.experiments) ? { experiments: raw.experiments } : {}),
             dos: raw.dos,
             donts: raw.donts,
             mistakesAnalyzed: raw.mistakesAnalyzed,
@@ -2160,8 +2185,39 @@ export async function saveMistakeCoachSummaryToCloud(
 
   const payload: Record<string, unknown> = {
     focus: clean.focus,
+    ...(clean.mode ? { mode: clean.mode } : {}),
+    ...(clean.activeSkills && clean.activeSkills.length > 0
+      ? { activeSkills: clean.activeSkills }
+      : {}),
+    ...(clean.confidenceLevel ? { confidenceLevel: clean.confidenceLevel } : {}),
     title: clean.title,
     overview: clean.overview,
+    ...(clean.coreInsight ? { coreInsight: clean.coreInsight } : {}),
+    ...(clean.trendAssessment ? { trendAssessment: clean.trendAssessment } : {}),
+    ...(clean.rootLoops && clean.rootLoops.length > 0 ? { rootLoops: clean.rootLoops } : {}),
+    ...(clean.dailyChecklist && clean.dailyChecklist.length > 0
+      ? {
+          dailyChecklist: clean.dailyChecklist.map((item) => ({
+            id: item.id,
+            title: item.title,
+            when: item.when,
+            category: item.category,
+            triggerPattern: item.triggerPattern,
+            riskLevel: item.riskLevel,
+            evidence: item.evidence,
+            ...(item.ifThenCue ? { ifThenCue: item.ifThenCue } : {}),
+            ...(item.firstTenSecAction ? { firstTenSecAction: item.firstTenSecAction } : {}),
+            ...(item.recurrenceScore !== undefined
+              ? { recurrenceScore: item.recurrenceScore }
+              : {}),
+          })),
+        }
+      : {}),
+    ...(clean.blindSpots && clean.blindSpots.length > 0 ? { blindSpots: clean.blindSpots } : {}),
+    ...(clean.recoveryScripts && clean.recoveryScripts.length > 0
+      ? { recoveryScripts: clean.recoveryScripts }
+      : {}),
+    ...(clean.experiments && clean.experiments.length > 0 ? { experiments: clean.experiments } : {}),
     dos: clean.dos.map(mapRule),
     donts: clean.donts.map(mapRule),
     mistakesAnalyzed: clean.mistakesAnalyzed,

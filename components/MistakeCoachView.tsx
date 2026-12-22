@@ -6,27 +6,54 @@ import {
   ArrowRight,
   Ban,
   Bot,
+  Brain,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
+  Eye,
+  FlaskConical,
+  LifeBuoy,
   Loader2,
+  Pin,
+  PinOff,
+  Repeat,
+  SlidersHorizontal,
   Sparkles,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import {
+  buildPreviousSummaryContext,
+  computeCoachPatternSignals,
+  DEFAULT_MISTAKE_COACH_MODE,
   filterMistakesForCoach,
   formatCoachSummaryAsText,
   getMistakeCoachFocusLabel,
+  getMistakeCoachModeSpec,
   MISTAKE_COACH_FOCUS_OPTIONS,
+  MISTAKE_COACH_MODES,
+  MISTAKE_COACH_SKILLS,
   sanitizeMistakeCoachSummary,
+  type CoachDailyChecklistState,
   type MistakeCoachFocus,
+  type MistakeCoachMode,
+  type MistakeCoachSkillId,
   type MistakeCoachSummary,
   type MistakeEntry,
 } from '@/lib/daily-tracker';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 
+type ResultLens = 'guard' | 'loops' | 'blindspots' | 'recovery' | 'rules';
+
 export interface MistakeCoachViewProps {
   mistakes: MistakeEntry[];
   summaries: MistakeCoachSummary[];
+  todayDateKey: string;
+  coachChecklistState: CoachDailyChecklistState;
+  onToggleChecklistItem: (itemId: string) => void;
+  onTogglePinSummary: (summaryId: string) => void;
   onSaveSummary: (summary: MistakeCoachSummary) => void;
   onDeleteSummary: (summaryId: string) => void;
   onOpenMistakesTab: () => void;
@@ -45,9 +72,41 @@ function formatGeneratedTimestamp(ms: number): string {
   }
 }
 
+function formatTrendLabel(trend: string): string {
+  if (trend === 'escalating') return 'Rising recently';
+  if (trend === 'improving') return 'Improving';
+  if (trend === 'steady') return 'Steady';
+  return 'Early log';
+}
+
+function formatConfidenceLabel(level?: string): string {
+  if (level === 'high') return 'High confidence';
+  if (level === 'medium') return 'Medium confidence';
+  return 'Low confidence';
+}
+
+function formatModeShortLabel(mode?: MistakeCoachMode): string {
+  switch (mode) {
+    case 'deep-audit':
+      return 'Deep Audit';
+    case 'exam-prep':
+      return 'Exam Check';
+    case 'quick-reset':
+      return 'Pre-Study Brief';
+    case 'tough-coach':
+      return 'Reality Check';
+    default:
+      return 'Daily Guard';
+  }
+}
+
 export function MistakeCoachView({
   mistakes,
   summaries,
+  todayDateKey,
+  coachChecklistState,
+  onToggleChecklistItem,
+  onTogglePinSummary,
   onSaveSummary,
   onDeleteSummary,
   onOpenMistakesTab,
@@ -55,21 +114,35 @@ export function MistakeCoachView({
 }: MistakeCoachViewProps) {
   const [focus, setFocus] = useState<MistakeCoachFocus>('all');
   const [unresolvedOnly, setUnresolvedOnly] = useState(false);
+  const [mode, setMode] = useState<MistakeCoachMode>(DEFAULT_MISTAKE_COACH_MODE);
+  const [activeSkills, setActiveSkills] = useState<MistakeCoachSkillId[]>(() => [
+    ...getMistakeCoachModeSpec(DEFAULT_MISTAKE_COACH_MODE).defaultSkills,
+  ]);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [signalsOpen, setSignalsOpen] = useState(false);
   const [selectedSummaryId, setSelectedSummaryId] = useState<string | null>(null);
+  const [activeLens, setActiveLens] = useState<ResultLens>('guard');
+  const [expandedEvidenceId, setExpandedEvidenceId] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const selectedModeSpec = useMemo(() => getMistakeCoachModeSpec(mode), [mode]);
 
   const matchingMistakes = useMemo(
     () => filterMistakesForCoach(mistakes, focus, unresolvedOnly),
     [mistakes, focus, unresolvedOnly]
   );
 
+  const liveSignals = useMemo(
+    () => computeCoachPatternSignals(matchingMistakes, todayDateKey),
+    [matchingMistakes, todayDateKey]
+  );
+
   const matchingUnresolvedCount = useMemo(
     () => matchingMistakes.filter((m) => !m.resolved).length,
     [matchingMistakes]
   );
-  const matchingResolvedCount = matchingMistakes.length - matchingUnresolvedCount;
 
   const activeSummary = useMemo(() => {
     if (summaries.length === 0) return null;
@@ -80,6 +153,103 @@ export function MistakeCoachView({
     return summaries[0];
   }, [summaries, selectedSummaryId]);
 
+  const checkedSet = useMemo(
+    () =>
+      new Set(
+        coachChecklistState.dateKey === todayDateKey ? coachChecklistState.checkedIds : []
+      ),
+    [coachChecklistState.checkedIds, coachChecklistState.dateKey, todayDateKey]
+  );
+
+  const activeChecklist = useMemo(
+    () => activeSummary?.dailyChecklist ?? [],
+    [activeSummary]
+  );
+  const activeRootLoops = useMemo(
+    () => activeSummary?.rootLoops ?? [],
+    [activeSummary]
+  );
+  const activeBlindSpots = useMemo(
+    () => activeSummary?.blindSpots ?? [],
+    [activeSummary]
+  );
+  const activeRecoveryScripts = useMemo(
+    () => activeSummary?.recoveryScripts ?? [],
+    [activeSummary]
+  );
+  const activeExperiments = useMemo(
+    () => activeSummary?.experiments ?? [],
+    [activeSummary]
+  );
+
+  const activeChecklistCompleted = useMemo(
+    () => activeChecklist.reduce((acc, item) => acc + (checkedSet.has(item.id) ? 1 : 0), 0),
+    [activeChecklist, checkedSet]
+  );
+
+  const isActivePinned = Boolean(
+    activeSummary && coachChecklistState.pinnedSummaryId === activeSummary.id
+  );
+
+  const availableLenses = useMemo(() => {
+    if (!activeSummary) return [] as { id: ResultLens; label: string; count?: number }[];
+    const list: { id: ResultLens; label: string; count?: number }[] = [];
+    if (activeChecklist.length > 0) {
+      list.push({ id: 'guard', label: "Today's Guard", count: activeChecklist.length });
+    }
+    if (activeRootLoops.length > 0) {
+      list.push({ id: 'loops', label: 'Root Loops', count: activeRootLoops.length });
+    }
+    if (activeBlindSpots.length > 0) {
+      list.push({ id: 'blindspots', label: 'Blind Spots', count: activeBlindSpots.length });
+    }
+    if (activeRecoveryScripts.length > 0 || activeExperiments.length > 0) {
+      list.push({
+        id: 'recovery',
+        label: 'Reset & Test',
+        count: activeRecoveryScripts.length + activeExperiments.length,
+      });
+    }
+    list.push({
+      id: 'rules',
+      label: 'Do / Don’t',
+      count: activeSummary.dos.length + activeSummary.donts.length,
+    });
+    return list;
+  }, [
+    activeSummary,
+    activeChecklist.length,
+    activeRootLoops.length,
+    activeBlindSpots.length,
+    activeRecoveryScripts.length,
+    activeExperiments.length,
+  ]);
+
+  const effectiveLens: ResultLens = useMemo(() => {
+    if (availableLenses.some((l) => l.id === activeLens)) return activeLens;
+    return availableLenses[0]?.id ?? 'rules';
+  }, [availableLenses, activeLens]);
+
+  const handleSelectMode = (nextMode: MistakeCoachMode) => {
+    setMode(nextMode);
+    setActiveSkills([...getMistakeCoachModeSpec(nextMode).defaultSkills]);
+    setErrorMessage(null);
+  };
+
+  const handleToggleSkill = (skillId: MistakeCoachSkillId) => {
+    setActiveSkills((prev) => {
+      if (prev.includes(skillId)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((id) => id !== skillId);
+      }
+      return [...prev, skillId];
+    });
+  };
+
+  const handleResetSkillsToMode = () => {
+    setActiveSkills([...getMistakeCoachModeSpec(mode).defaultSkills]);
+  };
+
   const handleGenerate = async () => {
     if (generating) return;
     setErrorMessage(null);
@@ -87,7 +257,7 @@ export function MistakeCoachView({
     if (matchingMistakes.length === 0) {
       setErrorMessage(
         mistakes.length === 0
-          ? 'Log at least one mistake in Mistakes Review before generating a summary.'
+          ? 'Log at least one mistake in Mistakes Review before running an analysis.'
           : 'No mistakes match the selected filter. Switch the area or uncheck "Unresolved only".'
       );
       return;
@@ -103,13 +273,18 @@ export function MistakeCoachView({
         headers.Authorization = `Bearer ${token}`;
       }
 
+      const previousSummary = buildPreviousSummaryContext(summaries[0]);
       const res = await fetch('/api/mistake-coach', {
         method: 'POST',
         headers,
         body: JSON.stringify({
           mistakes: matchingMistakes,
           focus,
+          mode,
+          activeSkills,
           unresolvedOnly,
+          todayDateKey,
+          ...(previousSummary ? { previousSummary } : {}),
         }),
       });
 
@@ -119,7 +294,7 @@ export function MistakeCoachView({
 
       if (!res.ok || !data?.summary) {
         setErrorMessage(
-          data?.error || 'Could not generate a summary right now. Please try again.'
+          data?.error || 'Could not generate your analysis right now. Please try again.'
         );
         return;
       }
@@ -139,29 +314,44 @@ export function MistakeCoachView({
       );
 
       if (!clean) {
-        setErrorMessage('The summary came back incomplete. Please try generating again.');
+        setErrorMessage('The analysis came back incomplete. Please try generating again.');
         return;
       }
 
       onSaveSummary(clean);
       setSelectedSummaryId(clean.id);
+      setExpandedEvidenceId(null);
+      setActiveLens(clean.dailyChecklist && clean.dailyChecklist.length > 0 ? 'guard' : 'rules');
     } catch {
-      setErrorMessage('Could not reach the summary service. Check your connection and try again.');
+      setErrorMessage('Could not reach the analysis service. Check your connection and try again.');
     } finally {
       setGenerating(false);
     }
   };
 
-  const handleCopy = async (summary: MistakeCoachSummary) => {
+  const handleCopy = async (key: string, text: string) => {
     try {
-      await navigator.clipboard.writeText(formatCoachSummaryAsText(summary));
-      setCopiedId(summary.id);
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
       window.setTimeout(() => {
-        setCopiedId((prev) => (prev === summary.id ? null : prev));
+        setCopiedKey((prev) => (prev === key ? null : prev));
       }, 2000);
     } catch {
       setErrorMessage('Could not copy to clipboard on this browser.');
     }
+  };
+
+  const handleCopyChecklistOnly = (summary: MistakeCoachSummary) => {
+    const items = summary.dailyChecklist ?? [];
+    if (items.length === 0) return;
+    const text = [
+      `Daily Mistake Guard — ${summary.title}`,
+      ...items.map((item, idx) => {
+        const done = checkedSet.has(item.id) ? 'x' : ' ';
+        return `${idx + 1}. [${done}] ${item.title} (${item.when}${item.ifThenCue ? ` · If: ${item.ifThenCue}` : ''})`;
+      }),
+    ].join('\n');
+    void handleCopy(`chk_${summary.id}`, text);
   };
 
   const handleDelete = (summaryId: string) => {
@@ -171,14 +361,53 @@ export function MistakeCoachView({
     }
   };
 
+  const hasExtraSignals =
+    liveSignals.repeatAfterNotes.length > 0 ||
+    liveSignals.coOccurrences.length > 0 ||
+    liveSignals.subjectCategoryHotspots.length > 0;
+
   return (
     <div className="space-y-6 max-w-5xl">
-      {/* Control Surface */}
+      {/* Studio Control Surface */}
       <section
-        aria-label="Generate mistake summary"
-        className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5"
+        aria-label="Mistake Coach analysis studio"
+        className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 sm:p-6 space-y-5"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        {/* Mode Switcher */}
+        <div className="space-y-2.5">
+          <div
+            role="radiogroup"
+            aria-label="Coaching mode"
+            className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-[#111629] rounded-lg w-fit max-w-full"
+          >
+            {MISTAKE_COACH_MODES.map((m) => {
+              const selected = mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={generating}
+                  onClick={() => handleSelectMode(m.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50 ${
+                    selected
+                      ? 'bg-white dark:bg-[#1A2138] text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {formatModeShortLabel(m.id)}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed max-w-[68ch]">
+            {selectedModeSpec.shortDescription}
+          </p>
+        </div>
+
+        {/* Scope + Skills Toggle + Primary Action */}
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pt-4 border-t border-slate-100 dark:border-[#1A2036]">
           <div className="flex flex-wrap items-center gap-3">
             <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
               <span>Area</span>
@@ -189,7 +418,7 @@ export function MistakeCoachView({
                   setErrorMessage(null);
                 }}
                 disabled={generating}
-                className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#111629] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-500/40"
+                className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#111629] text-slate-900 dark:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40"
               >
                 {MISTAKE_COACH_FOCUS_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
@@ -199,7 +428,7 @@ export function MistakeCoachView({
               </select>
             </label>
 
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer select-none min-h-[36px]">
               <input
                 type="checkbox"
                 checked={unresolvedOnly}
@@ -212,51 +441,228 @@ export function MistakeCoachView({
               />
               <span>Unresolved only</span>
             </label>
+
+            <button
+              type="button"
+              onClick={() => setSkillsOpen((prev) => !prev)}
+              aria-expanded={skillsOpen}
+              data-testid="toggle-coach-skills-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#151C32] rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
+              <span className="tabular-nums">
+                Skills ({activeSkills.length}/{MISTAKE_COACH_SKILLS.length})
+              </span>
+              {skillsOpen ? (
+                <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+            </button>
           </div>
 
           <button
             type="button"
             onClick={() => void handleGenerate()}
             disabled={generating || matchingMistakes.length === 0}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-violet-600 hover:bg-violet-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-violet-600 hover:bg-violet-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
           >
             {generating ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-                <span>Reading mistakes...</span>
+                <span>Analyzing with {activeSkills.length} skills...</span>
               </>
             ) : (
               <>
                 <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Generate summary</span>
+                <span>Analyze &amp; build plan</span>
               </>
             )}
           </button>
         </div>
 
-        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-          {mistakes.length === 0 ? (
-            'No mistakes logged yet in Mistakes Review.'
-          ) : (
-            <>
-              <span className="font-medium text-slate-700 dark:text-slate-200">
-                {matchingMistakes.length}{' '}
-                {matchingMistakes.length === 1 ? 'mistake' : 'mistakes'} ready
-              </span>
-              <span aria-hidden="true"> · </span>
-              <span>{matchingUnresolvedCount} unresolved</span>
-              <span aria-hidden="true"> · </span>
-              <span>{matchingResolvedCount} resolved</span>
-              <span aria-hidden="true"> · </span>
-              <span>Reads from Mistakes Review without changing it</span>
-            </>
+        {/* Collapsible 8-Skill Composer */}
+        {skillsOpen && (
+          <div
+            data-testid="coach-skills-drawer"
+            className="pt-4 border-t border-slate-100 dark:border-[#1A2036] space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Choose which analytical skills the AI applies together (at least 1 active).
+              </p>
+              <button
+                type="button"
+                onClick={handleResetSkillsToMode}
+                className="text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
+              >
+                Reset to {formatModeShortLabel(mode)} defaults
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-3">
+              {MISTAKE_COACH_SKILLS.map((skill) => {
+                const isActive = activeSkills.includes(skill.id);
+                const disableUncheck = isActive && activeSkills.length <= 1;
+                return (
+                  <button
+                    key={skill.id}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={isActive}
+                    disabled={generating || disableUncheck}
+                    onClick={() => handleToggleSkill(skill.id)}
+                    className={`text-left py-2.5 border-b transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 ${
+                      isActive
+                        ? 'border-violet-500/60'
+                        : 'border-slate-200/80 dark:border-[#1E243B] opacity-70 hover:opacity-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                          isActive
+                            ? 'bg-violet-600 border-violet-600 text-white'
+                            : 'border-slate-300 dark:border-[#323C5C]'
+                        }`}
+                      >
+                        {isActive && <Check className="w-3 h-3" strokeWidth={2.75} aria-hidden="true" />}
+                      </span>
+                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {skill.label}
+                      </span>
+                    </div>
+                    <p className="mt-1 pl-6 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                      {skill.shortDescription}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Live Pre-Analysis Signal Strip (Unboxed Real Math) */}
+        <div className="pt-3 border-t border-slate-100 dark:border-[#1A2036]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            {mistakes.length === 0 ? (
+              <span>No mistakes logged yet in Mistakes Review.</span>
+            ) : (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-medium text-slate-800 dark:text-slate-200">
+                  {matchingMistakes.length}{' '}
+                  {matchingMistakes.length === 1 ? 'mistake' : 'mistakes'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{matchingUnresolvedCount} unresolved</span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1">
+                  {liveSignals.trendDirection === 'escalating' ? (
+                    <TrendingUp className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  ) : liveSignals.trendDirection === 'improving' ? (
+                    <TrendingDown className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  ) : null}
+                  <span>{formatTrendLabel(liveSignals.trendDirection)}</span>
+                </span>
+                {liveSignals.repeatAfterNotes.length > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-medium text-amber-700 dark:text-amber-400">
+                      {liveSignals.repeatAfterNotes.length} repeat after note
+                    </span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span>{formatConfidenceLabel(liveSignals.confidenceEstimate)}</span>
+                {summaries.length > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>Compares with last analysis</span>
+                  </>
+                )}
+              </div>
+            )}
+
+            {hasExtraSignals && (
+              <button
+                type="button"
+                onClick={() => setSignalsOpen((prev) => !prev)}
+                aria-expanded={signalsOpen}
+                className="inline-flex items-center gap-1 text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline shrink-0"
+              >
+                <span>{signalsOpen ? 'Hide signals' : 'Detected signals'}</span>
+                {signalsOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {signalsOpen && hasExtraSignals && (
+            <div className="mt-3 pt-3 border-t border-slate-100 dark:border-[#1A2036] grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
+              {liveSignals.repeatAfterNotes.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    Repeated after writing a note
+                  </p>
+                  <ul className="space-y-1 text-slate-600 dark:text-slate-400">
+                    {liveSignals.repeatAfterNotes.slice(0, 3).map((item, idx) => (
+                      <li key={idx} dir="auto" className="leading-snug">
+                        <span className="font-medium text-amber-700 dark:text-amber-400">
+                          {item.category}
+                          {item.subject ? ` · ${item.subject}` : ''}
+                        </span>
+                        <span> — slipped again on {item.laterDateKey}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {liveSignals.coOccurrences.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    Co-occurring on the same day
+                  </p>
+                  <ul className="space-y-1 text-slate-600 dark:text-slate-400">
+                    {liveSignals.coOccurrences.slice(0, 3).map((pair, idx) => (
+                      <li key={idx} className="leading-snug">
+                        {pair.categoryA} + {pair.categoryB}
+                        <span className="text-slate-400"> · {pair.sharedDays} days</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {liveSignals.subjectCategoryHotspots.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    Subject hotspots
+                  </p>
+                  <ul className="space-y-1 text-slate-600 dark:text-slate-400">
+                    {liveSignals.subjectCategoryHotspots.slice(0, 3).map((cell, idx) => (
+                      <li key={idx} dir="auto" className="leading-snug">
+                        {cell.subject} × {cell.category}
+                        <span className="text-slate-400">
+                          {' '}
+                          · {cell.total}x ({cell.unresolved} open)
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
           )}
-        </p>
+        </div>
 
         {errorMessage && (
           <div
             role="alert"
-            className="mt-3 flex items-start gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300"
+            className="flex items-start gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300"
           >
             <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span>{errorMessage}</span>
@@ -264,22 +670,25 @@ export function MistakeCoachView({
         )}
       </section>
 
-      {/* Active Summary or Calm Empty State */}
+      {/* Active Analysis Workspace */}
       {activeSummary ? (
         <article
           aria-labelledby="active-coach-summary-title"
-          className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-6"
+          className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-6 space-y-6"
         >
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-slate-100 dark:border-[#1A2036]">
-            <div className="min-w-0">
+          {/* Header */}
+          <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 pb-5 border-b border-slate-100 dark:border-[#1A2036]">
+            <div className="min-w-0 space-y-1.5">
               <h2
                 id="active-coach-summary-title"
                 dir="auto"
-                className="font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-white tracking-tight"
+                className="font-display text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight leading-snug"
               >
                 {activeSummary.title}
               </h2>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums leading-relaxed">
+                <span>{formatModeShortLabel(activeSummary.mode)}</span>
+                <span aria-hidden="true"> · </span>
                 <span>{getMistakeCoachFocusLabel(activeSummary.focus)}</span>
                 <span aria-hidden="true"> · </span>
                 <span>
@@ -288,18 +697,52 @@ export function MistakeCoachView({
                 </span>
                 <span aria-hidden="true"> · </span>
                 <span>{activeSummary.dateRangeLabel}</span>
+                {activeSummary.confidenceLevel && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span>{formatConfidenceLabel(activeSummary.confidenceLevel)}</span>
+                  </>
+                )}
                 <span aria-hidden="true"> · </span>
                 <span>Saved {formatGeneratedTimestamp(activeSummary.createdAtMs)}</span>
               </p>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {activeChecklist.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onTogglePinSummary(activeSummary.id)}
+                  aria-pressed={isActivePinned}
+                  data-testid="pin-coach-checklist-btn"
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 ${
+                    isActivePinned
+                      ? 'border-violet-500/50 bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                      : 'border-slate-200 dark:border-[#242B45] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#13192D]'
+                  }`}
+                >
+                  {isActivePinned ? (
+                    <>
+                      <PinOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Pinned</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Pin to Dashboard</span>
+                    </>
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => void handleCopy(activeSummary)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#242B45] hover:bg-slate-50 dark:hover:bg-[#13192D] rounded-lg transition-colors whitespace-nowrap shrink-0"
+                onClick={() =>
+                  void handleCopy(`sum_${activeSummary.id}`, formatCoachSummaryAsText(activeSummary))
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#242B45] hover:bg-slate-50 dark:hover:bg-[#13192D] rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
-                {copiedId === activeSummary.id ? (
+                {copiedKey === `sum_${activeSummary.id}` ? (
                   <>
                     <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
                     <span>Copied</span>
@@ -307,147 +750,498 @@ export function MistakeCoachView({
                 ) : (
                   <>
                     <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>Copy</span>
+                    <span>Copy all</span>
                   </>
                 )}
               </button>
 
               <ConfirmDeleteButton
                 onConfirm={() => handleDelete(activeSummary.id)}
-                ariaLabel={`Delete summary ${activeSummary.title}`}
+                ariaLabel={`Delete analysis ${activeSummary.title}`}
                 confirmLabel="Delete"
                 className="inline-flex items-center justify-center p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors"
               />
             </div>
-          </div>
+          </header>
 
-          {activeSummary.overview && (
-            <p
-              dir="auto"
-              className="mt-4 text-sm text-slate-700 dark:text-slate-200 leading-relaxed max-w-[72ch]"
-            >
-              {activeSummary.overview}
-            </p>
+          {/* Core Root Diagnosis (Clean Subtle Surface, No Thick Left Bar) */}
+          {(activeSummary.coreInsight || activeSummary.trendAssessment || activeSummary.overview) && (
+            <div className="space-y-4">
+              {activeSummary.coreInsight && (
+                <div className="rounded-xl bg-violet-500/[0.06] dark:bg-violet-500/[0.09] px-5 py-4 flex items-start gap-3">
+                  <Brain
+                    className="w-4 h-4 mt-0.5 text-violet-600 dark:text-violet-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
+                      Core root pattern
+                    </p>
+                    <p
+                      dir="auto"
+                      className="text-sm sm:text-[15px] font-medium text-slate-900 dark:text-slate-100 leading-relaxed max-w-[74ch]"
+                    >
+                      {activeSummary.coreInsight}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm leading-relaxed">
+                {activeSummary.overview && (
+                  <p dir="auto" className="text-slate-700 dark:text-slate-200 max-w-[68ch]">
+                    {activeSummary.overview}
+                  </p>
+                )}
+                {activeSummary.trendAssessment && (
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Momentum &amp; progress
+                    </p>
+                    <p dir="auto" className="text-slate-600 dark:text-slate-300 max-w-[68ch]">
+                      {activeSummary.trendAssessment}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
           )}
 
-          <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-8">
-            {/* Things to follow */}
-            <section aria-labelledby="coach-dos-heading">
-              <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100 dark:border-[#1A2036]">
-                <CheckCircle2
-                  className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0"
-                  aria-hidden="true"
-                />
-                <h3
-                  id="coach-dos-heading"
-                  className="text-sm font-semibold text-slate-900 dark:text-white"
-                >
-                  Follow these
-                </h3>
-                <span className="ml-auto font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">
-                  {activeSummary.dos.length}
-                </span>
+          {/* Segmented Result Lenses */}
+          <div className="pt-2 border-t border-slate-100 dark:border-[#1A2036]">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
+              <div
+                role="tablist"
+                aria-label="Analysis views"
+                className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-[#111629] rounded-lg"
+              >
+                {availableLenses.map((lens) => {
+                  const selected = effectiveLens === lens.id;
+                  return (
+                    <button
+                      key={lens.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setActiveLens(lens.id)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 ${
+                        selected
+                          ? 'bg-white dark:bg-[#1A2138] text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      <span>{lens.label}</span>
+                      {lens.count !== undefined && (
+                        <span className="ml-1.5 font-mono text-[11px] tabular-nums opacity-65">
+                          {lens.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
 
-              {activeSummary.dos.length > 0 ? (
+              {effectiveLens === 'guard' && activeChecklist.length > 0 && (
+                <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  <span className="font-medium text-slate-700 dark:text-slate-200">
+                    {activeChecklistCompleted}/{activeChecklist.length} guarded today
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyChecklistOnly(activeSummary)}
+                    className="inline-flex items-center gap-1 font-medium text-violet-600 dark:text-violet-400 hover:underline"
+                  >
+                    {copiedKey === `chk_${activeSummary.id}` ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Copy checklist</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Lens 1: Today's Guard Checklist */}
+            {effectiveLens === 'guard' && activeChecklist.length > 0 && (
+              <section data-testid="coach-daily-checklist-section" aria-label="Daily recurrence checklist">
                 <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
-                  {activeSummary.dos.map((rule, idx) => (
-                    <li key={`${idx}-${rule.text.slice(0, 20)}`} className="py-3">
-                      <p dir="auto" className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
-                        {rule.text}
-                      </p>
-                      <p
-                        dir="auto"
-                        className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed"
-                      >
-                        <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                          {rule.category}
+                  {activeChecklist.map((item) => {
+                    const isChecked = checkedSet.has(item.id);
+                    const showEvidence = expandedEvidenceId === item.id;
+                    return (
+                      <li key={item.id} className="py-4">
+                        <div className="flex items-start gap-3.5">
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={isChecked}
+                            onClick={() => onToggleChecklistItem(item.id)}
+                            className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 ${
+                              isChecked
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                : 'border-slate-300 dark:border-[#323C5C] bg-white dark:bg-[#0B0F1A] hover:border-violet-500'
+                            }`}
+                          >
+                            {isChecked && (
+                              <Check className="w-3.5 h-3.5" strokeWidth={2.75} aria-hidden="true" />
+                            )}
+                          </button>
+
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
+                              <span
+                                className={
+                                  item.riskLevel === 'high'
+                                    ? 'font-semibold text-amber-700 dark:text-amber-400'
+                                    : 'font-medium text-slate-600 dark:text-slate-300'
+                                }
+                              >
+                                {item.riskLevel === 'high' ? 'High risk today' : 'Watch list'}
+                                {item.recurrenceScore !== undefined
+                                  ? ` · ${item.recurrenceScore}%`
+                                  : ''}
+                              </span>
+                              <span aria-hidden="true" className="text-slate-400">·</span>
+                              <span className="text-slate-600 dark:text-slate-300">{item.when}</span>
+                              <span aria-hidden="true" className="text-slate-400">·</span>
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {item.triggerPattern}
+                              </span>
+                            </div>
+
+                            <p
+                              dir="auto"
+                              className={`text-sm sm:text-[15px] font-medium leading-snug ${
+                                isChecked
+                                  ? 'text-slate-400 dark:text-slate-500 line-through'
+                                  : 'text-slate-900 dark:text-slate-100'
+                              }`}
+                            >
+                              {item.title}
+                            </p>
+
+                            {(item.ifThenCue || item.firstTenSecAction) && (
+                              <p
+                                dir="auto"
+                                className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed"
+                              >
+                                {item.ifThenCue && (
+                                  <>
+                                    <span className="font-medium text-slate-800 dark:text-slate-200">
+                                      Trigger:{' '}
+                                    </span>
+                                    <span>{item.ifThenCue}</span>
+                                  </>
+                                )}
+                                {item.ifThenCue && item.firstTenSecAction && (
+                                  <span aria-hidden="true" className="mx-1.5 text-slate-400">→</span>
+                                )}
+                                {item.firstTenSecAction && (
+                                  <>
+                                    <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                                      First 10s:{' '}
+                                    </span>
+                                    <span>{item.firstTenSecAction}</span>
+                                  </>
+                                )}
+                              </p>
+                            )}
+
+                            {item.evidence && (
+                              <div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedEvidenceId((prev) =>
+                                      prev === item.id ? null : item.id
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
+                                >
+                                  <span>{showEvidence ? 'Hide reasoning' : 'Why AI flagged this'}</span>
+                                  {showEvidence ? (
+                                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                                  ) : (
+                                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                  )}
+                                </button>
+                                {showEvidence && (
+                                  <p
+                                    dir="auto"
+                                    className="mt-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-[70ch]"
+                                  >
+                                    {item.evidence}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+                  Checkmarks reset automatically every new day. Pin this plan to keep it visible on your Dashboard while studying.
+                </p>
+              </section>
+            )}
+
+            {/* Lens 2: Root Loops & Chain Reactions */}
+            {effectiveLens === 'loops' && activeRootLoops.length > 0 && (
+              <section aria-label="Root recurring loops" className="divide-y divide-slate-100 dark:divide-[#1A2036]">
+                {activeRootLoops.map((loop, idx) => (
+                  <div key={`${idx}-${loop.name}`} className="py-4 space-y-2">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Repeat className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
+                        <h3 dir="auto" className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
+                          {loop.name}
+                        </h3>
+                      </div>
+                      <p className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                        <span
+                          className={
+                            loop.riskScore >= 8
+                              ? 'font-semibold text-amber-700 dark:text-amber-400'
+                              : 'font-medium text-slate-700 dark:text-slate-300'
+                          }
+                        >
+                          Risk {loop.riskScore}/10
                         </span>
-                        {rule.why ? (
+                        {loop.frequencyNote ? (
                           <>
                             <span aria-hidden="true"> · </span>
-                            <span>{rule.why}</span>
+                            <span>{loop.frequencyNote}</span>
                           </>
                         ) : null}
                       </p>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="py-4 text-xs text-slate-500 dark:text-slate-400">
-                  No specific follow rules in this summary.
-                </p>
-              )}
-            </section>
+                    </div>
 
-            {/* Things to avoid */}
-            <section aria-labelledby="coach-donts-heading">
-              <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100 dark:border-[#1A2036]">
-                <Ban
-                  className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0"
-                  aria-hidden="true"
-                />
-                <h3
-                  id="coach-donts-heading"
-                  className="text-sm font-semibold text-slate-900 dark:text-white"
-                >
-                  Avoid these
-                </h3>
-                <span className="ml-auto font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500">
-                  {activeSummary.donts.length}
-                </span>
-              </div>
+                    <p dir="auto" className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed max-w-[74ch]">
+                      <span className="font-medium text-slate-500 dark:text-slate-400">Chain: </span>
+                      {loop.chainReaction}
+                    </p>
 
-              {activeSummary.donts.length > 0 ? (
-                <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
-                  {activeSummary.donts.map((rule, idx) => (
-                    <li key={`${idx}-${rule.text.slice(0, 20)}`} className="py-3">
-                      <p dir="auto" className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
-                        {rule.text}
-                      </p>
-                      <p
-                        dir="auto"
-                        className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed"
-                      >
-                        <span className="font-medium text-rose-700 dark:text-rose-400">
-                          {rule.category}
+                    {loop.hiddenCause && (
+                      <p dir="auto" className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-[72ch]">
+                        <span className="font-medium text-slate-800 dark:text-slate-200">
+                          Hidden driver:{' '}
                         </span>
-                        {rule.why ? (
-                          <>
-                            <span aria-hidden="true"> · </span>
-                            <span>{rule.why}</span>
-                          </>
-                        ) : null}
+                        {loop.hiddenCause}
                       </p>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="py-4 text-xs text-slate-500 dark:text-slate-400">
-                  No specific habits to avoid in this summary.
-                </p>
-              )}
-            </section>
+                    )}
+
+                    {loop.affectedSubjects.length > 0 && (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Subjects: {loop.affectedSubjects.join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {/* Lens 3: Blind Spots */}
+            {effectiveLens === 'blindspots' && activeBlindSpots.length > 0 && (
+              <section aria-label="Blind spots" className="divide-y divide-slate-100 dark:divide-[#1A2036]">
+                {activeBlindSpots.map((spot, idx) => (
+                  <div key={idx} className="py-4 space-y-2">
+                    <div className="flex items-start gap-2.5">
+                      <Eye className="w-4 h-4 mt-0.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                      <div className="min-w-0 space-y-1.5">
+                        <p dir="auto" className="text-sm font-semibold text-slate-900 dark:text-white leading-snug">
+                          {spot.observation}
+                        </p>
+                        {spot.evidence && (
+                          <p dir="auto" className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                            Evidence: {spot.evidence}
+                          </p>
+                        )}
+                        {spot.reframe && (
+                          <p dir="auto" className="text-sm text-emerald-700 dark:text-emerald-300 leading-relaxed max-w-[72ch]">
+                            <span className="font-semibold">Shift: </span>
+                            {spot.reframe}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {/* Lens 4: Recovery Scripts & 48-Hour Experiments */}
+            {effectiveLens === 'recovery' && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                {activeRecoveryScripts.length > 0 && (
+                  <section aria-label="Mid-session recovery scripts">
+                    <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100 dark:border-[#1A2036]">
+                      <LifeBuoy className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                        Mid-session resets
+                      </h3>
+                    </div>
+                    <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
+                      {activeRecoveryScripts.map((script, idx) => (
+                        <li key={idx} className="py-3.5 space-y-1.5">
+                          <p dir="auto" className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                            When: {script.whenSlipping}
+                          </p>
+                          <p dir="auto" className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                            {script.resetAction}
+                          </p>
+                          {script.whyItWorks && (
+                            <p dir="auto" className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                              {script.whyItWorks}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
+                {activeExperiments.length > 0 && (
+                  <section aria-label="48-hour experiments">
+                    <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100 dark:border-[#1A2036]">
+                      <FlaskConical className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                        48-hour experiments
+                      </h3>
+                    </div>
+                    <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
+                      {activeExperiments.map((exp, idx) => (
+                        <li key={idx} className="py-3.5 space-y-1.5">
+                          <p dir="auto" className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                            {exp.action}
+                          </p>
+                          {exp.hypothesis && (
+                            <p dir="auto" className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                              <span className="font-medium">Why test this: </span>
+                              {exp.hypothesis}
+                            </p>
+                          )}
+                          {exp.measure && (
+                            <p dir="auto" className="text-xs text-emerald-700 dark:text-emerald-400 leading-relaxed">
+                              <span className="font-medium">Measure: </span>
+                              {exp.measure}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+              </div>
+            )}
+
+            {/* Lens 5: Do / Don't Rules */}
+            {effectiveLens === 'rules' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <section aria-labelledby="coach-dos-heading">
+                  <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100 dark:border-[#1A2036]">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                    <h3 id="coach-dos-heading" className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Follow these
+                    </h3>
+                    <span className="ml-auto font-mono text-xs tabular-nums text-slate-400">
+                      {activeSummary.dos.length}
+                    </span>
+                  </div>
+                  {activeSummary.dos.length > 0 ? (
+                    <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
+                      {activeSummary.dos.map((rule, idx) => (
+                        <li key={`${idx}-${rule.text.slice(0, 20)}`} className="py-3">
+                          <p dir="auto" className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                            {rule.text}
+                          </p>
+                          <p dir="auto" className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                            <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                              {rule.category}
+                            </span>
+                            {rule.why ? (
+                              <>
+                                <span aria-hidden="true"> · </span>
+                                <span>{rule.why}</span>
+                              </>
+                            ) : null}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="py-4 text-xs text-slate-500 dark:text-slate-400">
+                      No specific follow rules in this analysis.
+                    </p>
+                  )}
+                </section>
+
+                <section aria-labelledby="coach-donts-heading">
+                  <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100 dark:border-[#1A2036]">
+                    <Ban className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true" />
+                    <h3 id="coach-donts-heading" className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Avoid these
+                    </h3>
+                    <span className="ml-auto font-mono text-xs tabular-nums text-slate-400">
+                      {activeSummary.donts.length}
+                    </span>
+                  </div>
+                  {activeSummary.donts.length > 0 ? (
+                    <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
+                      {activeSummary.donts.map((rule, idx) => (
+                        <li key={`${idx}-${rule.text.slice(0, 20)}`} className="py-3">
+                          <p dir="auto" className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                            {rule.text}
+                          </p>
+                          <p dir="auto" className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                            <span className="font-medium text-rose-700 dark:text-rose-400">
+                              {rule.category}
+                            </span>
+                            {rule.why ? (
+                              <>
+                                <span aria-hidden="true"> · </span>
+                                <span>{rule.why}</span>
+                              </>
+                            ) : null}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="py-4 text-xs text-slate-500 dark:text-slate-400">
+                      No specific habits to avoid in this analysis.
+                    </p>
+                  )}
+                </section>
+              </div>
+            )}
           </div>
         </article>
       ) : (
-        <section className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-8 text-center">
+        <section className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-10 text-center">
           <div className="mx-auto w-11 h-11 rounded-xl bg-slate-100 dark:bg-[#13192D] flex items-center justify-center text-violet-600 dark:text-violet-400">
             <Bot className="w-5 h-5" aria-hidden="true" />
           </div>
           <h2 className="mt-4 text-base font-semibold text-slate-900 dark:text-white">
-            {mistakes.length === 0 ? 'Add a few mistakes first' : 'No summaries saved yet'}
+            {mistakes.length === 0 ? 'Add a few mistakes first' : 'Ready to analyze your patterns'}
           </h2>
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
             {mistakes.length === 0
-              ? 'This bot stays separate from your mistake log. Once you add mistakes in Mistakes Review, come back here for a clear Do and Don’t summary.'
-              : 'Click Generate summary above and your bot will read your logged mistakes to build a clear list of things to follow and avoid.'}
+              ? 'Mistake Coach reads from Mistakes Review without changing it. Log a few mistakes first, then come back here for a full recurring-pattern breakdown.'
+              : 'Pick a coaching mode above and click Analyze & build plan to uncover root loops, blind spots, recovery resets, and your daily checklist.'}
           </p>
           {mistakes.length === 0 && (
             <button
               type="button"
               onClick={onOpenMistakesTab}
-              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-violet-600 hover:bg-violet-500 rounded-lg transition-colors"
+              className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-violet-600 hover:bg-violet-500 rounded-lg transition-colors"
             >
               <span>Open Mistakes Review</span>
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -456,7 +1250,7 @@ export function MistakeCoachView({
         </section>
       )}
 
-      {/* Past Summaries History */}
+      {/* Past Analyses History */}
       {summaries.length > 1 && (
         <section aria-labelledby="past-summaries-heading" className="pt-2">
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-[#1E243B]">
@@ -464,7 +1258,7 @@ export function MistakeCoachView({
               id="past-summaries-heading"
               className="text-sm font-semibold text-slate-900 dark:text-white"
             >
-              Saved summaries
+              Saved analyses
             </h2>
             <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
               {summaries.length}
@@ -474,17 +1268,23 @@ export function MistakeCoachView({
           <ul className="divide-y divide-slate-200/80 dark:divide-[#1A2036]">
             {summaries.map((item) => {
               const isSelected = activeSummary?.id === item.id;
+              const isPinned = coachChecklistState.pinnedSummaryId === item.id;
               return (
                 <li
                   key={item.id}
-                  className={`flex items-center justify-between gap-3 py-3 px-2 rounded-lg transition-colors ${
-                    isSelected ? 'bg-violet-500/8 dark:bg-violet-500/12' : 'hover:bg-slate-50 dark:hover:bg-[#0D111E]'
+                  className={`flex items-center justify-between gap-3 py-3 px-2.5 rounded-lg transition-colors ${
+                    isSelected
+                      ? 'bg-violet-500/[0.07] dark:bg-violet-500/[0.11]'
+                      : 'hover:bg-slate-50 dark:hover:bg-[#0D111E]'
                   }`}
                 >
                   <button
                     type="button"
-                    onClick={() => setSelectedSummaryId(item.id)}
-                    className="min-w-0 flex-1 text-left"
+                    onClick={() => {
+                      setSelectedSummaryId(item.id);
+                      setExpandedEvidenceId(null);
+                    }}
+                    className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 rounded"
                   >
                     <p
                       dir="auto"
@@ -495,12 +1295,20 @@ export function MistakeCoachView({
                       }`}
                     >
                       {item.title}
+                      {isPinned ? (
+                        <span className="ml-2 text-[11px] font-medium text-violet-600 dark:text-violet-400">
+                          · Pinned
+                        </span>
+                      ) : null}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                      <span>{formatModeShortLabel(item.mode)}</span>
+                      <span aria-hidden="true"> · </span>
                       <span>{getMistakeCoachFocusLabel(item.focus)}</span>
                       <span aria-hidden="true"> · </span>
                       <span>
-                        {item.mistakesAnalyzed} {item.mistakesAnalyzed === 1 ? 'mistake' : 'mistakes'}
+                        {item.mistakesAnalyzed}{' '}
+                        {item.mistakesAnalyzed === 1 ? 'mistake' : 'mistakes'}
                       </span>
                       <span aria-hidden="true"> · </span>
                       <span>{formatGeneratedTimestamp(item.createdAtMs)}</span>
@@ -509,7 +1317,7 @@ export function MistakeCoachView({
 
                   <ConfirmDeleteButton
                     onConfirm={() => handleDelete(item.id)}
-                    ariaLabel={`Delete summary ${item.title}`}
+                    ariaLabel={`Delete analysis ${item.title}`}
                     confirmLabel="Delete"
                     compact
                     className="p-1.5 text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 rounded-md transition-colors shrink-0"

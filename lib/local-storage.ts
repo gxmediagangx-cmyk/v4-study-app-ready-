@@ -7,6 +7,7 @@ import {
   sanitizeDailyMissionHistory,
   sanitizeDailyState,
   sanitizeMissionRoutineTemplates,
+  sanitizeCoachDailyChecklistState,
   sanitizeMistakeCoachSummaries,
   sanitizeMistakesList,
   sanitizeOtherStuffList,
@@ -17,6 +18,7 @@ import {
   sanitizeStopwatchLogsList,
   sanitizeStudyTemplates,
   type BacklogJob,
+  type CoachDailyChecklistState,
   type DailyMissionHistoryEntry,
   type DailyRecord,
   type DailyState,
@@ -59,6 +61,7 @@ const STORAGE_STOPWATCH_HISTORY_VISIBLE_KEY = 'ruvo_stopwatch_history_visible_v1
 const STORAGE_QUESTION_MISSIONS_KEY = 'ruvo_question_missions_v1';
 const STORAGE_QUESTION_TEMPLATES_KEY = 'ruvo_question_templates_v1';
 const STORAGE_MISTAKE_COACH_KEY = 'ruvo_mistake_coach_summaries_v1';
+const STORAGE_COACH_CHECKLIST_KEY = 'ruvo_coach_checklist_state_v1';
 const STORAGE_STUDY_VIEW_PREFS_KEY = 'ruvo_study_view_prefs_v1';
 
 export interface LocalCodexPairing {
@@ -862,4 +865,31 @@ export function saveLocalStudyViewPreferences(prefs: StudyViewPreferences): void
   }
 }
 
+export function loadLocalCoachChecklistState(todayDateKey: string): CoachDailyChecklistState {
+  if (typeof window === 'undefined') {
+    return { pinnedSummaryId: null, dateKey: todayDateKey, checkedIds: [] };
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_COACH_CHECKLIST_KEY);
+    if (!raw) return { pinnedSummaryId: null, dateKey: todayDateKey, checkedIds: [] };
+    return sanitizeCoachDailyChecklistState(JSON.parse(raw), todayDateKey);
+  } catch {
+    return { pinnedSummaryId: null, dateKey: todayDateKey, checkedIds: [] };
+  }
+}
+
+export function saveLocalCoachChecklistState(
+  state: CoachDailyChecklistState,
+  todayDateKey: string
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_COACH_CHECKLIST_KEY,
+      JSON.stringify(sanitizeCoachDailyChecklistState(state, todayDateKey))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
 
