@@ -184,10 +184,12 @@ import {
   saveLocalSchedule,
   saveLocalState,
   saveLocalStopwatchLogs,
+  saveLocalStudyViewPreferences,
   saveLocalTemplates,
   saveSelectedAvatarId,
   type BacklogSubjectPreferences,
 } from '@/lib/local-storage';
+import { moveSubjectInOrder } from '@/lib/study-view-prefs';
 import { useCodexBridge } from '@/hooks/useCodexBridge';
 import { formatCloudErrorMessage, useRuvoAuthAndSync } from '@/hooks/useRuvoAuthAndSync';
 import { AchievementsPanel } from './AchievementsPanel';
@@ -350,6 +352,8 @@ function MizanWorkspace() {
     setMissionTemplates,
     missionHistory,
     setMissionHistory,
+    studyViewPrefs,
+    setStudyViewPrefs,
     hydrated,
     syncError,
     setSyncError,
@@ -370,6 +374,10 @@ function MizanWorkspace() {
   useEffect(() => {
     questionTemplatesRef.current = questionTemplates;
   }, [questionTemplates]);
+  const studyViewPrefsRef = useRef(studyViewPrefs);
+  useEffect(() => {
+    studyViewPrefsRef.current = studyViewPrefs;
+  }, [studyViewPrefs]);
   const mistakeCoachSummariesRef = useRef<MistakeCoachSummary[]>(mistakeCoachSummaries);
   useEffect(() => {
     mistakeCoachSummariesRef.current = mistakeCoachSummaries;
@@ -4474,6 +4482,42 @@ function MizanWorkspace() {
     showToast('Deleted Mistake Coach summary.');
   };
 
+  const handleMoveSubject = useCallback(
+    (subject: string, direction: 'up' | 'down', visibleSubjects: string[]) => {
+      const prev = studyViewPrefsRef.current;
+      const nextOrder = moveSubjectInOrder(
+        visibleSubjects,
+        prev.subjectOrder,
+        subject,
+        direction
+      );
+      const nextPrefs = {
+        subjectOrder: nextOrder,
+        showBonusTasks: prev.showBonusTasks,
+      };
+      studyViewPrefsRef.current = nextPrefs;
+      setStudyViewPrefs(nextPrefs);
+      saveLocalStudyViewPreferences(nextPrefs);
+      syncUserPreferences({ studyViewPrefs: nextPrefs });
+    },
+    [setStudyViewPrefs, syncUserPreferences]
+  );
+
+  const handleToggleShowBonusTasks = useCallback(
+    (nextShow: boolean) => {
+      const prev = studyViewPrefsRef.current;
+      const nextPrefs = {
+        subjectOrder: prev.subjectOrder,
+        showBonusTasks: nextShow,
+      };
+      studyViewPrefsRef.current = nextPrefs;
+      setStudyViewPrefs(nextPrefs);
+      saveLocalStudyViewPreferences(nextPrefs);
+      syncUserPreferences({ studyViewPrefs: nextPrefs });
+    },
+    [setStudyViewPrefs, syncUserPreferences]
+  );
+
   const firstName = user?.displayName?.split(' ')[0];
   const greetingText = hydrated
     ? `${getTimeGreeting()}${firstName ? `, ${firstName}` : ''}`
@@ -4784,6 +4828,10 @@ function MizanWorkspace() {
                         onOpenBacklogJob={handleOpenBacklogJobFromStudy}
                         backlogJobs={backlogJobs}
                         onLinkBacklogJob={handleLinkStudyTaskToBacklogJob}
+                        subjectOrder={studyViewPrefs.subjectOrder}
+                        showBonusTasks={studyViewPrefs.showBonusTasks}
+                        onMoveSubject={handleMoveSubject}
+                        onToggleShowBonusTasks={handleToggleShowBonusTasks}
                       />
                     </div>
 
@@ -4923,6 +4971,10 @@ function MizanWorkspace() {
                     onSaveTemplate={handleSaveTemplate}
                     onDeleteTemplate={handleDeleteTemplate}
                     onOpenTemplatesInSettings={openTemplatesInSettings}
+                    subjectOrder={studyViewPrefs.subjectOrder}
+                    showBonusTasks={studyViewPrefs.showBonusTasks}
+                    onMoveSubject={handleMoveSubject}
+                    onToggleShowBonusTasks={handleToggleShowBonusTasks}
                     onOpenStopwatch={openStopwatchForTask}
                     onOpenBacklogJob={handleOpenBacklogJobFromStudy}
                     backlogJobs={backlogJobs}

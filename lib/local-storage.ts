@@ -31,6 +31,11 @@ import {
   type StudyTemplate,
   type WeeklyScheduleEvent,
 } from './daily-tracker';
+import {
+  DEFAULT_STUDY_VIEW_PREFERENCES,
+  sanitizeStudyViewPreferences,
+  type StudyViewPreferences,
+} from './study-view-prefs';
 
 const STORAGE_BACKLOG_KEY = 'ruvo_backlog_jobs_v1';
 const STORAGE_BACKLOG_PREFS_KEY = 'ruvo_backlog_prefs_v1';
@@ -54,6 +59,7 @@ const STORAGE_STOPWATCH_HISTORY_VISIBLE_KEY = 'ruvo_stopwatch_history_visible_v1
 const STORAGE_QUESTION_MISSIONS_KEY = 'ruvo_question_missions_v1';
 const STORAGE_QUESTION_TEMPLATES_KEY = 'ruvo_question_templates_v1';
 const STORAGE_MISTAKE_COACH_KEY = 'ruvo_mistake_coach_summaries_v1';
+const STORAGE_STUDY_VIEW_PREFS_KEY = 'ruvo_study_view_prefs_v1';
 
 export interface LocalCodexPairing {
   enabled: boolean;
@@ -830,6 +836,29 @@ export function clearLocalMistakeCoachSummariesCopy(): void {
     window.localStorage.removeItem(STORAGE_MISTAKE_COACH_KEY);
   } catch {
     // Ignore storage errors gracefully
+  }
+}
+
+export function loadLocalStudyViewPreferences(): StudyViewPreferences {
+  if (typeof window === 'undefined') return { ...DEFAULT_STUDY_VIEW_PREFERENCES, subjectOrder: [] };
+  try {
+    const raw = window.localStorage.getItem(STORAGE_STUDY_VIEW_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_STUDY_VIEW_PREFERENCES, subjectOrder: [] };
+    return sanitizeStudyViewPreferences(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_STUDY_VIEW_PREFERENCES, subjectOrder: [] };
+  }
+}
+
+export function saveLocalStudyViewPreferences(prefs: StudyViewPreferences): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_STUDY_VIEW_PREFS_KEY,
+      JSON.stringify(sanitizeStudyViewPreferences(prefs))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
   }
 }
 

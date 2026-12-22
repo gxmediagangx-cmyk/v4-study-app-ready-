@@ -102,6 +102,7 @@ import {
   loadLocalSchedule,
   loadLocalState,
   loadLocalStopwatchLogs,
+  loadLocalStudyViewPreferences,
   loadLocalTemplates,
   loadPendingClearedStopwatchLogIds,
   loadSelectedAvatarId,
@@ -112,10 +113,15 @@ import {
   saveLocalMissionTemplates,
   saveLocalNextFocus,
   saveLocalState,
+  saveLocalStudyViewPreferences,
   saveSelectedAvatarId,
   type BacklogPreferences,
   type BacklogSubjectPreferences,
 } from '@/lib/local-storage';
+import {
+  DEFAULT_STUDY_VIEW_PREFERENCES,
+  type StudyViewPreferences,
+} from '@/lib/study-view-prefs';
 import type { SurfaceThemeId } from '@/lib/themes';
 import {
   applySyncedThemeSurface,
@@ -214,6 +220,10 @@ export function useRuvoAuthAndSync() {
   }));
   const [missionTemplates, setMissionTemplates] = useState<MissionRoutineTemplate[]>([]);
   const [missionHistory, setMissionHistory] = useState<DailyMissionHistoryEntry[]>([]);
+  const [studyViewPrefs, setStudyViewPrefs] = useState<StudyViewPreferences>(() => ({
+    ...DEFAULT_STUDY_VIEW_PREFERENCES,
+    subjectOrder: [],
+  }));
   const [hydrated, setHydrated] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNonce, setSyncNonce] = useState(0);
@@ -230,6 +240,10 @@ export function useRuvoAuthAndSync() {
   });
   const missionTemplatesRef = useRef<MissionRoutineTemplate[]>([]);
   const missionHistoryRef = useRef<DailyMissionHistoryEntry[]>([]);
+  const studyViewPrefsRef = useRef<StudyViewPreferences>({
+    ...DEFAULT_STUDY_VIEW_PREFERENCES,
+    subjectOrder: [],
+  });
   const themeSurfaceRef = useRef<SurfaceThemeId | null>(null);
   const localRevisionRef = useRef(0);
   const syncedRevisionRef = useRef(0);
@@ -288,6 +302,10 @@ export function useRuvoAuthAndSync() {
     missionHistoryRef.current = missionHistory;
   }, [missionHistory]);
 
+  useEffect(() => {
+    studyViewPrefsRef.current = studyViewPrefs;
+  }, [studyViewPrefs]);
+
   const syncUserPreferences = useCallback(
     (patch: {
       selectedAvatarId?: string | null;
@@ -297,9 +315,13 @@ export function useRuvoAuthAndSync() {
       backlogSubjects?: BacklogSubjectPreferences;
       missionTemplates?: MissionRoutineTemplate[];
       missionHistory?: DailyMissionHistoryEntry[];
+      studyViewPrefs?: StudyViewPreferences;
     }) => {
       if (!user || !user.emailVerified || prefsBlockedRef.current) {
         return;
+      }
+      if (patch.studyViewPrefs !== undefined) {
+        studyViewPrefsRef.current = patch.studyViewPrefs;
       }
       saveUserPreferences(
         user.uid,
@@ -328,6 +350,10 @@ export function useRuvoAuthAndSync() {
             patch.missionHistory !== undefined
               ? patch.missionHistory
               : missionHistoryRef.current,
+          studyViewPrefs:
+            patch.studyViewPrefs !== undefined
+              ? patch.studyViewPrefs
+              : studyViewPrefsRef.current,
         },
         prefsExistsRef.current
       )
@@ -408,6 +434,7 @@ export function useRuvoAuthAndSync() {
       setBacklogSubjects(loadLocalBacklogSubjectPreferences());
       setMissionTemplates(loadLocalMissionTemplates());
       setMissionHistory(loadLocalMissionHistory());
+      setStudyViewPrefs(loadLocalStudyViewPreferences());
       setHydrated(true);
     });
     return () => {
@@ -950,6 +977,7 @@ export function useRuvoAuthAndSync() {
                 backlogSubjects: backlogSubjectsRef.current,
                 missionTemplates: missionTemplatesRef.current,
                 missionHistory: missionHistoryRef.current,
+                studyViewPrefs: studyViewPrefsRef.current,
               },
               false
             )
@@ -1004,6 +1032,11 @@ export function useRuvoAuthAndSync() {
             setMissionHistory(cloudPrefs.missionHistory);
             missionHistoryRef.current = cloudPrefs.missionHistory;
             saveLocalMissionHistory(cloudPrefs.missionHistory);
+          }
+          if (cloudPrefs.studyViewPrefs) {
+            setStudyViewPrefs(cloudPrefs.studyViewPrefs);
+            studyViewPrefsRef.current = cloudPrefs.studyViewPrefs;
+            saveLocalStudyViewPreferences(cloudPrefs.studyViewPrefs);
           }
         }
       },
@@ -1303,6 +1336,8 @@ export function useRuvoAuthAndSync() {
     setMissionTemplates,
     missionHistory,
     setMissionHistory,
+    studyViewPrefs,
+    setStudyViewPrefs,
     themeSurfaceRef,
     hydrated,
     syncError,

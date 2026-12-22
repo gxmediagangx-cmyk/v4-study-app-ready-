@@ -65,6 +65,10 @@ import {
   type WeeklyScheduleEvent,
 } from './daily-tracker';
 import { normalizeSurfaceId, type SurfaceThemeId } from './themes';
+import {
+  sanitizeStudyViewPreferences,
+  type StudyViewPreferences,
+} from './study-view-prefs';
 
 const RECORDS_QUERY_LIMIT = 500;
 
@@ -251,6 +255,7 @@ export interface CloudUserPreferences {
   };
   missionTemplates?: MissionRoutineTemplate[];
   missionHistory?: DailyMissionHistoryEntry[];
+  studyViewPrefs?: StudyViewPreferences;
 }
 
 export async function upsertUserProfile(user: User): Promise<void> {
@@ -414,6 +419,11 @@ export function subscribeToUserPreferences(
         ? sanitizeDailyMissionHistory(raw.missionHistory as Partial<DailyMissionHistoryEntry>[])
         : undefined;
 
+      const studyViewPrefs =
+        raw.studyViewPrefs && typeof raw.studyViewPrefs === 'object'
+          ? sanitizeStudyViewPreferences(raw.studyViewPrefs)
+          : undefined;
+
       onData(
         {
           selectedAvatarId: rawAvatar,
@@ -423,6 +433,7 @@ export function subscribeToUserPreferences(
           ...(backlogSubjects ? { backlogSubjects } : {}),
           ...(missionTemplates ? { missionTemplates } : {}),
           ...(missionHistory ? { missionHistory } : {}),
+          ...(studyViewPrefs ? { studyViewPrefs } : {}),
         },
         true,
         snapshot.metadata.fromCache
@@ -507,6 +518,9 @@ export async function saveUserPreferences(
   }
   if (prefs.missionHistory) {
     mutableFields.missionHistory = sanitizeDailyMissionHistory(prefs.missionHistory).slice(-365);
+  }
+  if (prefs.studyViewPrefs) {
+    mutableFields.studyViewPrefs = sanitizeStudyViewPreferences(prefs.studyViewPrefs);
   }
 
   try {

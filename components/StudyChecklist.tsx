@@ -11,6 +11,8 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Eye,
+  EyeOff,
   GripVertical,
   Layers,
   LayoutTemplate,
@@ -64,8 +66,13 @@ import {
 import { DecimalMinutesInput } from './DecimalMinutesInput';
 import { TemplateBoardModal, type TemplateDraftSeed } from './TemplateBoardModal';
 import { getBacklogJobDisplayTitle, type BacklogJob } from '@/lib/backlog-domain';
+import {
+  filterVisibleStudyTasks,
+  orderSubjectGroups,
+} from '@/lib/study-view-prefs';
 
 const EMPTY_RETAINED_TIMERS: RetainedDeletedTaskTimer[] = [];
+const EMPTY_SUBJECT_ORDER: string[] = [];
 
 interface StudyChecklistProps {
   tasks: StudyTask[];
@@ -137,6 +144,10 @@ interface StudyChecklistProps {
   onOpenBacklogJob?: (backlogJobId: string) => void;
   backlogJobs?: BacklogJob[];
   onLinkBacklogJob?: (taskId: string, backlogJobId: string | null) => void;
+  subjectOrder?: string[];
+  showBonusTasks?: boolean;
+  onMoveSubject?: (subject: string, direction: 'up' | 'down', visibleSubjects: string[]) => void;
+  onToggleShowBonusTasks?: (nextShow: boolean) => void;
   expandedView?: boolean;
 }
 
@@ -184,6 +195,10 @@ export function StudyChecklist({
   onOpenBacklogJob,
   backlogJobs,
   onLinkBacklogJob,
+  subjectOrder = EMPTY_SUBJECT_ORDER,
+  showBonusTasks = true,
+  onMoveSubject,
+  onToggleShowBonusTasks,
   expandedView = false,
 }: StudyChecklistProps) {
   const [composerOpen, setComposerOpen] = useState(tasks.length === 0 || expandedView);
@@ -221,7 +236,7 @@ export function StudyChecklist({
     };
   }, [openMenuTaskId]);
 
-  const isComposerVisible = composerOpen || tasks.length === 0 || expandedView;
+  const isComposerVisible = composerOpen || tasks.length === 0;
   const [newTitle, setNewTitle] = useState('');
   const [newPlannedMin, setNewPlannedMin] = useState('');
   const [newIsBonus, setNewIsBonus] = useState(false);
@@ -325,9 +340,19 @@ export function StudyChecklist({
     [composerTemplates, selectedTemplateId]
   );
 
+  const bonusFullTasksCount = useMemo(
+    () => tasks.filter((t) => Boolean(t.isBonus)).length,
+    [tasks]
+  );
+
+  const visibleTasks = useMemo(
+    () => filterVisibleStudyTasks(tasks, showBonusTasks),
+    [tasks, showBonusTasks]
+  );
+
   const groupedTasks = useMemo(() => {
     const groups = new Map<string, StudyTask[]>();
-    for (const task of tasks) {
+    for (const task of visibleTasks) {
       const subj = normalizeSubject(task.subject);
       const list = groups.get(subj);
       if (list) {
@@ -336,8 +361,13 @@ export function StudyChecklist({
         groups.set(subj, [task]);
       }
     }
-    return Array.from(groups.entries());
-  }, [tasks]);
+    return orderSubjectGroups(Array.from(groups.entries()), subjectOrder);
+  }, [visibleTasks, subjectOrder]);
+
+  const visibleSubjects = useMemo(
+    () => groupedTasks.map(([subj]) => subj),
+    [groupedTasks]
+  );
 
   const safeNowMs = useMemo(() => {
     const taskMax = tasks.reduce(
@@ -389,6 +419,9 @@ export function StudyChecklist({
       isBonus: newIsBonus,
       plannedMinutes: sanitizeMinutes(newPlannedMin),
     });
+    if (newIsBonus && !showBonusTasks && onToggleShowBonusTasks) {
+      onToggleShowBonusTasks(true);
+    }
     setNewTitle('');
     setNewPlannedMin('');
     setNewIsBonus(false);
@@ -530,7 +563,35 @@ export function StudyChecklist({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onToggleShowBonusTasks && (bonusFullTasksCount > 0 || !showBonusTasks) && (
+            <button
+              type="button"
+              data-testid="toggle-bonus-tasks-btn"
+              aria-pressed={showBonusTasks}
+              title={
+                showBonusTasks
+                  ? 'Hide full bonus tasks (bonus subtasks stay visible)'
+                  : 'Show hidden full bonus tasks'
+              }
+              onClick={() => onToggleShowBonusTasks(!showBonusTasks)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap ${
+                showBonusTasks
+                  ? 'text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-[#111629] hover:bg-slate-100 dark:hover:bg-[#171E36] border-slate-200 dark:border-[#242C4A]'
+                  : 'text-amber-700 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30'
+              }`}
+            >
+              {showBonusTasks ? (
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {showBonusTasks ? 'Hide bonus' : 'Show bonus'}
+                {bonusFullTasksCount > 0 ? ` (${bonusFullTasksCount})` : ''}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => openTemplatesBoard(composerSubject)}
@@ -607,55 +668,129 @@ export function StudyChecklist({
             Pick a Senior 3 subject below and add regular or bonus tasks with optional time targets.
           </p>
         </div>
+      ) : visibleTasks.length === 0 && bonusFullTasksCount > 0 && !showBonusTasks ? (
+        <div
+          data-testid="bonus-tasks-hidden-empty"
+          className="mt-5 py-7 border border-dashed border-amber-500/30 bg-amber-500/5 rounded-xl text-center px-4"
+        >
+          <p className="text-sm font-medium text-slate-800 dark:text-slate-100">
+            {bonusFullTasksCount === 1
+              ? '1 bonus task is hidden'
+              : `All ${bonusFullTasksCount} bonus tasks are hidden`}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Bonus subtasks inside regular tasks always stay visible.
+          </p>
+          {onToggleShowBonusTasks && (
+            <button
+              type="button"
+              onClick={() => onToggleShowBonusTasks(true)}
+              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 rounded-lg transition-colors"
+            >
+              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Show bonus tasks</span>
+            </button>
+          )}
+        </div>
       ) : (
         <div className="mt-4 space-y-5" aria-label="Study tasks">
-          {groupedTasks.map(([subject, subjectTasks]) => {
+          {!showBonusTasks && bonusFullTasksCount > 0 && (
+            <p
+              data-testid="bonus-tasks-hidden-note"
+              className="text-xs text-amber-700 dark:text-amber-300/90 flex flex-wrap items-center gap-1.5"
+            >
+              <Star className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>
+                {bonusFullTasksCount}{' '}
+                {bonusFullTasksCount === 1 ? 'bonus task' : 'bonus tasks'} hidden
+                {' · '}subtasks still shown
+              </span>
+              {onToggleShowBonusTasks && (
+                <button
+                  type="button"
+                  onClick={() => onToggleShowBonusTasks(true)}
+                  className="underline font-medium hover:text-amber-800 dark:hover:text-amber-200"
+                >
+                  Show
+                </button>
+              )}
+            </p>
+          )}
+          {groupedTasks.map(([subject, subjectTasks], groupIdx) => {
             const isCollapsed = Boolean(collapsedSubjects[subject]);
             const subjDone = subjectTasks.filter((t) => t.completed).length;
             const subjPct = Math.round(computeStudyProgressRatio(subjectTasks) * 100);
             const subjSubStats = computeSubtaskStats(subjectTasks);
             const subjTime = subjectTimeStats[subject];
             const { Icon: SubjectIcon, color: subjectColor } = getSubjectIcon(subject);
+            const canMoveUp = groupIdx > 0;
+            const canMoveDown = groupIdx < groupedTasks.length - 1;
 
             return (
-              <div key={subject} className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => toggleSubjectCollapse(subject)}
-                  className="w-full flex flex-col gap-1 pb-2 border-b border-slate-100 dark:border-[#1A2036] text-left group"
-                >
-                  <span className="w-full flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 min-w-0">
-                      <SubjectIcon className={`w-4 h-4 shrink-0 ${subjectColor}`} aria-hidden="true" />
-                      <span className="font-display text-xs font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300 truncate">
-                        {subject}
+              <div key={subject} className="space-y-2" data-subject-group={subject}>
+                <div className="w-full flex flex-col gap-1 pb-2 border-b border-slate-100 dark:border-[#1A2036]">
+                  <div className="w-full flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleSubjectCollapse(subject)}
+                      className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left group"
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <SubjectIcon className={`w-4 h-4 shrink-0 ${subjectColor}`} aria-hidden="true" />
+                        <span className="font-display text-xs font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300 truncate">
+                          {subject}
+                        </span>
                       </span>
-                    </span>
-                    <span className="inline-flex items-center gap-2 font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                      <span
-                        className={`font-semibold ${
-                          subjPct >= 100
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : subjPct > 0
-                            ? 'text-violet-600 dark:text-violet-400'
-                            : 'text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        {subjPct}%
+                      <span className="inline-flex items-center gap-2 font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                        <span
+                          className={`font-semibold ${
+                            subjPct >= 100
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : subjPct > 0
+                              ? 'text-violet-600 dark:text-violet-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {subjPct}%
+                        </span>
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                          ·
+                        </span>
+                        <span>
+                          {subjDone}/{subjectTasks.length}
+                        </span>
+                        {isCollapsed ? (
+                          <ChevronRight className="w-3.5 h-3.5 ml-0.5" aria-hidden="true" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5 ml-0.5" aria-hidden="true" />
+                        )}
                       </span>
-                      <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
-                        ·
-                      </span>
-                      <span>
-                        {subjDone}/{subjectTasks.length}
-                      </span>
-                      {isCollapsed ? (
-                        <ChevronRight className="w-3.5 h-3.5 ml-0.5" aria-hidden="true" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5 ml-0.5" aria-hidden="true" />
-                      )}
-                    </span>
-                  </span>
+                    </button>
+                    {groupedTasks.length > 1 && onMoveSubject && (
+                      <div className="inline-flex items-center gap-0.5 shrink-0 pl-1 border-l border-slate-200 dark:border-[#1E243B]">
+                        <button
+                          type="button"
+                          disabled={!canMoveUp}
+                          aria-label={`Move ${subject} up`}
+                          title={`Move ${subject} up`}
+                          onClick={() => onMoveSubject(subject, 'up', visibleSubjects)}
+                          className="p-1 rounded-md text-slate-400 hover:text-violet-600 hover:bg-slate-100 dark:text-slate-500 dark:hover:text-violet-300 dark:hover:bg-[#171E36] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canMoveDown}
+                          aria-label={`Move ${subject} down`}
+                          title={`Move ${subject} down`}
+                          onClick={() => onMoveSubject(subject, 'down', visibleSubjects)}
+                          className="p-1 rounded-md text-slate-400 hover:text-violet-600 hover:bg-slate-100 dark:text-slate-500 dark:hover:text-violet-300 dark:hover:bg-[#171E36] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   {((subjTime && (subjTime.focusedSec > 0 || subjTime.elapsedSec > 0)) ||
                     subjSubStats.total > 0) && (
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
@@ -695,7 +830,7 @@ export function StudyChecklist({
                       )}
                     </span>
                   )}
-                </button>
+                </div>
 
                 {!isCollapsed && (
                   <ul className="space-y-1.5">
@@ -2847,6 +2982,19 @@ export function StudyChecklist({
                 />
                 <span>Bonus task</span>
               </button>
+
+              {tasks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setComposerOpen(false)}
+                  aria-label="Close add study task form"
+                  data-testid="close-study-composer-btn"
+                  className="ml-auto inline-flex items-center gap-1 px-2.5 py-2 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#141A30] hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-[#242B45] rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Close</span>
+                </button>
+              )}
             </div>
 
             <div className="flex items-start gap-2">
@@ -2993,18 +3141,6 @@ export function StudyChecklist({
                 <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
                   Using &ldquo;{activeComposerTemplate.name}&rdquo; template
                 </span>
-              )}
-
-              {tasks.length > 0 && !expandedView && (
-                <button
-                  type="button"
-                  onClick={() => setComposerOpen(false)}
-                  aria-label="Close add study task form"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#141A30] hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-[#242B45] rounded-md transition-colors"
-                >
-                  <X className="w-3 h-3" aria-hidden="true" />
-                  <span>Close</span>
-                </button>
               )}
             </div>
 
