@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   Ban,
+  BookMarked,
   Bot,
   Brain,
   Check,
@@ -14,8 +15,10 @@ import {
   Copy,
   Eye,
   FlaskConical,
+  Globe,
   LifeBuoy,
   Loader2,
+  MessageSquare,
   Pin,
   PinOff,
   Repeat,
@@ -25,27 +28,54 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
+  buildClientClockContext,
+  formatRecentAndAllTimeProgress,
+} from '@/lib/coach-clock-and-balance';
+import {
+  computeCrossAppSignals,
+  formatCrossAppSignalsDigest,
+} from '@/lib/coach-intelligence';
+import {
+  countCoachMemoryItems,
+  createEmptyCoachMemory,
+  loadLocalCoachMemory,
+  saveLocalCoachMemory,
+  type CoachActionProposal,
+  type CoachMemory,
+} from '@/lib/coach-memory';
+import {
   buildPreviousSummaryContext,
   computeCoachPatternSignals,
+  DEFAULT_MISTAKE_COACH_LANGUAGE,
   DEFAULT_MISTAKE_COACH_MODE,
   filterMistakesForCoach,
   formatCoachSummaryAsText,
   getMistakeCoachFocusLabel,
+  getMistakeCoachLanguageSpec,
   getMistakeCoachModeSpec,
   MISTAKE_COACH_FOCUS_OPTIONS,
+  MISTAKE_COACH_LANGUAGES,
   MISTAKE_COACH_MODES,
   MISTAKE_COACH_SKILLS,
+  sanitizeMistakeCoachLanguage,
   sanitizeMistakeCoachSummary,
   type CoachDailyChecklistState,
   type MistakeCoachFocus,
+  type MistakeCoachLanguage,
   type MistakeCoachMode,
   type MistakeCoachSkillId,
   type MistakeCoachSummary,
   type MistakeEntry,
+  type RuvoCodexSnapshot,
 } from '@/lib/daily-tracker';
+import { CoachMemoryPanel } from './CoachMemoryPanel';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+import { MistakeCoachChat } from './MistakeCoachChat';
 
 type ResultLens = 'guard' | 'loops' | 'blindspots' | 'recovery' | 'rules';
+type CoachWorkspaceTab = 'summary' | 'chat';
+
+const LANGUAGE_STORAGE_KEY = 'ruvo_mistake_coach_language_v1';
 
 export interface MistakeCoachViewProps {
   mistakes: MistakeEntry[];
@@ -58,6 +88,11 @@ export interface MistakeCoachViewProps {
   onDeleteSummary: (summaryId: string) => void;
   onOpenMistakesTab: () => void;
   getAuthToken: () => Promise<string | null>;
+  getCoachSnapshot?: () => RuvoCodexSnapshot;
+  onApplyCoachAction?: (action: CoachActionProposal) => void | Promise<void>;
+  coachMemory?: CoachMemory;
+  onChangeCoachMemory?: (next: CoachMemory) => void;
+  cloudSyncEnabled?: boolean;
 }
 
 function formatGeneratedTimestamp(ms: number): string {
@@ -88,15 +123,15 @@ function formatConfidenceLabel(level?: string): string {
 function formatModeShortLabel(mode?: MistakeCoachMode): string {
   switch (mode) {
     case 'deep-audit':
-      return 'Deep Audit';
+      return 'Deep Check';
     case 'exam-prep':
-      return 'Exam Check';
+      return 'Before an Exam';
     case 'quick-reset':
-      return 'Pre-Study Brief';
+      return 'Quick Read';
     case 'tough-coach':
-      return 'Reality Check';
+      return 'Honest Talk';
     default:
-      return 'Daily Guard';
+      return "Today's Plan";
   }
 }
 
@@ -111,14 +146,25 @@ export function MistakeCoachView({
   onDeleteSummary,
   onOpenMistakesTab,
   getAuthToken,
+  getCoachSnapshot,
+  onApplyCoachAction,
+  coachMemory: externalCoachMemory,
+  onChangeCoachMemory,
+  cloudSyncEnabled = false,
 }: MistakeCoachViewProps) {
+  const [workspaceTab, setWorkspaceTab] = useState<CoachWorkspaceTab>('summary');
   const [focus, setFocus] = useState<MistakeCoachFocus>('all');
   const [unresolvedOnly, setUnresolvedOnly] = useState(false);
   const [mode, setMode] = useState<MistakeCoachMode>(DEFAULT_MISTAKE_COACH_MODE);
+  const [language, setLanguage] = useState<MistakeCoachLanguage>(DEFAULT_MISTAKE_COACH_LANGUAGE);
   const [activeSkills, setActiveSkills] = useState<MistakeCoachSkillId[]>(() => [
     ...getMistakeCoachModeSpec(DEFAULT_MISTAKE_COACH_MODE).defaultSkills,
   ]);
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [planMemoryOpen, setPlanMemoryOpen] = useState(false);
+  const [localFallbackMemory, setLocalFallbackMemory] = useState<CoachMemory>(() =>
+    createEmptyCoachMemory()
+  );
   const [signalsOpen, setSignalsOpen] = useState(false);
   const [selectedSummaryId, setSelectedSummaryId] = useState<string | null>(null);
   const [activeLens, setActiveLens] = useState<ResultLens>('guard');
@@ -126,6 +172,48 @@ export function MistakeCoachView({
   const [generating, setGenerating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const effectiveMemory = externalCoachMemory ?? localFallbackMemory;
+  const memoryCount = useMemo(() => countCoachMemoryItems(effectiveMemory), [effectiveMemory]);
+
+  const handleUpdateMemory = (next: CoachMemory) => {
+    if (onChangeCoachMemory) {
+      onChangeCoachMemory(next);
+    } else {
+      setLocalFallbackMemory(next);
+      saveLocalCoachMemory(next);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      try {
+        const stored = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+        if (stored) {
+          setLanguage(sanitizeMistakeCoachLanguage(stored));
+        }
+        if (!externalCoachMemory) {
+          setLocalFallbackMemory(loadLocalCoachMemory());
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [externalCoachMemory]);
+
+  const handleSelectLanguage = (nextLang: MistakeCoachLanguage) => {
+    setLanguage(nextLang);
+    try {
+      window.localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLang);
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const selectedModeSpec = useMemo(() => getMistakeCoachModeSpec(mode), [mode]);
 
@@ -195,24 +283,24 @@ export function MistakeCoachView({
     if (!activeSummary) return [] as { id: ResultLens; label: string; count?: number }[];
     const list: { id: ResultLens; label: string; count?: number }[] = [];
     if (activeChecklist.length > 0) {
-      list.push({ id: 'guard', label: "Today's Guard", count: activeChecklist.length });
+      list.push({ id: 'guard', label: 'Checklist', count: activeChecklist.length });
     }
     if (activeRootLoops.length > 0) {
-      list.push({ id: 'loops', label: 'Root Loops', count: activeRootLoops.length });
+      list.push({ id: 'loops', label: 'Repeat Habits', count: activeRootLoops.length });
     }
     if (activeBlindSpots.length > 0) {
-      list.push({ id: 'blindspots', label: 'Blind Spots', count: activeBlindSpots.length });
+      list.push({ id: 'blindspots', label: 'Hidden Traps', count: activeBlindSpots.length });
     }
     if (activeRecoveryScripts.length > 0 || activeExperiments.length > 0) {
       list.push({
         id: 'recovery',
-        label: 'Reset & Test',
+        label: 'Reset & Try',
         count: activeRecoveryScripts.length + activeExperiments.length,
       });
     }
     list.push({
       id: 'rules',
-      label: 'Do / Don’t',
+      label: "Do & Don't",
       count: activeSummary.dos.length + activeSummary.donts.length,
     });
     return list;
@@ -274,6 +362,14 @@ export function MistakeCoachView({
       }
 
       const previousSummary = buildPreviousSummaryContext(summaries[0]);
+      const fullSnapshot = getCoachSnapshot ? getCoachSnapshot() : null;
+      const crossAppDigest = fullSnapshot
+        ? formatCrossAppSignalsDigest(computeCrossAppSignals(fullSnapshot))
+        : '';
+      const progressDigest = fullSnapshot
+        ? formatRecentAndAllTimeProgress(fullSnapshot, todayDateKey)
+        : '';
+      const clientClock = buildClientClockContext(new Date(), effectiveMemory.targetBedtime);
       const res = await fetch('/api/mistake-coach', {
         method: 'POST',
         headers,
@@ -282,9 +378,14 @@ export function MistakeCoachView({
           focus,
           mode,
           activeSkills,
+          language,
           unresolvedOnly,
           todayDateKey,
+          memory: effectiveMemory,
+          clientClock,
+          ...(progressDigest ? { progressDigest } : {}),
           ...(previousSummary ? { previousSummary } : {}),
+          ...(crossAppDigest ? { crossAppDigest } : {}),
         }),
       });
 
@@ -368,9 +469,103 @@ export function MistakeCoachView({
 
   return (
     <div className="space-y-6 max-w-5xl">
+      {/* Top Switcher: Summary vs Chat & Voice + Language */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Mistake Coach sections"
+          className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#111629] border border-slate-200/80 dark:border-[#1E243B] rounded-xl"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceTab === 'summary'}
+            onClick={() => setWorkspaceTab('summary')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              workspaceTab === 'summary'
+                ? 'bg-white dark:bg-[#1A2138] text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-violet-500" aria-hidden="true" />
+            <span>Plan &amp; Summary</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceTab === 'chat'}
+            onClick={() => setWorkspaceTab('chat')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              workspaceTab === 'chat'
+                ? 'bg-white dark:bg-[#1A2138] text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-violet-500" aria-hidden="true" />
+            <span>Chat &amp; Voice</span>
+          </button>
+        </div>
+
+        <div className="inline-flex items-center gap-2">
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Language</span>
+          </span>
+          <div
+            role="radiogroup"
+            aria-label="Reply language"
+            className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-[#111629] border border-slate-200/80 dark:border-[#1E243B] rounded-lg"
+          >
+            {MISTAKE_COACH_LANGUAGES.map((lang) => {
+              const selected = language === lang.id;
+              return (
+                <button
+                  key={lang.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  title={lang.description}
+                  onClick={() => handleSelectLanguage(lang.id)}
+                  className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    selected
+                      ? 'bg-violet-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {lang.nativeLabel}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {workspaceTab === 'chat' && (
+        <section
+          aria-label="Chat with Mistake Coach"
+          className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 sm:p-6"
+        >
+          <MistakeCoachChat
+            mistakes={mistakes}
+            activeSummary={activeSummary}
+            todayDateKey={todayDateKey}
+            language={language}
+            mode={mode}
+            getAuthToken={getAuthToken}
+            getCoachSnapshot={getCoachSnapshot}
+            onApplyAction={onApplyCoachAction}
+            memory={effectiveMemory}
+            onChangeMemory={handleUpdateMemory}
+            cloudSyncEnabled={cloudSyncEnabled}
+          />
+        </section>
+      )}
+
+      {workspaceTab === 'summary' && (
+        <>
       {/* Studio Control Surface */}
       <section
-        aria-label="Mistake Coach analysis studio"
+        aria-label="Mistake Coach controls"
         className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 sm:p-6 space-y-5"
       >
         {/* Mode Switcher */}
@@ -459,6 +654,21 @@ export function MistakeCoachView({
                 <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => setPlanMemoryOpen((prev) => !prev)}
+              aria-expanded={planMemoryOpen}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 ${
+                planMemoryOpen
+                  ? 'bg-violet-500/10 text-violet-700 dark:text-violet-300'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#151C32]'
+              }`}
+            >
+              <BookMarked className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
+              <span className="tabular-nums">
+                Memory{memoryCount > 0 ? ` (${memoryCount})` : ''}
+              </span>
+            </button>
           </div>
 
           <button
@@ -470,16 +680,29 @@ export function MistakeCoachView({
             {generating ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-                <span>Analyzing with {activeSkills.length} skills...</span>
+                <span>Building your plan...</span>
               </>
             ) : (
               <>
                 <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Analyze &amp; build plan</span>
+                <span>Build my plan</span>
               </>
             )}
           </button>
         </div>
+
+        {/* Shared Coach Memory Editor inside Plan & Summary */}
+        {planMemoryOpen && (
+          <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-[#1E243B]">
+            <CoachMemoryPanel
+              memory={effectiveMemory}
+              todayDateKey={todayDateKey}
+              cloudSyncEnabled={cloudSyncEnabled}
+              onChangeMemory={handleUpdateMemory}
+              onClose={() => setPlanMemoryOpen(false)}
+            />
+          </div>
+        )}
 
         {/* Collapsible 8-Skill Composer */}
         {skillsOpen && (
@@ -489,7 +712,7 @@ export function MistakeCoachView({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                Choose which analytical skills the AI applies together (at least 1 active).
+                Pick what the coach should look for (keep at least 1 turned on).
               </p>
               <button
                 type="button"
@@ -841,30 +1064,40 @@ export function MistakeCoachView({
                 })}
               </div>
 
-              {effectiveLens === 'guard' && activeChecklist.length > 0 && (
-                <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  <span className="font-medium text-slate-700 dark:text-slate-200">
-                    {activeChecklistCompleted}/{activeChecklist.length} guarded today
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyChecklistOnly(activeSummary)}
-                    className="inline-flex items-center gap-1 font-medium text-violet-600 dark:text-violet-400 hover:underline"
-                  >
-                    {copiedKey === `chk_${activeSummary.id}` ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Copy checklist</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                {effectiveLens === 'guard' && activeChecklist.length > 0 && (
+                  <>
+                    <span className="font-medium text-slate-700 dark:text-slate-200">
+                      {activeChecklistCompleted}/{activeChecklist.length} checked today
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyChecklistOnly(activeSummary)}
+                      className="inline-flex items-center gap-1 font-medium text-violet-600 dark:text-violet-400 hover:underline"
+                    >
+                      {copiedKey === `chk_${activeSummary.id}` ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Copy checklist</span>
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceTab('chat')}
+                  className="inline-flex items-center gap-1 font-medium text-violet-600 dark:text-violet-400 hover:underline"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Ask about this</span>
+                </button>
+              </div>
             </div>
 
             {/* Lens 1: Today's Guard Checklist */}
@@ -934,7 +1167,7 @@ export function MistakeCoachView({
                                 {item.ifThenCue && (
                                   <>
                                     <span className="font-medium text-slate-800 dark:text-slate-200">
-                                      Trigger:{' '}
+                                      When:{' '}
                                     </span>
                                     <span>{item.ifThenCue}</span>
                                   </>
@@ -945,7 +1178,7 @@ export function MistakeCoachView({
                                 {item.firstTenSecAction && (
                                   <>
                                     <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                                      First 10s:{' '}
+                                      First step:{' '}
                                     </span>
                                     <span>{item.firstTenSecAction}</span>
                                   </>
@@ -964,7 +1197,7 @@ export function MistakeCoachView({
                                   }
                                   className="inline-flex items-center gap-1 text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
                                 >
-                                  <span>{showEvidence ? 'Hide reasoning' : 'Why AI flagged this'}</span>
+                                  <span>{showEvidence ? 'Hide why' : 'Why this matters'}</span>
                                   {showEvidence ? (
                                     <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
                                   ) : (
@@ -1085,7 +1318,7 @@ export function MistakeCoachView({
                     <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100 dark:border-[#1A2036]">
                       <LifeBuoy className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
                       <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                        Mid-session resets
+                        Quick resets
                       </h3>
                     </div>
                     <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
@@ -1109,11 +1342,11 @@ export function MistakeCoachView({
                 )}
 
                 {activeExperiments.length > 0 && (
-                  <section aria-label="48-hour experiments">
+                  <section aria-label="2-day tries">
                     <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100 dark:border-[#1A2036]">
                       <FlaskConical className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
                       <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                        48-hour experiments
+                        2-day tries
                       </h3>
                     </div>
                     <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
@@ -1230,12 +1463,12 @@ export function MistakeCoachView({
             <Bot className="w-5 h-5" aria-hidden="true" />
           </div>
           <h2 className="mt-4 text-base font-semibold text-slate-900 dark:text-white">
-            {mistakes.length === 0 ? 'Add a few mistakes first' : 'Ready to analyze your patterns'}
+            {mistakes.length === 0 ? 'Add a few mistakes first' : 'Ready to build your plan'}
           </h2>
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
             {mistakes.length === 0
-              ? 'Mistake Coach reads from Mistakes Review without changing it. Log a few mistakes first, then come back here for a full recurring-pattern breakdown.'
-              : 'Pick a coaching mode above and click Analyze & build plan to uncover root loops, blind spots, recovery resets, and your daily checklist.'}
+              ? 'Mistake Coach reads your Mistakes Review log without changing it. Log a few mistakes first, then come back here for your personal plan.'
+              : 'Pick a mode above, choose your language (English, Arabic, or Both), and click Build my plan — or switch to Chat & Voice to talk right away.'}
           </p>
           {mistakes.length === 0 && (
             <button
@@ -1303,6 +1536,12 @@ export function MistakeCoachView({
                     </p>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
                       <span>{formatModeShortLabel(item.mode)}</span>
+                      {item.language ? (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span>{getMistakeCoachLanguageSpec(item.language).shortLabel}</span>
+                        </>
+                      ) : null}
                       <span aria-hidden="true"> · </span>
                       <span>{getMistakeCoachFocusLabel(item.focus)}</span>
                       <span aria-hidden="true"> · </span>
@@ -1327,6 +1566,8 @@ export function MistakeCoachView({
             })}
           </ul>
         </section>
+      )}
+        </>
       )}
     </div>
   );

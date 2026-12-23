@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Coffee,
   Eye,
   EyeOff,
   GripVertical,
@@ -36,6 +37,7 @@ import {
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { getSubjectIcon } from './subject-icons';
 import {
+  computeBreakTimerState,
   computeCurrentFocusSplitSec,
   computeSharedStudySessionStats,
   computeStudyBreakdown,
@@ -79,6 +81,7 @@ interface StudyChecklistProps {
   retainedTaskTimers?: RetainedDeletedTaskTimer[];
   sharedElapsedStartedAt?: number;
   sharedElapsedStoppedAt?: number;
+  localFocusPausedAtMs?: number | null;
   templates: StudyTemplate[];
   nextTaskId?: string | null;
   onSetNextTask?: (taskId: string) => void;
@@ -156,6 +159,7 @@ export function StudyChecklist({
   retainedTaskTimers = EMPTY_RETAINED_TIMERS,
   sharedElapsedStartedAt,
   sharedElapsedStoppedAt,
+  localFocusPausedAtMs = null,
   templates,
   nextTaskId = null,
   onSetNextTask,
@@ -302,10 +306,22 @@ export function StudyChecklist({
     [tasks, retainedTaskTimers, sharedElapsedSession]
   );
   const hasActiveTimer = hasActiveLiveTask || activeRetainedAnchor !== null || isSharedElapsedRunning;
+  const isBreakActive = useMemo(
+    () =>
+      computeBreakTimerState({
+        tasks,
+        retainedTaskTimers,
+        sharedElapsedStoppedAt,
+        localFocusPausedAt: localFocusPausedAtMs,
+        nowMs: 0,
+      }).isOnBreak,
+    [tasks, retainedTaskTimers, sharedElapsedStoppedAt, localFocusPausedAtMs]
+  );
+  const shouldTickClock = hasActiveTimer || isBreakActive;
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    if (!hasActiveTimer) return;
+    if (!shouldTickClock) return;
     const immediateId = window.setTimeout(() => {
       setNowMs(Date.now());
     }, 0);
@@ -316,7 +332,7 @@ export function StudyChecklist({
       window.clearTimeout(immediateId);
       window.clearInterval(intervalId);
     };
-  }, [hasActiveTimer]);
+  }, [shouldTickClock]);
 
   const completedCount = tasks.filter((t) => t.completed).length;
   const breakdown = useMemo(() => computeStudyBreakdown(tasks), [tasks]);
@@ -385,6 +401,18 @@ export function StudyChecklist({
     () =>
       computeSharedStudySessionStats(tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession),
     [tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession]
+  );
+
+  const breakState = useMemo(
+    () =>
+      computeBreakTimerState({
+        tasks,
+        retainedTaskTimers,
+        sharedElapsedStoppedAt,
+        localFocusPausedAt: localFocusPausedAtMs,
+        nowMs: safeNowMs,
+      }),
+    [tasks, retainedTaskTimers, sharedElapsedStoppedAt, localFocusPausedAtMs, safeNowMs]
   );
 
   const subjectTimeStats = useMemo(
@@ -619,6 +647,33 @@ export function StudyChecklist({
               )})`,
             }}
           />
+        </div>
+      )}
+
+      {breakState.isOnBreak && (
+        <div
+          data-testid="study-break-counter-bar"
+          className={`mt-3 inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium tabular-nums transition-colors ${
+            breakState.breakSec >= 900
+              ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+              : 'border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0D1322] text-slate-700 dark:text-slate-300'
+          }`}
+        >
+          <Coffee
+            className={`w-3.5 h-3.5 shrink-0 ${
+              breakState.breakSec >= 900
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-sky-600 dark:text-sky-400'
+            }`}
+            aria-hidden="true"
+          />
+          <span>
+            Break:{' '}
+            <span className="font-mono font-semibold text-slate-900 dark:text-white">
+              {formatLiveTimerClock(breakState.breakSec)}
+            </span>{' '}
+            since you stopped focusing
+          </span>
         </div>
       )}
 
@@ -1987,6 +2042,7 @@ export function StudyChecklist({
                                   <span>Actual (min):</span>
                                   <DecimalMinutesInput
                                     value={task.actualMinutes}
+                                    commitOnBlurOrEnter
                                     onCommit={(nextVal) =>
                                       onUpdateTaskTiming(task.id, {
                                         plannedMinutes: task.plannedMinutes,
@@ -1995,7 +2051,7 @@ export function StudyChecklist({
                                     }
                                     ariaLabel={`Actual minutes for ${task.title}`}
                                     placeholder="e.g. 4.5"
-                                    title="Actual minutes (decimals like 4.5 allowed)"
+                                    title="Type actual minutes, then press Enter or tap the checkmark to confirm"
                                     className="w-20 px-2 py-1 text-xs font-mono text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#12172B] border border-slate-200 dark:border-[#242B45] rounded focus:outline-none focus:border-violet-500"
                                   />
                                 </label>
@@ -2502,6 +2558,7 @@ export function StudyChecklist({
                                                 <span>Actual (m):</span>
                                                 <DecimalMinutesInput
                                                   value={sub.actualMinutes}
+                                                  commitOnBlurOrEnter
                                                   onCommit={(nextVal) =>
                                                     onUpdateSubtaskTiming(task.id, sub.id, {
                                                       plannedMinutes: sub.plannedMinutes,
@@ -2510,7 +2567,7 @@ export function StudyChecklist({
                                                   }
                                                   ariaLabel={`Actual minutes for subtask ${sub.title}`}
                                                   placeholder="4.5"
-                                                  title="Actual minutes (decimals like 4.5 allowed)"
+                                                  title="Type actual minutes, then press Enter or tap the checkmark to confirm"
                                                   className="w-16 px-1.5 py-0.5 text-[11px] font-mono bg-slate-50 dark:bg-[#12172B] border border-slate-200 dark:border-[#242B45] rounded focus:outline-none focus:border-violet-500"
                                                 />
                                               </label>

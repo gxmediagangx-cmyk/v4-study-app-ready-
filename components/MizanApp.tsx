@@ -109,6 +109,7 @@ import {
   stopAndSaveStudyTaskTimer,
   stripStopwatchLogFocus,
   switchStudyTaskSubtaskFocus,
+  syncFocusSecondsToLoggedMinutes,
   toggleMissionDone,
   toggleQuestionSlot,
   toggleWaveDone,
@@ -148,6 +149,7 @@ import {
   type ResolvedScheduleOccurrence,
   type StarterQuestionTemplateSuggestion,
   type StopwatchLogAction,
+  buildRuvoCodexSnapshot,
   type StopwatchLogEntry,
   type StudySubtask,
   type StudyTask,
@@ -195,12 +197,22 @@ import {
   toggleCoachChecklistItem,
 } from '@/lib/mistake-coach';
 import { moveSubjectInOrder } from '@/lib/study-view-prefs';
+import {
+  saveLocalCoachMemory,
+  sanitizeCoachMemory,
+  type CoachActionProposal,
+  type CoachMemory,
+} from '@/lib/coach-memory';
 import { useCodexBridge } from '@/hooks/useCodexBridge';
 import { formatCloudErrorMessage, useRuvoAuthAndSync } from '@/hooks/useRuvoAuthAndSync';
 import { AchievementsPanel } from './AchievementsPanel';
 import { BacklogWorkspace } from './BacklogWorkspace';
 import { DailyLogsView } from './DailyLogsView';
 import { DashboardQuestionsCard } from './DashboardQuestionsCard';
+import {
+  ConfirmLogTimeDialog,
+  type PendingLogTimeConfirmation,
+} from './ConfirmLogTimeDialog';
 import {
   DeleteRunningTaskDialog,
   type PendingDeleteRunningTask,
@@ -312,6 +324,9 @@ function MizanWorkspace() {
     useState<PendingSwitchStopwatch | null>(null);
   const [pendingMarkSplit, setPendingMarkSplit] = useState<PendingMarkSplit | null>(null);
   const [pendingEditSplit, setPendingEditSplit] = useState<PendingEditSplit | null>(null);
+  const [pendingLogTimeConfirm, setPendingLogTimeConfirm] =
+    useState<PendingLogTimeConfirmation | null>(null);
+  const [localFocusPausedAtMs, setLocalFocusPausedAtMs] = useState<number | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   const knownUnlockedRef = useRef<Set<string> | null>(null);
@@ -362,6 +377,8 @@ function MizanWorkspace() {
     setStudyViewPrefs,
     coachChecklistState,
     setCoachChecklistState,
+    coachMemory,
+    setCoachMemory,
     hydrated,
     syncError,
     setSyncError,
@@ -551,6 +568,19 @@ function MizanWorkspace() {
     scheduleEvents,
     mistakes,
     otherStuff,
+    mistakeCoachSummaries,
+    coachChecklistState,
+    questionMissions,
+    questionTemplates,
+    backlogJobs,
+    backlogPrefs,
+    backlogSubjects,
+    stopwatchLogs,
+    missionTemplates,
+    missionHistory,
+    studyViewPrefs,
+    nextFocus,
+    selectedAvatarId,
     showToast,
   });
 
@@ -828,18 +858,48 @@ function MizanWorkspace() {
     }
   };
 
-  const handleUpdateTaskTiming = (
+  const setFocusPausedAt = useCallback(
+    (ts: number | null) => {
+      setLocalFocusPausedAtMs(ts);
+      if (typeof window === 'undefined') return;
+      const key = `ruvo_focus_paused_at_v1:${dailyState.dateKey}`;
+      try {
+        if (ts === null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, String(Math.round(ts)));
+      } catch {
+        // Ignore storage quota issues.
+      }
+    },
+    [dailyState.dateKey]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const key = `ruvo_focus_paused_at_v1:${dailyState.dateKey}`;
+    let nextVal: number | null = null;
+    try {
+      const raw = window.localStorage.getItem(key);
+      const parsed = raw ? Number(raw) : NaN;
+      nextVal = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    } catch {
+      nextVal = null;
+    }
+    const timerId = window.setTimeout(() => {
+      setLocalFocusPausedAtMs(nextVal);
+    }, 0);
+    return () => window.clearTimeout(timerId);
+  }, [dailyState.dateKey]);
+
+  const applyTaskTimingUpdate = (
     id: string,
-    timing: { plannedMinutes?: number; actualMinutes?: number }
+    timing: { plannedMinutes?: number; actualMinutes?: number },
+    syncExactFocus: boolean
   ) => {
     const now = getEventTimestampMs();
     const prevTask = dailyState.studyTasks.find((t) => t.id === id);
-    const prevActual = sanitizeMinutes(prevTask?.actualMinutes);
+    if (!prevTask) return;
+    const prevActual = sanitizeMinutes(prevTask.actualMinutes);
     const nextActual = sanitizeMinutes(timing.actualMinutes);
-    const deltaMinutes =
-      nextActual !== undefined
-        ? Number(((nextActual ?? 0) - (prevActual ?? 0)).toFixed(2))
-        : 0;
     let adjustedTask: StudyTask | null = null;
     let appliedToFocus = false;
 
@@ -851,17 +911,10 @@ function MizanWorkspace() {
       else delete next.plannedMinutes;
       if (nextActual !== undefined) next.actualMinutes = nextActual;
       else delete next.actualMinutes;
-      if (deltaMinutes !== 0 && next.timerStartedAt !== undefined) {
-        const activeSubInfo = resolveCurrentStopwatchSubtask(
-          next,
-          preferredSubtaskByTask[id] ?? null
-        );
-        const synced = adjustTaskFocusForManualMinutesDelta(
-          next,
-          deltaMinutes,
-          now,
-          activeSubInfo.subtask?.id ?? null
-        );
+      if (syncExactFocus && next.timerStartedAt !== undefined) {
+        // Always pass null for parent-task edits so multi-subtask timers scale proportionally
+        // to exact nextActual instead of overwriting only one subtask.
+        const synced = syncFocusSecondsToLoggedMinutes(next, nextActual, now, null);
         if (synced !== next) {
           next = synced;
           appliedToFocus = true;
@@ -898,9 +951,9 @@ function MizanWorkspace() {
         });
       }
       showToast(
-        `${deltaMinutes > 0 ? 'Added' : 'Adjusted'} ${Math.abs(deltaMinutes)} min ${
-          deltaMinutes > 0 ? 'to' : 'on'
-        } focus time.`
+        nextActual !== undefined
+          ? `Focus time set to ${nextActual} min exactly.`
+          : 'Logged focus time cleared.'
       );
     }
     if (nextActual !== undefined && nextActual !== prevActual) {
@@ -915,6 +968,39 @@ function MizanWorkspace() {
         clearJobEstimate: timing.plannedMinutes === undefined,
       });
     }
+  };
+
+  const handleUpdateTaskTiming = (
+    id: string,
+    timing: { plannedMinutes?: number; actualMinutes?: number }
+  ) => {
+    const prevTask = dailyState.studyTasks.find((t) => t.id === id);
+    if (!prevTask) return;
+    const prevActual = sanitizeMinutes(prevTask.actualMinutes);
+    const nextActual = sanitizeMinutes(timing.actualMinutes);
+    if (nextActual !== prevActual) {
+      const now = getEventTimestampMs();
+      const currentFocusSec =
+        prevTask.timerStartedAt !== undefined
+          ? computeStudyTaskTimings(prevTask, now).focusedSec
+          : Math.round((prevActual ?? 0) * 60);
+      const timedSubtaskCount = (prevTask.subtasks ?? []).filter(
+        (s) => !s.cancelled && (s.focusAccumulatedSec ?? 0) > 0
+      ).length;
+      setPendingLogTimeConfirm({
+        kind: 'task',
+        taskId: id,
+        targetTitle: prevTask.title,
+        plannedMinutes: timing.plannedMinutes,
+        currentLoggedMinutes: prevActual,
+        currentFocusSec,
+        nextActualMinutes: nextActual,
+        hasTimer: prevTask.timerStartedAt !== undefined,
+        ...(timedSubtaskCount > 1 ? { timedSubtaskCount } : {}),
+      });
+      return;
+    }
+    applyTaskTimingUpdate(id, timing, false);
   };
 
   const handleUpdateTaskTitle = (id: string, title: string) => {
@@ -1119,6 +1205,7 @@ function MizanWorkspace() {
 
   const handleStartTaskTimer = (id: string) => {
     const now = Date.now();
+    setFocusPausedAt(null);
     const preferredSubId = preferredSubtaskByTask[id] ?? null;
     const nextTasks = dailyState.studyTasks.map((t) => {
       if (t.id === id) return startStudyTaskTimer(t, now, preferredSubId);
@@ -1135,6 +1222,7 @@ function MizanWorkspace() {
 
   const handlePauseTaskFocus = (id: string) => {
     const now = Date.now();
+    setFocusPausedAt(now);
     const nextTasks = dailyState.studyTasks.map((t) =>
       t.id === id ? pauseStudyTaskFocus(t, now) : t
     );
@@ -1143,6 +1231,7 @@ function MizanWorkspace() {
 
   const handleResumeTaskFocus = (id: string) => {
     const now = Date.now();
+    setFocusPausedAt(null);
     const preferredSubId = preferredSubtaskByTask[id] ?? null;
     const nextTasks = dailyState.studyTasks.map((t) => {
       if (t.id === id) {
@@ -1163,6 +1252,7 @@ function MizanWorkspace() {
 
   const handleContinueTaskFocus = (id: string) => {
     const now = Date.now();
+    setFocusPausedAt(null);
     const preferredSubId = preferredSubtaskByTask[id] ?? null;
     const nextTasks = dailyState.studyTasks.map((t) => {
       if (t.id === id) return continueStudyTaskFocus(t, now, preferredSubId);
@@ -1637,6 +1727,7 @@ function MizanWorkspace() {
       delete nextState.retainedTaskTimers;
       delete nextState.sharedElapsedStartedAt;
       delete nextState.sharedElapsedStoppedAt;
+      setFocusPausedAt(null);
       persistState(nextState);
       showToast(
         'Watch reset to 00:00. All saved focus time, logs, and graph totals were kept safely.'
@@ -1656,6 +1747,12 @@ function MizanWorkspace() {
           })
         : t
     );
+    const anyPausedOrRunningLeft = nextTasks.some(
+      (t) => t.timerStartedAt !== undefined && t.timerFinishedAt === undefined
+    );
+    if (!anyPausedOrRunningLeft) {
+      setFocusPausedAt(null);
+    }
     persistState(buildStateWithSharedElapsed(nextTasks, now, 'preserve'));
     if (resetAll) {
       updateNextFocusState((prev) =>
@@ -1701,6 +1798,7 @@ function MizanWorkspace() {
       return t;
     });
 
+    setFocusPausedAt(null);
     const nextState = buildStateWithSharedElapsed(nextTasks, now, 'stop-all');
     persistState(nextState);
     const sharedElapsedSec = Math.max(
@@ -1760,7 +1858,7 @@ function MizanWorkspace() {
     }
   };
 
-  const handleClearSubtaskTime = (taskId: string, subtaskId: string) => {
+  const commitClearSubtaskTime = (taskId: string, subtaskId: string) => {
     const targetTask = dailyState.studyTasks.find((t) => t.id === taskId);
     const targetSub = targetTask?.subtasks?.find((s) => s.id === subtaskId);
     if (!targetTask || !targetSub) return;
@@ -1773,6 +1871,35 @@ function MizanWorkspace() {
       studyTasks: nextTasks,
     });
     showToast(`Deleted logged time for "${targetSub.title.slice(0, 36)}".`);
+  };
+
+  const handleClearSubtaskTime = (taskId: string, subtaskId: string) => {
+    const targetTask = dailyState.studyTasks.find((t) => t.id === taskId);
+    const targetSub = targetTask?.subtasks?.find((s) => s.id === subtaskId);
+    if (!targetTask || !targetSub) return;
+
+    const now = getEventTimestampMs();
+    const baseSec = targetSub.focusAccumulatedSec ?? 0;
+    const liveDeltaSec =
+      targetSub.focusResumedAt !== undefined && targetTask.timerFinishedAt === undefined
+        ? Math.max(0, Math.floor((now - targetSub.focusResumedAt) / 1000))
+        : 0;
+    const currentFocusSec =
+      targetTask.timerStartedAt !== undefined
+        ? baseSec + liveDeltaSec
+        : Math.round((sanitizeMinutes(targetSub.actualMinutes) ?? 0) * 60);
+
+    setPendingLogTimeConfirm({
+      kind: 'subtask',
+      taskId,
+      subtaskId,
+      targetTitle: targetSub.title,
+      currentLoggedMinutes: sanitizeMinutes(targetSub.actualMinutes),
+      currentFocusSec,
+      nextActualMinutes: undefined,
+      hasTimer: targetTask.timerStartedAt !== undefined,
+      actionMode: 'clear-subtask-time',
+    });
   };
 
   const handleFinishTaskTimer = (id: string, activeSubtaskId?: string) => {
@@ -1805,6 +1932,15 @@ function MizanWorkspace() {
       finishedTask = completedVersion;
       return completedVersion;
     });
+    const anyRunningLeft = nextTasks.some(
+      (t) =>
+        t.timerStartedAt !== undefined &&
+        t.timerFinishedAt === undefined &&
+        t.focusResumedAt !== undefined
+    );
+    if (!anyRunningLeft) {
+      setFocusPausedAt(null);
+    }
     const nextState = buildStateWithSharedElapsed(nextTasks, now, 'preserve');
     persistState(nextState);
     const sharedElapsedSec = Math.max(
@@ -2481,10 +2617,11 @@ function MizanWorkspace() {
     }
   };
 
-  const handleUpdateSubtaskTiming = (
+  const applySubtaskTimingUpdate = (
     taskId: string,
     subtaskId: string,
-    timing: { plannedMinutes?: number; actualMinutes?: number }
+    timing: { plannedMinutes?: number; actualMinutes?: number },
+    syncExactFocus: boolean
   ) => {
     const now = getEventTimestampMs();
     const prevSub = dailyState.studyTasks
@@ -2492,10 +2629,6 @@ function MizanWorkspace() {
       ?.subtasks?.find((s) => s.id === subtaskId);
     const prevActual = sanitizeMinutes(prevSub?.actualMinutes);
     const nextActual = sanitizeMinutes(timing.actualMinutes);
-    const deltaMinutes =
-      nextActual !== undefined
-        ? Number(((nextActual ?? 0) - (prevActual ?? 0)).toFixed(2))
-        : 0;
     let adjustedTask: StudyTask | null = null;
     let appliedToFocus = false;
 
@@ -2514,10 +2647,10 @@ function MizanWorkspace() {
           return next;
         }),
       };
-      if (deltaMinutes !== 0 && nextTask.timerStartedAt !== undefined) {
-        const synced = adjustTaskFocusForManualMinutesDelta(
+      if (syncExactFocus && nextTask.timerStartedAt !== undefined) {
+        const synced = syncFocusSecondsToLoggedMinutes(
           nextTask,
-          deltaMinutes,
+          nextActual,
           now,
           subtaskId
         );
@@ -2558,9 +2691,9 @@ function MizanWorkspace() {
         });
       }
       showToast(
-        `${deltaMinutes > 0 ? 'Added' : 'Adjusted'} ${Math.abs(deltaMinutes)} min ${
-          deltaMinutes > 0 ? 'to' : 'on'
-        } focus time.`
+        nextActual !== undefined
+          ? `Focus time set to ${nextActual} min exactly.`
+          : 'Logged focus time cleared.'
       );
     }
     if (nextActual !== undefined && nextActual !== prevActual) {
@@ -2572,6 +2705,73 @@ function MizanWorkspace() {
     if (updatedTask?.backlogJobId) {
       syncBacklogFromStudyTask(updatedTask, { syncMetadata: true });
     }
+  };
+
+  const handleUpdateSubtaskTiming = (
+    taskId: string,
+    subtaskId: string,
+    timing: { plannedMinutes?: number; actualMinutes?: number }
+  ) => {
+    const parentTask = dailyState.studyTasks.find((t) => t.id === taskId);
+    const prevSub = parentTask?.subtasks?.find((s) => s.id === subtaskId);
+    if (!parentTask || !prevSub) return;
+    const prevActual = sanitizeMinutes(prevSub.actualMinutes);
+    const nextActual = sanitizeMinutes(timing.actualMinutes);
+    if (nextActual !== prevActual) {
+      const now = getEventTimestampMs();
+      const baseSec = prevSub.focusAccumulatedSec ?? 0;
+      const liveDeltaSec =
+        prevSub.focusResumedAt !== undefined && parentTask.timerFinishedAt === undefined
+          ? Math.max(0, Math.floor((now - prevSub.focusResumedAt) / 1000))
+          : 0;
+      const currentFocusSec =
+        parentTask.timerStartedAt !== undefined
+          ? baseSec + liveDeltaSec
+          : Math.round((prevActual ?? 0) * 60);
+      setPendingLogTimeConfirm({
+        kind: 'subtask',
+        taskId,
+        subtaskId,
+        targetTitle: prevSub.title,
+        plannedMinutes: timing.plannedMinutes,
+        currentLoggedMinutes: prevActual,
+        currentFocusSec,
+        nextActualMinutes: nextActual,
+        hasTimer: parentTask.timerStartedAt !== undefined,
+      });
+      return;
+    }
+    applySubtaskTimingUpdate(taskId, subtaskId, timing, false);
+  };
+
+  const commitConfirmedLogTime = () => {
+    const pending = pendingLogTimeConfirm;
+    setPendingLogTimeConfirm(null);
+    if (!pending) return;
+    if (pending.actionMode === 'clear-subtask-time' && pending.subtaskId) {
+      commitClearSubtaskTime(pending.taskId, pending.subtaskId);
+      return;
+    }
+    if (pending.kind === 'subtask' && pending.subtaskId) {
+      applySubtaskTimingUpdate(
+        pending.taskId,
+        pending.subtaskId,
+        {
+          plannedMinutes: pending.plannedMinutes,
+          actualMinutes: pending.nextActualMinutes,
+        },
+        true
+      );
+      return;
+    }
+    applyTaskTimingUpdate(
+      pending.taskId,
+      {
+        plannedMinutes: pending.plannedMinutes,
+        actualMinutes: pending.nextActualMinutes,
+      },
+      true
+    );
   };
 
   const handleApplyTemplateToTask = (taskId: string, templateId: string) => {
@@ -4465,6 +4665,52 @@ function MizanWorkspace() {
     }
   }, [user]);
 
+  const handleGetCoachSnapshot = useCallback(
+    () =>
+      buildRuvoCodexSnapshot({
+        dailyState,
+        records,
+        templates,
+        scheduleEvents,
+        mistakes,
+        otherStuff,
+        mistakeCoachSummaries,
+        coachChecklistState,
+        questionMissions,
+        questionTemplates,
+        backlogJobs,
+        backlogPrefs,
+        backlogSubjects,
+        stopwatchLogs,
+        missionTemplates,
+        missionHistory,
+        studyViewPrefs,
+        nextFocus,
+        selectedAvatarId,
+      }),
+    [
+      dailyState,
+      records,
+      templates,
+      scheduleEvents,
+      mistakes,
+      otherStuff,
+      mistakeCoachSummaries,
+      coachChecklistState,
+      questionMissions,
+      questionTemplates,
+      backlogJobs,
+      backlogPrefs,
+      backlogSubjects,
+      stopwatchLogs,
+      missionTemplates,
+      missionHistory,
+      studyViewPrefs,
+      nextFocus,
+      selectedAvatarId,
+    ]
+  );
+
   const handleSaveMistakeCoachSummary = (summary: MistakeCoachSummary) => {
     const nextList = [
       summary,
@@ -4579,6 +4825,19 @@ function MizanWorkspace() {
       );
     },
     [dailyState.dateKey, setCoachChecklistState, syncUserPreferences, showToast]
+  );
+
+  const handleChangeCoachMemory = useCallback(
+    (next: CoachMemory) => {
+      const clean = sanitizeCoachMemory({
+        ...next,
+        updatedAtMs: Date.now(),
+      });
+      setCoachMemory(clean);
+      saveLocalCoachMemory(clean);
+      syncUserPreferences({ coachMemory: clean });
+    },
+    [setCoachMemory, syncUserPreferences]
   );
 
   const pinnedCoachSummary = useMemo(() => {
@@ -4867,6 +5126,7 @@ function MizanWorkspace() {
                         retainedTaskTimers={dailyState.retainedTaskTimers}
                         sharedElapsedStartedAt={dailyState.sharedElapsedStartedAt}
                         sharedElapsedStoppedAt={dailyState.sharedElapsedStoppedAt}
+                        localFocusPausedAtMs={localFocusPausedAtMs}
                         templates={templates}
                         nextTaskId={activeNextTaskId}
                         onSetNextTask={handleSetNextTask}
@@ -5023,6 +5283,7 @@ function MizanWorkspace() {
                     retainedTaskTimers={dailyState.retainedTaskTimers}
                     sharedElapsedStartedAt={dailyState.sharedElapsedStartedAt}
                     sharedElapsedStoppedAt={dailyState.sharedElapsedStoppedAt}
+                    localFocusPausedAtMs={localFocusPausedAtMs}
                     templates={templates}
                     nextTaskId={activeNextTaskId}
                     onSetNextTask={handleSetNextTask}
@@ -5104,6 +5365,7 @@ function MizanWorkspace() {
                   retainedTaskTimers={dailyState.retainedTaskTimers}
                   sharedElapsedStartedAt={dailyState.sharedElapsedStartedAt}
                   sharedElapsedStoppedAt={dailyState.sharedElapsedStoppedAt}
+                  localFocusPausedAtMs={localFocusPausedAtMs}
                   selectedTaskId={selectedStopwatchTaskId}
                   onSelectTask={handleSelectStopwatchTask}
                   preferredSubtaskByTask={preferredSubtaskByTask}
@@ -5182,6 +5444,39 @@ function MizanWorkspace() {
                   onDeleteSummary={handleDeleteMistakeCoachSummary}
                   onOpenMistakesTab={() => setActiveTab('mistakes')}
                   getAuthToken={handleGetAuthToken}
+                  getCoachSnapshot={handleGetCoachSnapshot}
+                  coachMemory={coachMemory}
+                  onChangeCoachMemory={handleChangeCoachMemory}
+                  cloudSyncEnabled={canCloudSync}
+                  onApplyCoachAction={async (action: CoachActionProposal) => {
+                    if (action.kind === 'add_study_task') {
+                      handleAddTask(action.title, action.subject || 'General', {
+                        plannedMinutes: action.plannedMinutes,
+                        isBonus: action.isBonus,
+                      });
+                      showToast(`Added "${action.title}" to today's study plan.`);
+                    } else if (action.kind === 'log_mistake') {
+                      await handleSaveMistake({
+                        dateKey: dailyState.dateKey,
+                        category: action.category ?? 'focus',
+                        subject: action.subject,
+                        mistake: action.mistake || action.title,
+                        lesson: action.lesson || action.summary || '',
+                        avoidRepeat: action.avoidRepeat || '',
+                        resolved: false,
+                      });
+                      showToast(`Logged mistake: "${action.title}".`);
+                    } else if (action.kind === 'add_backlog_job') {
+                      handleCreateBacklogJob({
+                        subject: action.subject || 'General',
+                        lessonNumber: '',
+                        title: action.title,
+                        estimatedMinutes: action.plannedMinutes,
+                        notes: action.notes || action.summary,
+                      });
+                      showToast(`Added "${action.title}" to backlog.`);
+                    }
+                  }}
                 />
               )}
 
@@ -5342,6 +5637,12 @@ function MizanWorkspace() {
         pending={pendingEditSplit}
         onConfirm={handleConfirmEditSplit}
         onCancel={handleCancelEditSplit}
+      />
+
+      <ConfirmLogTimeDialog
+        pending={pendingLogTimeConfirm}
+        onConfirm={commitConfirmedLogTime}
+        onCancel={() => setPendingLogTimeConfirm(null)}
       />
 
       <OfflineIndicator />

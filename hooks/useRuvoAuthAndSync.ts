@@ -22,6 +22,15 @@ import {
   mergeDailyStatesForSignIn,
 } from '@/lib/cloud-merge';
 import {
+  countCoachMemoryItems,
+  createEmptyCoachMemory,
+  loadLocalCoachMemory,
+  mergeCoachMemories,
+  saveLocalCoachMemory,
+  sanitizeCoachMemory,
+  type CoachMemory,
+} from '@/lib/coach-memory';
+import {
   clearStopwatchLogFocusInCloud,
   saveArchivedRecordToCloud,
   saveBacklogJobToCloud,
@@ -235,6 +244,7 @@ export function useRuvoAuthAndSync() {
     dateKey: '',
     checkedIds: [],
   }));
+  const [coachMemory, setCoachMemory] = useState<CoachMemory>(() => createEmptyCoachMemory());
   const [hydrated, setHydrated] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNonce, setSyncNonce] = useState(0);
@@ -260,6 +270,7 @@ export function useRuvoAuthAndSync() {
     dateKey: '',
     checkedIds: [],
   });
+  const coachMemoryRef = useRef<CoachMemory>(createEmptyCoachMemory());
   const themeSurfaceRef = useRef<SurfaceThemeId | null>(null);
   const localRevisionRef = useRef(0);
   const syncedRevisionRef = useRef(0);
@@ -326,6 +337,10 @@ export function useRuvoAuthAndSync() {
     coachChecklistStateRef.current = coachChecklistState;
   }, [coachChecklistState]);
 
+  useEffect(() => {
+    coachMemoryRef.current = coachMemory;
+  }, [coachMemory]);
+
   const syncUserPreferences = useCallback(
     (patch: {
       selectedAvatarId?: string | null;
@@ -337,6 +352,7 @@ export function useRuvoAuthAndSync() {
       missionHistory?: DailyMissionHistoryEntry[];
       studyViewPrefs?: StudyViewPreferences;
       coachChecklistState?: CoachDailyChecklistState;
+      coachMemory?: CoachMemory;
     }) => {
       if (!user || !user.emailVerified || prefsBlockedRef.current) {
         return;
@@ -346,6 +362,9 @@ export function useRuvoAuthAndSync() {
       }
       if (patch.coachChecklistState !== undefined) {
         coachChecklistStateRef.current = patch.coachChecklistState;
+      }
+      if (patch.coachMemory !== undefined) {
+        coachMemoryRef.current = sanitizeCoachMemory(patch.coachMemory);
       }
       saveUserPreferences(
         user.uid,
@@ -382,6 +401,10 @@ export function useRuvoAuthAndSync() {
             patch.coachChecklistState !== undefined
               ? patch.coachChecklistState
               : coachChecklistStateRef.current,
+          coachMemory:
+            patch.coachMemory !== undefined
+              ? sanitizeCoachMemory(patch.coachMemory)
+              : coachMemoryRef.current,
         },
         prefsExistsRef.current
       )
@@ -466,6 +489,9 @@ export function useRuvoAuthAndSync() {
       const loadedCoachState = loadLocalCoachChecklistState(loadedState.dateKey);
       setCoachChecklistState(loadedCoachState);
       coachChecklistStateRef.current = loadedCoachState;
+      const loadedCoachMemory = loadLocalCoachMemory();
+      setCoachMemory(loadedCoachMemory);
+      coachMemoryRef.current = loadedCoachMemory;
       setHydrated(true);
     });
     return () => {
@@ -1010,6 +1036,7 @@ export function useRuvoAuthAndSync() {
                 missionHistory: missionHistoryRef.current,
                 studyViewPrefs: studyViewPrefsRef.current,
                 coachChecklistState: coachChecklistStateRef.current,
+                coachMemory: coachMemoryRef.current,
               },
               false
             )
@@ -1079,6 +1106,55 @@ export function useRuvoAuthAndSync() {
             setCoachChecklistState(normalizedCoachState);
             coachChecklistStateRef.current = normalizedCoachState;
             saveLocalCoachChecklistState(normalizedCoachState, activeDateKey);
+          }
+          if (cloudPrefs.coachMemory) {
+            const mergedMemory = mergeCoachMemories(
+              coachMemoryRef.current,
+              cloudPrefs.coachMemory
+            );
+            setCoachMemory(mergedMemory);
+            coachMemoryRef.current = mergedMemory;
+            saveLocalCoachMemory(mergedMemory);
+            if (!fromCache && mergedMemory.updatedAtMs > cloudPrefs.coachMemory.updatedAtMs) {
+              saveUserPreferences(
+                user.uid,
+                {
+                  selectedAvatarId: selectedAvatarIdRef.current,
+                  themeSurface: themeSurfaceRef.current ?? readStoredThemePreferences().surface,
+                  nextFocus: nextFocusRef.current,
+                  backlogPrefs: backlogPrefsRef.current,
+                  backlogSubjects: backlogSubjectsRef.current,
+                  missionTemplates: missionTemplatesRef.current,
+                  missionHistory: missionHistoryRef.current,
+                  studyViewPrefs: studyViewPrefsRef.current,
+                  coachChecklistState: coachChecklistStateRef.current,
+                  coachMemory: mergedMemory,
+                },
+                true
+              ).catch(() => {
+                // Silent background sync; local copy remains intact.
+              });
+            }
+          } else if (!fromCache && countCoachMemoryItems(coachMemoryRef.current) > 0) {
+            // Preserve existing local Coach Memory into cloud preferences once after authoritative read.
+            saveUserPreferences(
+              user.uid,
+              {
+                selectedAvatarId: selectedAvatarIdRef.current,
+                themeSurface: themeSurfaceRef.current ?? readStoredThemePreferences().surface,
+                nextFocus: nextFocusRef.current,
+                backlogPrefs: backlogPrefsRef.current,
+                backlogSubjects: backlogSubjectsRef.current,
+                missionTemplates: missionTemplatesRef.current,
+                missionHistory: missionHistoryRef.current,
+                studyViewPrefs: studyViewPrefsRef.current,
+                coachChecklistState: coachChecklistStateRef.current,
+                coachMemory: coachMemoryRef.current,
+              },
+              true
+            ).catch(() => {
+              // Silent background backfill; local copy remains intact.
+            });
           }
         }
       },
@@ -1382,6 +1458,8 @@ export function useRuvoAuthAndSync() {
     setStudyViewPrefs,
     coachChecklistState,
     setCoachChecklistState,
+    coachMemory,
+    setCoachMemory,
     themeSurfaceRef,
     hydrated,
     syncError,

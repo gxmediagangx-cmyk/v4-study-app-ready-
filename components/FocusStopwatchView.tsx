@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Coffee,
   HelpCircle,
   ListChecks,
   Pause,
@@ -21,6 +22,7 @@ import {
   Timer,
 } from 'lucide-react';
 import {
+  computeBreakTimerState,
   computeCurrentFocusSplitSec,
   computeSharedStudySessionStats,
   computeStudyTaskTimings,
@@ -108,6 +110,7 @@ interface FocusStopwatchViewProps {
   retainedTaskTimers?: RetainedDeletedTaskTimer[];
   sharedElapsedStartedAt?: number;
   sharedElapsedStoppedAt?: number;
+  localFocusPausedAtMs?: number | null;
   selectedTaskId: string | null;
   onSelectTask: (taskId: string) => void;
   nextTaskId?: string | null;
@@ -162,6 +165,7 @@ export function FocusStopwatchView({
   retainedTaskTimers = EMPTY_RETAINED_TIMERS,
   sharedElapsedStartedAt,
   sharedElapsedStoppedAt,
+  localFocusPausedAtMs = null,
   selectedTaskId,
   onSelectTask,
   nextTaskId = null,
@@ -258,10 +262,24 @@ export function FocusStopwatchView({
 
   const hasActiveTimer = hasActiveLiveTask || activeRetainedAnchor !== null || isSharedElapsedRunning;
 
+  const isBreakActive = useMemo(
+    () =>
+      computeBreakTimerState({
+        tasks,
+        retainedTaskTimers,
+        sharedElapsedStoppedAt,
+        localFocusPausedAt: localFocusPausedAtMs,
+        nowMs: 0,
+      }).isOnBreak,
+    [tasks, retainedTaskTimers, sharedElapsedStoppedAt, localFocusPausedAtMs]
+  );
+
+  const shouldTickClock = hasActiveTimer || isBreakActive;
+
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    if (!hasActiveTimer) return;
+    if (!shouldTickClock) return;
     const immediateId = window.setTimeout(() => {
       setNowMs(Date.now());
     }, 0);
@@ -272,7 +290,7 @@ export function FocusStopwatchView({
       window.clearTimeout(immediateId);
       window.clearInterval(intervalId);
     };
-  }, [hasActiveTimer]);
+  }, [shouldTickClock]);
 
   const currentTask = useMemo(
     () => pickStopwatchTask(tasks, selectedTaskId, nextTaskId),
@@ -312,6 +330,18 @@ export function FocusStopwatchView({
     () =>
       computeSharedStudySessionStats(tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession),
     [tasks, safeNowMs, retainedTaskTimers, sharedElapsedSession]
+  );
+
+  const breakState = useMemo(
+    () =>
+      computeBreakTimerState({
+        tasks,
+        retainedTaskTimers,
+        sharedElapsedStoppedAt,
+        localFocusPausedAt: localFocusPausedAtMs,
+        nowMs: safeNowMs,
+      }),
+    [tasks, retainedTaskTimers, sharedElapsedStoppedAt, localFocusPausedAtMs, safeNowMs]
   );
 
   const subjectTimeStats = useMemo(
@@ -1225,6 +1255,34 @@ export function FocusStopwatchView({
             </span>
           </span>
         </div>
+
+        {/* Live Break Counter (tracks time since focus stopped or paused) */}
+        {breakState.isOnBreak && (
+          <div
+            data-testid="break-counter-bar"
+            className={`mt-3 inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium tabular-nums transition-colors ${
+              breakState.breakSec >= 900
+                ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                : 'border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0D1322] text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <Coffee
+              className={`w-3.5 h-3.5 shrink-0 ${
+                breakState.breakSec >= 900
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-sky-600 dark:text-sky-400'
+              }`}
+              aria-hidden="true"
+            />
+            <span>
+              Break:{' '}
+              <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                {formatLiveTimerClock(breakState.breakSec)}
+              </span>{' '}
+              since you stopped focusing
+            </span>
+          </div>
+        )}
 
         {/* Stopwatch Action Controls */}
         <div className="mt-6 w-full flex flex-col items-center gap-2.5">

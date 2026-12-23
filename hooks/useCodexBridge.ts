@@ -4,16 +4,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import type {
+  BacklogJob,
+  CoachDailyChecklistState,
+  DailyMissionHistoryEntry,
   DailyRecord,
   DailyState,
+  MissionRoutineTemplate,
+  MistakeCoachSummary,
   MistakeEntry,
+  NextStudyFocusState,
   OtherStuffItem,
+  QuestionMission,
+  QuestionMissionTemplate,
+  StopwatchLogEntry,
   StudyTemplate,
   WeeklyScheduleEvent,
 } from '@/lib/daily-tracker';
+import type { StudyViewPreferences } from '@/lib/study-view-prefs';
 import {
   loadLocalCodexPairing,
   saveLocalCodexPairing,
+  type BacklogPreferences,
+  type BacklogSubjectPreferences,
   type LocalCodexPairing,
 } from '@/lib/local-storage';
 
@@ -33,6 +45,19 @@ interface UseCodexBridgeParams {
   scheduleEvents: WeeklyScheduleEvent[];
   mistakes: MistakeEntry[];
   otherStuff: OtherStuffItem[];
+  mistakeCoachSummaries?: MistakeCoachSummary[];
+  coachChecklistState?: CoachDailyChecklistState;
+  questionMissions?: QuestionMission[];
+  questionTemplates?: QuestionMissionTemplate[];
+  backlogJobs?: BacklogJob[];
+  backlogPrefs?: BacklogPreferences;
+  backlogSubjects?: BacklogSubjectPreferences;
+  stopwatchLogs?: StopwatchLogEntry[];
+  missionTemplates?: MissionRoutineTemplate[];
+  missionHistory?: DailyMissionHistoryEntry[];
+  studyViewPrefs?: StudyViewPreferences;
+  nextFocus?: NextStudyFocusState;
+  selectedAvatarId?: string | null;
   showToast: (msg: string) => void;
 }
 
@@ -45,6 +70,19 @@ export function useCodexBridge({
   scheduleEvents,
   mistakes,
   otherStuff,
+  mistakeCoachSummaries = [],
+  coachChecklistState,
+  questionMissions = [],
+  questionTemplates = [],
+  backlogJobs = [],
+  backlogPrefs,
+  backlogSubjects,
+  stopwatchLogs = [],
+  missionTemplates = [],
+  missionHistory = [],
+  studyViewPrefs,
+  nextFocus,
+  selectedAvatarId = null,
   showToast,
 }: UseCodexBridgeParams) {
   const [codexPairing, setCodexPairing] = useState<LocalCodexPairing | null>(null);
@@ -82,17 +120,52 @@ export function useCodexBridge({
   const codexEnabled = Boolean(hydrated && codexPairing?.enabled && codexPairing.syncSecret);
   const codexSyncSecret = codexPairing?.syncSecret ?? '';
   const codexKeyId = codexPairing?.keyId ?? '';
-  const codexSnapshotJson = useMemo(() => {
-    if (!codexEnabled) return '';
-    return JSON.stringify({
+  const codexPayloadJson = useMemo(
+    () =>
+      JSON.stringify({
+        dailyState,
+        records,
+        templates,
+        scheduleEvents,
+        mistakes,
+        otherStuff,
+        mistakeCoachSummaries,
+        coachChecklistState: coachChecklistState ?? null,
+        questionMissions,
+        questionTemplates,
+        backlogJobs,
+        backlogPrefs: backlogPrefs ?? null,
+        backlogSubjects: backlogSubjects ?? null,
+        stopwatchLogs,
+        missionTemplates,
+        missionHistory,
+        studyViewPrefs: studyViewPrefs ?? null,
+        nextFocus: nextFocus ?? null,
+        selectedAvatarId,
+      }),
+    [
       dailyState,
       records,
       templates,
       scheduleEvents,
       mistakes,
       otherStuff,
-    });
-  }, [codexEnabled, dailyState, records, templates, scheduleEvents, mistakes, otherStuff]);
+      mistakeCoachSummaries,
+      coachChecklistState,
+      questionMissions,
+      questionTemplates,
+      backlogJobs,
+      backlogPrefs,
+      backlogSubjects,
+      stopwatchLogs,
+      missionTemplates,
+      missionHistory,
+      studyViewPrefs,
+      nextFocus,
+      selectedAvatarId,
+    ]
+  );
+  const codexSnapshotJson = codexEnabled ? codexPayloadJson : '';
 
   const userUid = user?.uid ?? null;
   const userVerified = Boolean(user?.emailVerified);
@@ -141,14 +214,7 @@ export function useCodexBridge({
     async (pairingOverride?: LocalCodexPairing | null, manual = false) => {
       const activePairing = pairingOverride ?? codexPairing;
       if (!activePairing?.enabled || !activePairing.syncSecret) return;
-      const bodyStr = JSON.stringify({
-        dailyState,
-        records,
-        templates,
-        scheduleEvents,
-        mistakes,
-        otherStuff,
-      });
+      const bodyStr = codexPayloadJson;
       setCodexSyncing(true);
       try {
         const fbHeader = await getFirebaseAuthHeader();
@@ -189,12 +255,7 @@ export function useCodexBridge({
     },
     [
       codexPairing,
-      dailyState,
-      records,
-      templates,
-      scheduleEvents,
-      mistakes,
-      otherStuff,
+      codexPayloadJson,
       getFirebaseAuthHeader,
       applyServerError,
       showToast,

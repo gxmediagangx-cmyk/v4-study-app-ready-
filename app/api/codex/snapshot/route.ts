@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
 
   if (Buffer.byteLength(rawText, 'utf8') > MAX_CODEX_SNAPSHOT_BYTES) {
     return NextResponse.json(
-      { error: 'Snapshot payload exceeds the 2 MB limit.' },
+      { error: 'Snapshot payload exceeds the 5 MB limit.' },
       { status: 413, headers: { 'Cache-Control': 'no-store' } }
     );
   }

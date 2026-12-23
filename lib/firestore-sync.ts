@@ -71,6 +71,10 @@ import {
   sanitizeStudyViewPreferences,
   type StudyViewPreferences,
 } from './study-view-prefs';
+import {
+  sanitizeCoachMemory,
+  type CoachMemory,
+} from './coach-memory';
 
 const RECORDS_QUERY_LIMIT = 500;
 
@@ -259,6 +263,7 @@ export interface CloudUserPreferences {
   missionHistory?: DailyMissionHistoryEntry[];
   studyViewPrefs?: StudyViewPreferences;
   coachChecklistState?: CoachDailyChecklistState;
+  coachMemory?: CoachMemory;
 }
 
 export async function upsertUserProfile(user: User): Promise<void> {
@@ -432,6 +437,11 @@ export function subscribeToUserPreferences(
           ? sanitizeCoachDailyChecklistState(raw.coachChecklistState, '')
           : undefined;
 
+      const coachMemory =
+        raw.coachMemory && typeof raw.coachMemory === 'object'
+          ? sanitizeCoachMemory(raw.coachMemory)
+          : undefined;
+
       onData(
         {
           selectedAvatarId: rawAvatar,
@@ -443,6 +453,7 @@ export function subscribeToUserPreferences(
           ...(missionHistory ? { missionHistory } : {}),
           ...(studyViewPrefs ? { studyViewPrefs } : {}),
           ...(coachChecklistState ? { coachChecklistState } : {}),
+          ...(coachMemory ? { coachMemory } : {}),
         },
         true,
         snapshot.metadata.fromCache
@@ -536,6 +547,9 @@ export async function saveUserPreferences(
       prefs.coachChecklistState,
       prefs.coachChecklistState.dateKey
     );
+  }
+  if (prefs.coachMemory) {
+    mutableFields.coachMemory = sanitizeCoachMemory(prefs.coachMemory);
   }
 
   try {
@@ -2125,6 +2139,7 @@ export function subscribeToMistakeCoachSummaries(
             focus: raw.focus,
             ...(raw.mode ? { mode: raw.mode } : {}),
             ...(Array.isArray(raw.activeSkills) ? { activeSkills: raw.activeSkills } : {}),
+            ...(raw.language ? { language: raw.language } : {}),
             ...(raw.confidenceLevel ? { confidenceLevel: raw.confidenceLevel } : {}),
             title: raw.title,
             overview: raw.overview,
@@ -2189,6 +2204,7 @@ export async function saveMistakeCoachSummaryToCloud(
     ...(clean.activeSkills && clean.activeSkills.length > 0
       ? { activeSkills: clean.activeSkills }
       : {}),
+    ...(clean.language ? { language: clean.language } : {}),
     ...(clean.confidenceLevel ? { confidenceLevel: clean.confidenceLevel } : {}),
     title: clean.title,
     overview: clean.overview,

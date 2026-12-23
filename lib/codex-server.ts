@@ -17,15 +17,27 @@ import {
   sanitizeStudyTasks,
   sanitizeStudyTemplates,
   sliceRuvoCodexSnapshot,
+  type BacklogJob,
+  type CoachDailyChecklistState,
+  type CodexBacklogPreferences,
+  type CodexBacklogSubjectPreferences,
   type CodexReadScope,
+  type DailyMissionHistoryEntry,
   type DailyRecord,
   type DailyState,
+  type MissionRoutineTemplate,
+  type MistakeCoachSummary,
   type MistakeEntry,
+  type NextStudyFocusState,
   type OtherStuffItem,
+  type QuestionMission,
+  type QuestionMissionTemplate,
   type RuvoCodexSnapshot,
+  type StopwatchLogEntry,
   type StudyTemplate,
   type WeeklyScheduleEvent,
 } from './daily-tracker.ts';
+import type { StudyViewPreferences } from './study-view-prefs.ts';
 
 const MAX_GUEST_WORKSPACES = 50;
 const MAX_AUTH_WORKSPACES = 500;
@@ -38,12 +50,17 @@ const VALID_SCOPES: readonly CodexReadScope[] = [
   'study',
   'schedule',
   'mistakes',
+  'mistake_coach',
+  'questions',
+  'backlog',
+  'stopwatch',
   'other_stuff',
   'history',
   'templates',
+  'preferences',
 ];
 
-export const MAX_CODEX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+export const MAX_CODEX_SNAPSHOT_BYTES = 5 * 1024 * 1024;
 
 export type CodexStorageBackend = 'upstash-redis' | 'local-file' | 'ephemeral-serverless';
 
@@ -846,6 +863,46 @@ export function sanitizeSnapshotBody(body: unknown): RuvoCodexSnapshot {
     scheduleEvents,
     mistakes,
     otherStuff,
+    mistakeCoachSummaries: Array.isArray(raw.mistakeCoachSummaries)
+      ? (raw.mistakeCoachSummaries as MistakeCoachSummary[])
+      : [],
+    coachChecklistState:
+      raw.coachChecklistState && typeof raw.coachChecklistState === 'object'
+        ? (raw.coachChecklistState as Partial<CoachDailyChecklistState>)
+        : null,
+    questionMissions: Array.isArray(raw.questionMissions)
+      ? (raw.questionMissions as QuestionMission[])
+      : [],
+    questionTemplates: Array.isArray(raw.questionTemplates)
+      ? (raw.questionTemplates as QuestionMissionTemplate[])
+      : [],
+    backlogJobs: Array.isArray(raw.backlogJobs) ? (raw.backlogJobs as BacklogJob[]) : [],
+    backlogPrefs:
+      raw.backlogPrefs && typeof raw.backlogPrefs === 'object'
+        ? (raw.backlogPrefs as CodexBacklogPreferences)
+        : null,
+    backlogSubjects:
+      raw.backlogSubjects && typeof raw.backlogSubjects === 'object'
+        ? (raw.backlogSubjects as CodexBacklogSubjectPreferences)
+        : null,
+    stopwatchLogs: Array.isArray(raw.stopwatchLogs)
+      ? (raw.stopwatchLogs as StopwatchLogEntry[])
+      : [],
+    missionTemplates: Array.isArray(raw.missionTemplates)
+      ? (raw.missionTemplates as MissionRoutineTemplate[])
+      : [],
+    missionHistory: Array.isArray(raw.missionHistory)
+      ? (raw.missionHistory as DailyMissionHistoryEntry[])
+      : [],
+    studyViewPrefs:
+      raw.studyViewPrefs && typeof raw.studyViewPrefs === 'object'
+        ? (raw.studyViewPrefs as Partial<StudyViewPreferences>)
+        : null,
+    nextFocus:
+      raw.nextFocus && typeof raw.nextFocus === 'object'
+        ? (raw.nextFocus as Partial<NextStudyFocusState>)
+        : null,
+    selectedAvatarId: typeof raw.selectedAvatarId === 'string' ? raw.selectedAvatarId : null,
     exportedAtIso: new Date().toISOString(),
   });
 }
@@ -1058,13 +1115,43 @@ const TOOLS = [
     name: 'ruvo_get_mistakes',
     scope: 'mistakes',
     description:
-      'Read-only end-of-day Mistakes Review entries grouped by weekday and date, including categories, lessons, and avoid-repeat rules.',
+      'Read-only end-of-day Mistakes Review entries grouped by weekday and date, including categories, lessons, avoid-repeat rules, AND Mistake Coach AI summaries.',
+  },
+  {
+    name: 'ruvo_get_mistake_coach',
+    scope: 'mistake_coach',
+    description:
+      'Read-only Mistake Coach AI summaries (English/Arabic/Both), daily checklist items, repeating habit loops, hidden traps, quick reset steps, and pinned checklist state.',
+  },
+  {
+    name: 'ruvo_get_questions',
+    scope: 'questions',
+    description:
+      'Read-only Question Missions, reusable question templates, progress counts, waves, and notes.',
+  },
+  {
+    name: 'ruvo_get_backlog',
+    scope: 'backlog',
+    description:
+      'Read-only Backlog jobs, steps, open/completed counts, pace preferences, and subject preferences.',
+  },
+  {
+    name: 'ruvo_get_stopwatch',
+    scope: 'stopwatch',
+    description:
+      'Read-only saved focus stopwatch history logs, task/subtask splits, and recorded minutes.',
   },
   {
     name: 'ruvo_get_other_stuff',
     scope: 'other_stuff',
     description:
-      'Read-only untracked Other Stuff errands and calendar-linked reminders (separate from Ruvo scores).',
+      'Read-only untracked Other Stuff items, daily mission stats, mission templates, and mission history (separate from Ruvo scores).',
+  },
+  {
+    name: 'ruvo_get_preferences',
+    scope: 'preferences',
+    description:
+      'Read-only Study Plan subject order, bonus task toggle, next focus note, avatar id, and backlog settings.',
   },
   {
     name: 'ruvo_get_history',
@@ -1075,7 +1162,7 @@ const TOOLS = [
     name: 'ruvo_get_all_data',
     scope: 'all',
     description:
-      'Read-only complete snapshot of Ruvo overview, study plan, templates, schedule, mistakes log, other stuff, and history.',
+      'Read-only complete snapshot of ALL Ruvo data: overview, study plan, templates, schedule, mistakes, Mistake Coach AI summaries & checklist, question missions, backlog, stopwatch logs, other stuff & missions, preferences, and history.',
   },
 ].map((t) => ({
   ...t,
@@ -1340,7 +1427,7 @@ export function buildCodexOpenApiSpec(baseUrl: string): Record<string, unknown> 
       title: 'Ruvo Read-Only Codex Connector API',
       version: '1.0.0',
       description:
-        'Strictly read-only GET endpoint allowing Codex to inspect Ruvo study tasks, schedule, mistakes review, other stuff, overview scores, and archived history. All write operations are disabled.',
+        'Strictly read-only GET endpoint allowing Codex to inspect ALL Ruvo data: study tasks, schedule, mistakes review, Mistake Coach AI summaries & daily checklist, question missions, backlog jobs, stopwatch logs, other stuff & missions, preferences, overview scores, and archived history. All write operations are disabled.',
     },
     servers: [{ url: safeBase }],
     security: [{ bearerAuth: [] }],

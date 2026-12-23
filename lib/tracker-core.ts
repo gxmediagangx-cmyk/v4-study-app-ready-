@@ -3350,3 +3350,213 @@ export function resolveCurrentStopwatchSubtask(
   };
 }
 
+/**
+ * Sets focus time to match an explicitly logged `actualMinutes` value EXACTLY
+ * (`Math.round(nextActualMinutes * 60)` seconds) instead of adding a drifted delta.
+ * Preserves independent per-subtask focus tracking by updating only the targeted
+ * subtask and re-summing the parent task total.
+ */
+export function syncFocusSecondsToLoggedMinutes(
+  task: StudyTask,
+  nextActualMinutes: number | undefined,
+  nowMs: number = Date.now(),
+  subtaskId?: string | null
+): StudyTask {
+  const startedAt = sanitizeTimerEpochMs(task.timerStartedAt);
+  if (startedAt === undefined) return task;
+
+  const targetMinutes = sanitizeMinutes(nextActualMinutes);
+  const targetSec =
+    targetMinutes !== undefined
+      ? Math.min(LIMITS.MAX_FOCUS_ACCUMULATED_SEC, Math.max(0, Math.round(targetMinutes * 60)))
+      : 0;
+
+  const finishedAt = sanitizeTimerEpochMs(task.timerFinishedAt);
+  const resumedAt = sanitizeTimerEpochMs(task.focusResumedAt);
+  const epoch = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+
+  const hasSubTimers = hasIndependentSubtaskTimers(task) && Boolean(task.subtasks?.length);
+  let nextSubtasks: StudySubtask[] | undefined = task.subtasks;
+  let nextAcc = targetSec;
+
+  if (hasSubTimers && task.subtasks) {
+    if (subtaskId) {
+      const targetSubId = pickActiveSubtaskIdForTimer(task.subtasks, subtaskId);
+      if (!targetSubId) return task;
+
+      nextSubtasks = task.subtasks.map((sub) => {
+        if (sub.cancelled || sub.id !== targetSubId) return sub;
+        const cleanSub: StudySubtask = {
+          ...sub,
+          focusAccumulatedSec: targetSec,
+        };
+        // If this subtask is actively ticking right now, anchor it at `epoch` so
+        // previously elapsed segment seconds are not double-counted on top of targetSec.
+        if (sanitizeTimerEpochMs(sub.focusResumedAt) !== undefined) {
+          cleanSub.focusResumedAt = epoch;
+        }
+        return cleanSub;
+      });
+    } else {
+      const activeIndices: number[] = [];
+      const activeBaseSec: number[] = [];
+      for (let i = 0; i < task.subtasks.length; i++) {
+        const sub = task.subtasks[i];
+        if (sub.cancelled) continue;
+        activeIndices.push(i);
+        activeBaseSec.push(Math.max(0, Math.round(sub.focusAccumulatedSec ?? 0)));
+      }
+      const currentSum = activeBaseSec.reduce((a, b) => a + b, 0);
+
+      if (activeIndices.length === 0) {
+        return task;
+      }
+
+      if (targetSec === 0) {
+        nextSubtasks = task.subtasks.map((sub) => {
+          if (sub.cancelled) return sub;
+          const cleanSub: StudySubtask = { ...sub, focusAccumulatedSec: 0 };
+          if (sanitizeTimerEpochMs(sub.focusResumedAt) !== undefined) {
+            cleanSub.focusResumedAt = epoch;
+          }
+          return cleanSub;
+        });
+      } else if (currentSum <= 0) {
+        const targetSubId = pickActiveSubtaskIdForTimer(task.subtasks, null);
+        if (!targetSubId) return task;
+        nextSubtasks = task.subtasks.map((sub) => {
+          if (sub.cancelled || sub.id !== targetSubId) return sub;
+          const cleanSub: StudySubtask = { ...sub, focusAccumulatedSec: targetSec };
+          if (sanitizeTimerEpochMs(sub.focusResumedAt) !== undefined) {
+            cleanSub.focusResumedAt = epoch;
+          }
+          return cleanSub;
+        });
+      } else {
+        // Largest-remainder scaling guarantees exact integer sum === targetSec.
+        const allocations = activeBaseSec.map((sec, idx) => {
+          const exact = (sec / currentSum) * targetSec;
+          const floored = Math.floor(exact);
+          return { idx, floored, frac: exact - floored };
+        });
+        let remainder = targetSec - allocations.reduce((s, a) => s + a.floored, 0);
+        const byFrac = [...allocations].sort((a, b) => b.frac - a.frac);
+        for (let k = 0; k < byFrac.length && remainder > 0; k++) {
+          byFrac[k].floored += 1;
+          remainder -= 1;
+        }
+        const scaledByTaskIndex = new Map<number, number>();
+        for (const alloc of allocations) {
+          scaledByTaskIndex.set(activeIndices[alloc.idx], alloc.floored);
+        }
+        nextSubtasks = task.subtasks.map((sub, i) => {
+          if (sub.cancelled || !scaledByTaskIndex.has(i)) return sub;
+          const cleanSub: StudySubtask = {
+            ...sub,
+            focusAccumulatedSec: scaledByTaskIndex.get(i) ?? 0,
+          };
+          if (sanitizeTimerEpochMs(sub.focusResumedAt) !== undefined) {
+            cleanSub.focusResumedAt = epoch;
+          }
+          return cleanSub;
+        });
+      }
+    }
+    nextAcc = sumActiveSubtaskFocusSec(nextSubtasks);
+  }
+
+  const nextTaskResumedAt = resumedAt !== undefined && finishedAt === undefined ? epoch : resumedAt;
+  const endEpoch =
+    finishedAt !== undefined
+      ? Math.max(startedAt, finishedAt)
+      : Math.max(startedAt, nextTaskResumedAt ?? startedAt, epoch);
+
+  let nextStartedAt = startedAt;
+  const latestAllowedStartedAt = endEpoch - nextAcc * 1000;
+  if (nextStartedAt > latestAllowedStartedAt) {
+    nextStartedAt = latestAllowedStartedAt;
+  }
+  const maxElapsedMs = LIMITS.MAX_FOCUS_ACCUMULATED_SEC * 1000;
+  if (endEpoch - nextStartedAt > maxElapsedMs) {
+    nextStartedAt = endEpoch - maxElapsedMs;
+  }
+
+  const next: StudyTask = {
+    ...task,
+    ...(nextSubtasks ? { subtasks: nextSubtasks } : {}),
+    timerStartedAt: Math.round(nextStartedAt),
+    focusAccumulatedSec: nextAcc,
+    focusCheckpointSec: nextAcc,
+  };
+  if (nextTaskResumedAt !== undefined && finishedAt === undefined) {
+    next.focusResumedAt = nextTaskResumedAt;
+  }
+  return next;
+}
+
+export interface BreakTimerState {
+  isOnBreak: boolean;
+  stoppedAtMs: number | null;
+  breakSec: number;
+}
+
+/**
+ * Computes live elapsed break time since the user stopped or paused focusing.
+ * Hidden whenever any task is actively running.
+ */
+export function computeBreakTimerState(params: {
+  tasks: ReadonlyArray<StudyTask>;
+  retainedTaskTimers?: ReadonlyArray<RetainedDeletedTaskTimer>;
+  sharedElapsedStoppedAt?: number;
+  localFocusPausedAt?: number | null;
+  nowMs?: number;
+}): BreakTimerState {
+  const {
+    tasks,
+    retainedTaskTimers = [],
+    sharedElapsedStoppedAt,
+    localFocusPausedAt,
+    nowMs = Date.now(),
+  } = params;
+
+  const anyRunning = tasks.some(
+    (t) =>
+      sanitizeTimerEpochMs(t.timerStartedAt) !== undefined &&
+      sanitizeTimerEpochMs(t.timerFinishedAt) === undefined &&
+      sanitizeTimerEpochMs(t.focusResumedAt) !== undefined
+  );
+  if (anyRunning) {
+    return { isOnBreak: false, stoppedAtMs: null, breakSec: 0 };
+  }
+
+  let latestStopMs = 0;
+  const consider = (ts: unknown) => {
+    const clean = sanitizeTimerEpochMs(ts);
+    if (clean !== undefined && clean > latestStopMs) {
+      latestStopMs = clean;
+    }
+  };
+
+  consider(sharedElapsedStoppedAt);
+  consider(localFocusPausedAt);
+  for (const t of tasks) {
+    consider(t.timerFinishedAt);
+  }
+  for (const r of retainedTaskTimers) {
+    consider(r.timerFinishedAt);
+  }
+
+  if (latestStopMs <= 0) {
+    return { isOnBreak: false, stoppedAtMs: null, breakSec: 0 };
+  }
+
+  const safeNow = sanitizeTimerEpochMs(nowMs) ?? Math.floor(Date.now());
+  const breakSec = Math.max(0, Math.floor((safeNow - latestStopMs) / 1000));
+  return {
+    isOnBreak: true,
+    stoppedAtMs: latestStopMs,
+    breakSec,
+  };
+}
+
+

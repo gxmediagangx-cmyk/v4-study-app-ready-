@@ -181,12 +181,43 @@ test('buildRuvoCodexSnapshot and sliceRuvoCodexSnapshot project every CodexReadS
         updatedAtMs: 1000,
       },
     ],
+    mistakeCoachSummaries: [
+      {
+        id: 'mcs_1',
+        focus: 'all',
+        language: 'both',
+        title: 'Phone Drift Plan / خطة الموبايل',
+        overview: 'Main repeat issue is phone checking.',
+        dos: [{ category: 'Focus', text: 'Put phone outside the room' }],
+        donts: [{ category: 'Focus', text: 'Keep social tabs closed' }],
+        mistakesAnalyzed: 1,
+        unresolvedCount: 1,
+        dateRangeLabel: 'Apr 12, 2026',
+        createdAtMs: 1000,
+        updatedAtMs: 1000,
+      },
+    ],
+    coachChecklistState: {
+      pinnedSummaryId: 'mcs_1',
+      dateKey: '2026-04-12',
+      checkedIds: ['chk_1'],
+    },
+    studyViewPrefs: {
+      subjectOrder: ['Arabic', 'Physics'],
+      showBonusTasks: false,
+    },
+    selectedAvatarId: 'doom',
     exportedAtIso: '2026-04-12T10:00:00.000Z',
   });
 
   assert.equal(snapshot.readOnly, true);
   assert.equal(snapshot.activeDateKey, '2026-04-12');
   assert.equal(snapshot.mistakes.total, 1);
+  assert.equal(snapshot.mistakeCoach.total, 1);
+  assert.equal(snapshot.mistakeCoach.pinnedSummaryId, 'mcs_1');
+  assert.equal(snapshot.mistakeCoach.summaries[0].language, 'both');
+  assert.equal(snapshot.preferences.studyViewPrefs.showBonusTasks, false);
+  assert.deepEqual(snapshot.preferences.studyViewPrefs.subjectOrder, ['Arabic', 'Physics']);
   assert.equal(snapshot.otherStuff.total, 1);
   assert.equal(snapshot.schedule.length, 1);
   assert.ok(snapshot.overview.achievements.totalCount > 0);
@@ -198,9 +229,14 @@ test('buildRuvoCodexSnapshot and sliceRuvoCodexSnapshot project every CodexReadS
     'study',
     'schedule',
     'mistakes',
+    'mistake_coach',
+    'questions',
+    'backlog',
+    'stopwatch',
     'other_stuff',
     'history',
     'templates',
+    'preferences',
   ];
 
   for (const scope of scopes) {
@@ -212,6 +248,17 @@ test('buildRuvoCodexSnapshot and sliceRuvoCodexSnapshot project every CodexReadS
 
   const overviewSlice = dailyTracker.sliceRuvoCodexSnapshot(snapshot, 'overview');
   assert.equal(overviewSlice.mistakesCount, 1);
+  assert.equal(overviewSlice.mistakeCoachCount, 1);
   assert.equal(overviewSlice.otherStuffCount, 1);
   assert.equal('schedule' in overviewSlice, false);
+
+  const coachSlice = dailyTracker.sliceRuvoCodexSnapshot(snapshot, 'mistake_coach');
+  assert.equal((coachSlice.mistakeCoach as { total: number }).total, 1);
+
+  const allSlice = dailyTracker.sliceRuvoCodexSnapshot(snapshot, 'all');
+  assert.equal((allSlice.mistakeCoach as { total: number }).total, 1);
+  assert.ok('questions' in allSlice);
+  assert.ok('backlog' in allSlice);
+  assert.ok('stopwatch' in allSlice);
+  assert.ok('preferences' in allSlice);
 });

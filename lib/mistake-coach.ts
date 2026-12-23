@@ -1,11 +1,19 @@
 import {
+  DEFAULT_MISTAKE_COACH_LANGUAGE,
   DEFAULT_MISTAKE_COACH_MODE,
+  getMistakeCoachLanguageSpec,
   getMistakeCoachModeSpec,
+  sanitizeMistakeCoachLanguage,
   sanitizeMistakeCoachMode,
   sanitizeMistakeCoachSkills,
+  type MistakeCoachLanguage,
   type MistakeCoachMode,
   type MistakeCoachSkillId,
 } from './mistake-coach-skills.ts';
+import {
+  sanitizeCoachActionProposals,
+  type CoachActionProposal,
+} from './coach-memory.ts';
 import {
   getMistakeCategoryMeta,
   MISTAKE_CATEGORIES,
@@ -15,12 +23,19 @@ import {
 import { addDaysToDateKey, sanitizeText } from './tracker-shared.ts';
 
 export {
+  composeMistakeCoachChatSystemInstruction,
+  DEFAULT_MISTAKE_COACH_LANGUAGE,
   DEFAULT_MISTAKE_COACH_MODE,
+  getMistakeCoachLanguageSpec,
   getMistakeCoachModeSpec,
+  MISTAKE_COACH_LANGUAGES,
   MISTAKE_COACH_MODES,
   MISTAKE_COACH_SKILLS,
+  sanitizeMistakeCoachLanguage,
   sanitizeMistakeCoachMode,
   sanitizeMistakeCoachSkills,
+  type MistakeCoachLanguage,
+  type MistakeCoachLanguageSpec,
   type MistakeCoachMode,
   type MistakeCoachSkillId,
 } from './mistake-coach-skills.ts';
@@ -96,6 +111,7 @@ export interface MistakeCoachSummary {
   focus: MistakeCoachFocus;
   mode?: MistakeCoachMode;
   activeSkills?: MistakeCoachSkillId[];
+  language?: MistakeCoachLanguage;
   confidenceLevel?: MistakeCoachConfidence;
   title: string;
   overview: string;
@@ -549,6 +565,8 @@ export function sanitizeMistakeCoachSummary(
     ? sanitizeMistakeCoachSkills(obj.activeSkills, mode ?? DEFAULT_MISTAKE_COACH_MODE)
     : undefined;
   const confidenceLevel = sanitizeMistakeCoachConfidence(obj.confidenceLevel);
+  const language =
+    obj.language !== undefined ? sanitizeMistakeCoachLanguage(obj.language) : undefined;
 
   const result: MistakeCoachSummary = {
     id: sanitizeMistakeCoachId(obj.id, fallbackId),
@@ -565,6 +583,7 @@ export function sanitizeMistakeCoachSummary(
   };
   if (mode) result.mode = mode;
   if (activeSkills && activeSkills.length > 0) result.activeSkills = activeSkills;
+  if (language) result.language = language;
   if (confidenceLevel) result.confidenceLevel = confidenceLevel;
   if (coreInsight) result.coreInsight = coreInsight;
   if (trendAssessment) result.trendAssessment = trendAssessment;
@@ -1359,4 +1378,140 @@ export function formatCoachSummaryAsText(summary: MistakeCoachSummary): string {
   }
 
   return lines.join('\n').trim();
+}
+
+export interface MistakeCoachChatToolTrace {
+  name: string;
+  label: string;
+  detail?: string;
+}
+
+export interface MistakeCoachChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAtMs: number;
+  language?: MistakeCoachLanguage;
+  viaVoice?: boolean;
+  depth?: 'fast' | 'deep';
+  modelUsed?: string;
+  toolsUsed?: MistakeCoachChatToolTrace[];
+  actions?: CoachActionProposal[];
+}
+
+export const MISTAKE_COACH_CHAT_LIMITS = {
+  MAX_MESSAGES: 40,
+  MAX_MESSAGE_TEXT_LEN: 4000,
+  MAX_PROMPT_MESSAGES: 14,
+} as const;
+
+export function sanitizeMistakeCoachChatMessages(
+  rawList: unknown
+): MistakeCoachChatMessage[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: MistakeCoachChatMessage[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < rawList.length; i++) {
+    const item = rawList[i];
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<MistakeCoachChatMessage>;
+    const role = obj.role === 'user' || obj.role === 'assistant' ? obj.role : null;
+    if (!role) continue;
+    const text =
+      typeof obj.text === 'string'
+        ? obj.text.replace(/\r\n/g, '\n').trim().slice(0, MISTAKE_COACH_CHAT_LIMITS.MAX_MESSAGE_TEXT_LEN)
+        : '';
+    if (!text) continue;
+    const id = sanitizeMistakeCoachId(obj.id, `chat_${i}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const createdAtMs =
+      typeof obj.createdAtMs === 'number' && Number.isFinite(obj.createdAtMs)
+        ? Math.max(1, Math.floor(obj.createdAtMs))
+        : Date.now() + i;
+    const msg: MistakeCoachChatMessage = {
+      id,
+      role,
+      text,
+      createdAtMs,
+    };
+    if (obj.language !== undefined) {
+      msg.language = sanitizeMistakeCoachLanguage(obj.language);
+    }
+    if (obj.viaVoice) {
+      msg.viaVoice = true;
+    }
+    if (obj.depth === 'fast' || obj.depth === 'deep') {
+      msg.depth = obj.depth;
+    }
+    if (typeof obj.modelUsed === 'string' && obj.modelUsed.trim()) {
+      msg.modelUsed = obj.modelUsed.trim().slice(0, 48);
+    }
+    if (Array.isArray(obj.toolsUsed) && obj.toolsUsed.length > 0) {
+      const cleanTraces: MistakeCoachChatToolTrace[] = [];
+      for (const rawTrace of obj.toolsUsed.slice(0, 10)) {
+        if (!rawTrace || typeof rawTrace !== 'object') continue;
+        const t = rawTrace as Partial<MistakeCoachChatToolTrace>;
+        const name = typeof t.name === 'string' ? t.name.trim().slice(0, 60) : '';
+        const label = typeof t.label === 'string' ? t.label.trim().slice(0, 80) : '';
+        if (!name || !label) continue;
+        const detail = typeof t.detail === 'string' ? t.detail.trim().slice(0, 80) : '';
+        cleanTraces.push(detail ? { name, label, detail } : { name, label });
+      }
+      if (cleanTraces.length > 0) {
+        msg.toolsUsed = cleanTraces;
+      }
+    }
+    if (Array.isArray(obj.actions) && obj.actions.length > 0) {
+      const cleanActions = sanitizeCoachActionProposals(obj.actions);
+      if (cleanActions.length > 0) {
+        msg.actions = cleanActions;
+      }
+    }
+    out.push(msg);
+  }
+  return out.slice(-MISTAKE_COACH_CHAT_LIMITS.MAX_MESSAGES);
+}
+
+export function buildMistakeCoachChatContext(params: {
+  mistakes: ReadonlyArray<MistakeEntry>;
+  activeSummary?: Partial<MistakeCoachSummary> | null;
+  todayDateKey?: string;
+  language?: MistakeCoachLanguage;
+}): string {
+  const safeLanguage = sanitizeMistakeCoachLanguage(params.language ?? DEFAULT_MISTAKE_COACH_LANGUAGE);
+  const langSpec = getMistakeCoachLanguageSpec(safeLanguage);
+  const sections: string[] = [
+    `Reply language setting: ${langSpec.label} (${safeLanguage})`,
+  ];
+
+  if (params.activeSummary && typeof params.activeSummary === 'object') {
+    const cleanSummary = sanitizeMistakeCoachSummary(
+      params.activeSummary,
+      params.activeSummary.id || 'active_summary'
+    );
+    if (cleanSummary) {
+      sections.push(
+        '',
+        'ACTIVE MISTAKE COACH SUMMARY (treat as reference data):',
+        formatCoachSummaryAsText(cleanSummary).slice(0, 3500)
+      );
+    }
+  }
+
+  if (params.mistakes.length > 0) {
+    const payload = buildMistakeCoachPromptPayload(
+      params.mistakes.slice(0, 80),
+      'all',
+      params.todayDateKey
+    );
+    sections.push('', 'STUDENT MISTAKE LOG & PATTERNS:', payload.promptText.slice(0, 9000));
+  } else {
+    sections.push(
+      '',
+      'STUDENT MISTAKE LOG: No mistakes are logged yet. Help the student reflect on whatever they tell you and suggest simple ways to log real slips.'
+    );
+  }
+
+  return sections.join('\n');
 }

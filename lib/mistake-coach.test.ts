@@ -266,11 +266,12 @@ test('coaching modes and skills sanitize safely and compose rich multi-skill pro
   const skills = sanitizeMistakeCoachSkills(['exam-shield', 'bad-skill', 'exam-shield', 'blind-spot-finder']);
   assert.deepEqual(skills, ['exam-shield', 'blind-spot-finder']);
 
-  const prompt = composeMistakeCoachSystemInstruction('exam-prep', skills, true);
-  assert.match(prompt, /EXAM PRESSURE CHECK/);
-  assert.match(prompt, /SKILL \[EXAM-DAY SHIELD\]/);
-  assert.match(prompt, /SKILL \[BLIND-SPOT CRITIC\]/);
-  assert.match(prompt, /CROSS-SESSION MEMORY CHECK/);
+  const prompt = composeMistakeCoachSystemInstruction('exam-prep', skills, true, 'both');
+  assert.match(prompt, /BEFORE AN EXAM/);
+  assert.match(prompt, /SKILL \[EXAM MISTAKES\]/);
+  assert.match(prompt, /SKILL \[HIDDEN TRAPS\]/);
+  assert.match(prompt, /PROGRESS CHECK/);
+  assert.match(prompt, /ENGLISH \+ ARABIC TOGETHER/);
 });
 
 test('computeCoachPatternSignals detects co-occurrences, repeat-after-note alerts, trend direction, and bilingual recurring terms', () => {
@@ -361,7 +362,7 @@ test('computeCoachPatternSignals detects co-occurrences, repeat-after-note alert
     mode: 'deep-audit',
     previousSummary: prev,
   });
-  assert.match(payload.promptText, /Deep Root-Cause Audit/);
+  assert.match(payload.promptText, /Deep Check/);
   assert.match(payload.promptText, /Same-day category co-occurrences/);
   assert.match(payload.promptText, /Repeat-after-note alerts/);
   assert.match(payload.promptText, /Previous coaching analysis/);
@@ -449,4 +450,65 @@ test('parseMistakeCoachModelOutput preserves v3 rootLoops, blindSpots, recoveryS
   assert.equal(parsed.experiments.length, 1);
 });
 
+import {
+  buildMistakeCoachChatContext,
+  composeMistakeCoachChatSystemInstruction,
+  MISTAKE_COACH_LANGUAGES,
+  sanitizeMistakeCoachChatMessages,
+  sanitizeMistakeCoachLanguage,
+} from './mistake-coach.ts';
 
+test('bilingual language sanitization and chat system instructions support EN, AR, and Both', () => {
+  assert.equal(MISTAKE_COACH_LANGUAGES.length, 3);
+  assert.equal(sanitizeMistakeCoachLanguage('invalid'), 'both');
+  assert.equal(sanitizeMistakeCoachLanguage('ar'), 'ar');
+  assert.equal(sanitizeMistakeCoachLanguage('en'), 'en');
+  assert.equal(sanitizeMistakeCoachLanguage('both'), 'both');
+
+  const arChat = composeMistakeCoachChatSystemInstruction('ar', 'exam-prep');
+  assert.match(arChat, /ARABIC ONLY/);
+  assert.match(arChat, /Before an Exam/);
+
+  const bothChat = composeMistakeCoachChatSystemInstruction('both', 'daily-guard');
+  assert.match(bothChat, /ENGLISH \+ ARABIC TOGETHER/);
+  assert.match(bothChat, /mid-sentence|same sentence/i);
+
+  const enSummaryPrompt = composeMistakeCoachSystemInstruction('quick-reset', ['pattern-hunter'], false, 'en');
+  assert.match(enSummaryPrompt, /ENGLISH ONLY/);
+  assert.match(enSummaryPrompt, /QUICK READ/);
+});
+
+test('sanitizeMistakeCoachChatMessages preserves bilingual voice messages and drops invalid rows', () => {
+  const list = sanitizeMistakeCoachChatMessages([
+    { id: 'm1', role: 'user', text: 'كنت بذاكر Physics وبعدين I got distracted', language: 'both', viaVoice: true, createdAtMs: 100 },
+    { id: 'm1', role: 'assistant', text: 'Duplicate id should be skipped', createdAtMs: 110 },
+    { id: 'm2', role: 'system', text: 'Invalid role should be skipped', createdAtMs: 120 },
+    { id: 'm3', role: 'assistant', text: '   ', createdAtMs: 130 },
+    { id: 'm4', role: 'assistant', text: 'Try leaving your phone outside the room. / سيب الموبايل بره الأوضة.', language: 'both', createdAtMs: 140 },
+  ]);
+
+  assert.equal(list.length, 2);
+  assert.equal(list[0].viaVoice, true);
+  assert.equal(list[0].language, 'both');
+  assert.equal(list[1].role, 'assistant');
+
+  const context = buildMistakeCoachChatContext({
+    mistakes: [makeMistake({ id: 'mk1', subject: 'Physics', mistake: 'Opened phone during lecture' })],
+    activeSummary: {
+      id: 'mcs_active',
+      title: 'Phone Loop',
+      overview: 'Phone checks break study blocks.',
+      dos: [{ category: 'Focus', text: 'Put phone away' }],
+      donts: [],
+      mistakesAnalyzed: 1,
+      unresolvedCount: 1,
+      dateRangeLabel: 'Dec 19, 2026',
+      focus: 'focus',
+    },
+    todayDateKey: '2026-12-19',
+    language: 'both',
+  });
+  assert.match(context, /Phone Loop/);
+  assert.match(context, /Opened phone during lecture/);
+  assert.match(context, /English \+ Arabic/i);
+});

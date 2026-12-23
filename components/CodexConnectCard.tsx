@@ -34,7 +34,12 @@ const PREVIEW_SCOPES: { id: CodexReadScope; label: string }[] = [
   { id: 'study', label: 'Study Plan' },
   { id: 'schedule', label: 'Schedule' },
   { id: 'mistakes', label: 'Mistakes Log' },
+  { id: 'mistake_coach', label: 'AI Summaries' },
+  { id: 'questions', label: 'Questions' },
+  { id: 'backlog', label: 'Backlog' },
+  { id: 'stopwatch', label: 'Stopwatch' },
   { id: 'other_stuff', label: 'Other Stuff' },
+  { id: 'preferences', label: 'Preferences' },
   { id: 'history', label: 'History' },
 ];
 
@@ -78,14 +83,19 @@ RUVO_CODEX_TOKEN = "${token}"`;
   }, [origin, pairing?.readToken]);
 
   const codexPromptSnippet = useMemo(
-    () => `You have read-only access to my Ruvo study & daily tracker via the \`ruvo_readonly\` MCP server.
-Whenever I ask about my progress, tasks, focus timers, schedule, habits, achievements, or mistakes, inspect live data using:
-- ruvo_get_all_data (full snapshot)
+    () => `You have read-only access to ALL of my Ruvo study & daily tracker data via the \`ruvo_readonly\` MCP server.
+Whenever I ask about my progress, tasks, timers, schedule, habits, achievements, mistakes, AI Mistake Coach summaries, question missions, backlog, stopwatch history, or preferences, inspect live data using:
+- ruvo_get_all_data (full snapshot of everything)
 - ruvo_get_overview (scores, prayers, habits, trends, achievements)
-- ruvo_get_study_plan (tasks, subtasks, timers, focus splits, templates)
-- ruvo_get_mistakes (exact Mistakes Log grouped by day with lessons & avoid-repeat rules)
+- ruvo_get_study_plan (tasks, subtasks, timers, focus splits, templates, subject order)
+- ruvo_get_mistakes (Mistakes Log grouped by day PLUS AI Mistake Coach summaries)
+- ruvo_get_mistake_coach (AI summaries, daily checklists, repeat habits, reset steps)
+- ruvo_get_questions (Question Missions & templates)
+- ruvo_get_backlog (Backlog jobs, steps, pace settings)
+- ruvo_get_stopwatch (Saved stopwatch focus logs)
 - ruvo_get_schedule (weekly lessons & calendar events)
-- ruvo_get_other_stuff (untracked personal items)
+- ruvo_get_other_stuff (untracked items, mission templates & history)
+- ruvo_get_preferences (subject order, bonus task toggle, next focus note)
 - ruvo_get_history (archived past days)
 
 Base every answer strictly on the fetched Ruvo data and never click or modify anything inside the Ruvo UI.`,
@@ -199,7 +209,7 @@ Base every answer strictly on the fetched Ruvo data and never click or modify an
             </span>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed max-w-3xl">
-            Let Codex read your Overview scores, Achievements, Study Plan, Weekly Schedule, Day-by-Day Mistakes Log, Other Stuff, and History through an MCP stdio plugin or GET API. Codex receives a view-only token and can never modify, overwrite, or delete anything in Ruvo.
+            Let Codex read everything in Ruvo — Overview scores, Achievements, Study Plan, Weekly Schedule, Mistakes Log, AI Mistake Coach summaries &amp; daily checklist, Question Missions, Backlog, Stopwatch Logs, Other Stuff, Preferences, and History — through an MCP plugin or GET API. Codex gets a view-only token and can never modify or delete anything.
           </p>
         </div>
 
@@ -332,7 +342,7 @@ Base every answer strictly on the fetched Ruvo data and never click or modify an
             </div>
             <p className="text-slate-600 dark:text-slate-300">
               Your <span className="font-mono">ruvo_ro_</span> token can only call{' '}
-              <span className="font-mono">GET /api/codex/read</span>. Write verbs return HTTP 405, and the MCP plugin only registers read-only tools (<span className="font-mono">ruvo_get_overview</span>, <span className="font-mono">ruvo_get_study_plan</span>, <span className="font-mono">ruvo_get_schedule</span>, <span className="font-mono">ruvo_get_mistakes</span>, <span className="font-mono">ruvo_get_other_stuff</span>, <span className="font-mono">ruvo_get_history</span>, <span className="font-mono">ruvo_get_all_data</span>).
+              <span className="font-mono">GET /api/codex/read</span>. Write verbs return HTTP 405, and the MCP plugin only registers read-only tools (<span className="font-mono">ruvo_get_all_data</span>, <span className="font-mono">ruvo_get_mistake_coach</span>, <span className="font-mono">ruvo_get_mistakes</span>, <span className="font-mono">ruvo_get_questions</span>, <span className="font-mono">ruvo_get_backlog</span>, <span className="font-mono">ruvo_get_stopwatch</span>, <span className="font-mono">ruvo_get_preferences</span>, and more).
             </p>
           </div>
         </div>

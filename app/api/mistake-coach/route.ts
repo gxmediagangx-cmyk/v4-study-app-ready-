@@ -1,7 +1,15 @@
-import { GoogleGenAI } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, extractBearerToken, getClientIp } from '@/lib/codex-server';
 import { verifyFirebaseIdToken } from '@/lib/firebase-auth-server';
+import {
+  GEMINI_THINKING_MODELS,
+  getUpstreamStatus,
+  isKeyAuthError,
+  isQuotaError,
+  parseGeminiApiKeys,
+  runWithGeminiKeyPool,
+  type GeminiPoolError,
+} from '@/lib/gemini-key-pool';
 import {
   buildMistakeCoachPromptPayload,
   filterMistakesForCoach,
@@ -11,13 +19,23 @@ import {
   sanitizeMistakeCoachSkills,
   sanitizePreviousCoachSummaryContext,
 } from '@/lib/mistake-coach';
-import { composeMistakeCoachSystemInstruction } from '@/lib/mistake-coach-skills';
+import {
+  formatClockContextForPrompt,
+  sanitizeClientClockContext,
+} from '@/lib/coach-clock-and-balance';
+import {
+  formatCoachMemoryForPrompt,
+  sanitizeCoachMemory,
+} from '@/lib/coach-memory';
+import {
+  composeMistakeCoachSystemInstruction,
+  sanitizeMistakeCoachLanguage,
+} from '@/lib/mistake-coach-skills';
 import { sanitizeMistakesList, type MistakeEntry } from '@/lib/mistakes-domain';
 
 export const runtime = 'nodejs';
 
 const MAX_REQUEST_BYTES = 512 * 1024;
-const MODEL_NAME = 'gemini-helium';
 
 const SUMMARY_SCHEMA = {
   type: 'object',
@@ -293,23 +311,6 @@ function isSameOriginAllowed(req: NextRequest): boolean {
   return originHost === hostHeader;
 }
 
-function getUpstreamStatus(err: unknown): number | null {
-  if (!err || typeof err !== 'object') return null;
-  const candidate = err as { status?: unknown; statusCode?: unknown };
-  if (typeof candidate.status === 'number') return candidate.status;
-  if (typeof candidate.statusCode === 'number') return candidate.statusCode;
-  return null;
-}
-
-function isRetryableError(err: unknown): boolean {
-  const status = getUpstreamStatus(err);
-  if (status === 500 || status === 502 || status === 503 || status === 504) return true;
-  if (err instanceof Error && /timeout|network|ECONNRESET|ETIMEDOUT/i.test(err.message)) {
-    return true;
-  }
-  return false;
-}
-
 export async function POST(req: NextRequest) {
   if (!isSameOriginAllowed(req)) {
     return NextResponse.json(
@@ -345,8 +346,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
+  if (parseGeminiApiKeys().length === 0) {
     return NextResponse.json(
       {
         error:
@@ -397,7 +397,12 @@ export async function POST(req: NextRequest) {
     todayDateKey?: unknown;
     mode?: unknown;
     activeSkills?: unknown;
+    language?: unknown;
     previousSummary?: unknown;
+    crossAppDigest?: unknown;
+    memory?: unknown;
+    clientClock?: unknown;
+    progressDigest?: unknown;
   };
 
   if (!Array.isArray(obj.mistakes)) {
@@ -410,6 +415,7 @@ export async function POST(req: NextRequest) {
   const focus = sanitizeMistakeCoachFocus(obj.focus);
   const mode = sanitizeMistakeCoachMode(obj.mode);
   const activeSkills = sanitizeMistakeCoachSkills(obj.activeSkills, mode);
+  const language = sanitizeMistakeCoachLanguage(obj.language);
   const unresolvedOnly = Boolean(obj.unresolvedOnly);
   const todayDateKey =
     typeof obj.todayDateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.todayDateKey)
@@ -432,65 +438,90 @@ export async function POST(req: NextRequest) {
     activeSkills,
     previousSummary,
   });
+  const crossAppDigest =
+    typeof obj.crossAppDigest === 'string'
+      ? obj.crossAppDigest.replace(/\r\n/g, '\n').trim().slice(0, 4500)
+      : '';
+  const cleanMemory = sanitizeCoachMemory(obj.memory);
+  const memoryDigest = formatCoachMemoryForPrompt(cleanMemory, todayDateKey);
+  const rawClock = sanitizeClientClockContext(obj.clientClock);
+  const clockDigest = formatClockContextForPrompt(
+    rawClock && !rawClock.targetBedtime && cleanMemory.targetBedtime
+      ? sanitizeClientClockContext({ ...rawClock, targetBedtime: cleanMemory.targetBedtime })
+      : rawClock
+  );
+  const progressDigest =
+    typeof obj.progressDigest === 'string'
+      ? obj.progressDigest.replace(/\r\n/g, '\n').trim().slice(0, 3000)
+      : '';
+  const finalPromptInput = [
+    clockDigest,
+    payload.promptText,
+    memoryDigest,
+    progressDigest,
+    crossAppDigest
+      ? `CROSS-APP CONTEXT (real data across the whole app — connect habits, timers, schedule, backlog, questions, and day notes to the mistakes above):\n${crossAppDigest}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   const systemInstruction = composeMistakeCoachSystemInstruction(
     mode,
     activeSkills,
-    Boolean(previousSummary)
+    Boolean(previousSummary),
+    language
   );
 
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-
-  let lastError: unknown = null;
   let rawText = '';
+  let modelUsed = '';
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const interaction = await ai.interactions.create({
-        model: MODEL_NAME,
-        system_instruction: systemInstruction,
-        input: payload.promptText,
-        generation_config: {
-          thinking_level: 'high',
-        },
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: SUMMARY_SCHEMA,
-        },
-      });
-      rawText = interaction.output_text ?? '';
-      lastError = null;
-      break;
-    } catch (err) {
-      lastError = err;
-      if (attempt === 0 && isRetryableError(err)) {
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        continue;
-      }
-      break;
-    }
-  }
-
-  if (lastError) {
-    const status = getUpstreamStatus(lastError);
-    if (status === 429) {
+  try {
+    const pooled = await runWithGeminiKeyPool({
+      models: GEMINI_THINKING_MODELS,
+      execute: async ({ ai, model }) =>
+        ai.interactions.create({
+          model,
+          system_instruction: systemInstruction,
+          input: finalPromptInput,
+          generation_config: {
+            thinking_level: 'high',
+          },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: SUMMARY_SCHEMA,
+          },
+        }),
+    });
+    rawText = pooled.result.output_text ?? '';
+    modelUsed = pooled.modelLabel;
+  } catch (err) {
+    const poolErr = err as GeminiPoolError;
+    const status = getUpstreamStatus(err);
+    if (poolErr.noKeysConfigured) {
       return NextResponse.json(
         {
           error:
-            'AI quota limit reached right now. Please try again shortly or check GEMINI_API_KEY in your Vercel Environment Variables.',
+            'Mistake Coach is not configured yet. Add GEMINI_API_KEY in your Vercel Environment Variables (or hosting secrets) and redeploy.',
+        },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    if (poolErr.allQuotaExhausted || isQuotaError(err) || status === 429) {
+      return NextResponse.json(
+        {
+          error:
+            'All configured Gemini keys hit their limit on Helium and Hydrogen right now. Please try again shortly.',
         },
         { status: 429, headers: { 'Cache-Control': 'no-store' } }
       );
     }
-    if (status === 401 || status === 403 || status === 400) {
+    if (isKeyAuthError(err) || status === 401 || status === 403 || status === 400) {
       return NextResponse.json(
         {
           error:
-            'Could not connect to Gemini. Please verify GEMINI_API_KEY in your Vercel Environment Variables.',
+            'Could not connect to Gemini. Please verify your GEMINI_API_KEY variables in Vercel.',
         },
         { status: 502, headers: { 'Cache-Control': 'no-store' } }
       );
@@ -511,10 +542,12 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json(
     {
+      modelUsed,
       summary: {
         focus,
         mode,
         activeSkills,
+        language,
         confidenceLevel: parsed.confidenceLevel ?? payload.confidenceEstimate,
         title: parsed.title,
         overview: parsed.overview,

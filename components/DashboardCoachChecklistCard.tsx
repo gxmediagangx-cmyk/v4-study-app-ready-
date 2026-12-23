@@ -50,11 +50,11 @@ export function DashboardCoachChecklistCard({
               id="dashboard-coach-checklist-heading"
               className="text-sm font-semibold text-slate-900 dark:text-white truncate"
             >
-              Daily Mistake Guard
+              Today&apos;s Mistake Checklist
             </h2>
           </div>
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
-            {completedCount}/{items.length} guarded today
+            {completedCount}/{items.length} checked today
             <span aria-hidden="true"> · </span>
             <span dir="auto">{summary.title}</span>
           </p>
@@ -142,7 +142,7 @@ export function DashboardCoachChecklistCard({
                           {item.ifThenCue && (
                             <>
                               <span className="font-medium text-slate-800 dark:text-slate-200">
-                                Trigger:{' '}
+                                When:{' '}
                               </span>
                               <span>{item.ifThenCue}</span>
                             </>
@@ -153,7 +153,7 @@ export function DashboardCoachChecklistCard({
                           {item.firstTenSecAction && (
                             <>
                               <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                                First 10s:{' '}
+                                First step:{' '}
                               </span>
                               <span>{item.firstTenSecAction}</span>
                             </>
