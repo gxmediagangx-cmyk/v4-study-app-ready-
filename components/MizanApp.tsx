@@ -27,6 +27,7 @@ import {
   saveScheduleEventToCloud,
   saveStopwatchLogToCloud,
   saveTemplateToCloud,
+  syncOtherStuffChangesToCloud,
 } from '@/lib/firestore-sync';
 import {
   addWaveQuestionNote,
@@ -115,6 +116,11 @@ import {
   toggleWaveDone,
   toggleWaveWaiting,
   computeDailyMissionsStats,
+  clearCompletedOneOffTodos,
+  isOtherStuffDailyRoutine,
+  isSectionDefaultDailyRoutine,
+  resetDailyRoutinesForDate,
+  rolloverOtherStuffForNewDay,
   sanitizeDailyMissionHistory,
   sanitizeOtherStuffList,
   addDismissedScheduleJobId,
@@ -223,6 +229,7 @@ import {
   type SwitchStopwatchAction,
 } from './SwitchStopwatchDialog';
 import { DoctorDoomAmbientFX } from './DoctorDoomEffects';
+import { IronManAmbientFX } from './IronManStopwatch';
 import { ErrorBoundary } from './ErrorBoundary';
 import { FocusStopwatchView } from './FocusStopwatchView';
 import { HabitsChecklist } from './HabitsChecklist';
@@ -411,6 +418,19 @@ function MizanWorkspace() {
   useEffect(() => {
     mistakeCoachSummariesRef.current = mistakeCoachSummaries;
   }, [mistakeCoachSummaries]);
+  const otherStuffRef = useRef<OtherStuffItem[]>(otherStuff);
+  useEffect(() => {
+    otherStuffRef.current = otherStuff;
+  }, [otherStuff]);
+  const missionTemplatesRef = useRef<MissionRoutineTemplate[]>(missionTemplates);
+  useEffect(() => {
+    missionTemplatesRef.current = missionTemplates;
+  }, [missionTemplates]);
+  const missionHistoryRef = useRef<DailyMissionHistoryEntry[]>(missionHistory);
+  useEffect(() => {
+    missionHistoryRef.current = missionHistory;
+  }, [missionHistory]);
+  const autoRolledOtherStuffSigRef = useRef<string>('');
 
   const showToast = useCallback((msg: string) => {
     setFeedbackMessage(msg);
@@ -3100,9 +3120,14 @@ function MizanWorkspace() {
     priority: OtherStuffPriority;
     dateKey: string;
     subject?: string;
+    isRoutine?: boolean;
   }) => {
     const now = getEventTimestampMs();
     const id = `oth_${now}_${getRandomIdSuffix()}`;
+    const isRoutine =
+      typeof payload.isRoutine === 'boolean'
+        ? payload.isRoutine
+        : isSectionDefaultDailyRoutine(payload.subject, missionTemplatesRef.current);
     const clean = sanitizeOtherStuffItem(
       {
         id,
@@ -3111,6 +3136,7 @@ function MizanWorkspace() {
         priority: payload.priority,
         dateKey: payload.dateKey,
         subject: payload.subject,
+        isRoutine,
         completed: false,
         createdAtMs: now,
         updatedAtMs: now,
@@ -3121,6 +3147,7 @@ function MizanWorkspace() {
     if (!clean) return;
 
     const nextList = [clean, ...otherStuff].slice(0, LIMITS.MAX_OTHER_STUFF);
+    otherStuffRef.current = nextList;
     setOtherStuff(nextList);
     saveLocalOtherStuff(nextList);
     recordMissionHistorySnapshot(nextList, clean.dateKey);
@@ -3144,6 +3171,7 @@ function MizanWorkspace() {
       updatedAtMs: Math.max(existing.createdAtMs, getEventTimestampMs()),
     };
     const nextList = otherStuff.map((item) => (item.id === id ? updated : item));
+    otherStuffRef.current = nextList;
     setOtherStuff(nextList);
     saveLocalOtherStuff(nextList);
     recordMissionHistorySnapshot(nextList, updated.dateKey);
@@ -3160,7 +3188,13 @@ function MizanWorkspace() {
 
   const handleUpdateOtherStuff = async (
     id: string,
-    patch: { title: string; description?: string; priority: OtherStuffPriority; subject?: string }
+    patch: {
+      title: string;
+      description?: string;
+      priority: OtherStuffPriority;
+      subject?: string;
+      isRoutine?: boolean;
+    }
   ) => {
     const existing = otherStuff.find((item) => item.id === id);
     if (!existing) return;
@@ -3171,15 +3205,18 @@ function MizanWorkspace() {
         description: patch.description,
         priority: patch.priority,
         subject: patch.subject !== undefined ? patch.subject : existing.subject,
-        updatedAtMs: Math.max(existing.createdAtMs, Date.now()),
+        isRoutine: patch.isRoutine !== undefined ? patch.isRoutine : existing.isRoutine,
+        updatedAtMs: Math.max(existing.createdAtMs, getEventTimestampMs()),
       },
       existing.id,
       dailyState.dateKey
     );
     if (!clean) return;
     const nextList = otherStuff.map((item) => (item.id === id ? clean : item));
+    otherStuffRef.current = nextList;
     setOtherStuff(nextList);
     saveLocalOtherStuff(nextList);
+    recordMissionHistorySnapshot(nextList, clean.dateKey);
 
     if (canCloudSync && user) {
       try {
@@ -3194,6 +3231,7 @@ function MizanWorkspace() {
   const handleDeleteOtherStuff = async (id: string) => {
     const target = otherStuff.find((item) => item.id === id);
     const nextList = otherStuff.filter((item) => item.id !== id);
+    otherStuffRef.current = nextList;
     setOtherStuff(nextList);
     saveLocalOtherStuff(nextList);
     recordMissionHistorySnapshot(nextList, target?.dateKey ?? dailyState.dateKey);
@@ -3667,15 +3705,192 @@ function MizanWorkspace() {
     showToast,
   ]);
 
+  const commitMissionHistoryEntry = useCallback(
+    (entry: DailyMissionHistoryEntry) => {
+      const next = sanitizeDailyMissionHistory([
+        ...missionHistoryRef.current.filter((e) => e.dateKey !== entry.dateKey),
+        entry,
+      ]);
+      missionHistoryRef.current = next;
+      setMissionHistory(next);
+      saveLocalMissionHistory(next);
+      syncUserPreferences({ missionHistory: next });
+    },
+    [setMissionHistory, syncUserPreferences]
+  );
+
   const recordMissionHistorySnapshot = (nextItems: OtherStuffItem[], dateKey: string) => {
     const stats = computeDailyMissionsStats(nextItems, dateKey);
-    const next = sanitizeDailyMissionHistory([
-      ...missionHistory.filter((e) => e.dateKey !== dateKey),
-      { dateKey, done: stats.done, total: stats.total, pct: stats.pct },
-    ]);
-    setMissionHistory(next);
-    saveLocalMissionHistory(next);
-    syncUserPreferences({ missionHistory: next });
+    commitMissionHistoryEntry({
+      dateKey,
+      done: stats.done,
+      total: stats.total,
+      pct: stats.pct,
+    });
+  };
+
+  const runOtherStuffRollover = useCallback(
+    async (
+      previousDateKey: string,
+      nextDateKey: string,
+      clearDoneTodos = true
+    ): Promise<{ resetCount: number; clearedCount: number }> => {
+      const result = rolloverOtherStuffForNewDay(
+        otherStuffRef.current,
+        previousDateKey,
+        nextDateKey,
+        {
+          routineTemplates: missionTemplatesRef.current,
+          nowMs: getEventTimestampMs(),
+          clearCompletedTodos: clearDoneTodos,
+        }
+      );
+
+      if (result.historyEntryToRecord) {
+        commitMissionHistoryEntry(result.historyEntryToRecord);
+      }
+
+      if (!result.changed) {
+        return { resetCount: 0, clearedCount: 0 };
+      }
+
+      otherStuffRef.current = result.nextItems;
+      setOtherStuff(result.nextItems);
+      saveLocalOtherStuff(result.nextItems);
+
+      if (canCloudSync && user) {
+        try {
+          await syncOtherStuffChangesToCloud(
+            user.uid,
+            result.resetRoutineItems,
+            result.clearedCompletedTodos.map((i) => i.id)
+          );
+          clearLocalOtherStuffCopy();
+        } catch (err) {
+          setSyncError(formatCloudErrorMessage(err));
+        }
+      }
+
+      return {
+        resetCount: result.resetRoutineItems.length,
+        clearedCount: result.clearedCompletedTodos.length,
+      };
+    },
+    [canCloudSync, user, commitMissionHistoryEntry, setOtherStuff, setSyncError]
+  );
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const staleItems = otherStuff.filter((item) => {
+      if (!LIMITS.DATE_KEY_REGEX.test(item.dateKey) || item.dateKey >= dailyState.dateKey) {
+        return false;
+      }
+      if (isOtherStuffDailyRoutine(item, missionTemplates)) return true;
+      return item.completed;
+    });
+    if (staleItems.length === 0) return;
+
+    const signature = `${dailyState.dateKey}::${staleItems.map((i) => `${i.id}:${i.dateKey}`).join(',')}`;
+    if (autoRolledOtherStuffSigRef.current === signature) return;
+    autoRolledOtherStuffSigRef.current = signature;
+
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      void runOtherStuffRollover(dailyState.dateKey, dailyState.dateKey);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, otherStuff, dailyState.dateKey, missionTemplates, runOtherStuffRollover]);
+
+  const handleResetOtherStuffRoutines = async (
+    targetDateKey?: string,
+    sectionName?: string
+  ) => {
+    const resolvedDateKey =
+      targetDateKey && LIMITS.DATE_KEY_REGEX.test(targetDateKey)
+        ? targetDateKey
+        : dailyState.dateKey;
+
+    // Record existing progress for dates being reset before unchecking them.
+    const currentItems = otherStuffRef.current;
+    const dateKeysToArchive = new Set<string>();
+    for (const item of currentItems) {
+      if (
+        (!sectionName && isOtherStuffDailyRoutine(item, missionTemplatesRef.current)) ||
+        (sectionName && ((item.subject ?? '').trim() || 'General To-Do') === sectionName)
+      ) {
+        if (item.completed) dateKeysToArchive.add(item.dateKey);
+      }
+    }
+    for (const dk of dateKeysToArchive) {
+      recordMissionHistorySnapshot(currentItems, dk);
+    }
+
+    const { nextItems, updatedItems } = resetDailyRoutinesForDate(currentItems, resolvedDateKey, {
+      sectionName,
+      routineTemplates: missionTemplatesRef.current,
+      nowMs: getEventTimestampMs(),
+    });
+
+    if (updatedItems.length === 0) {
+      showToast(
+        sectionName
+          ? `"${sectionName}" steps are already reset.`
+          : 'Daily routines are already reset for today.'
+      );
+      return;
+    }
+
+    otherStuffRef.current = nextItems;
+    setOtherStuff(nextItems);
+    saveLocalOtherStuff(nextItems);
+
+    if (canCloudSync && user) {
+      try {
+        await syncOtherStuffChangesToCloud(user.uid, updatedItems, []);
+        clearLocalOtherStuffCopy();
+      } catch (err) {
+        setSyncError(formatCloudErrorMessage(err));
+      }
+    }
+
+    showToast(
+      sectionName
+        ? `Reset ${updatedItems.length} ${updatedItems.length === 1 ? 'step' : 'steps'} in "${sectionName}".`
+        : `Reset ${updatedItems.length} daily ${updatedItems.length === 1 ? 'routine' : 'routines'} for today.`
+    );
+  };
+
+  const handleClearCompletedOtherStuffTodos = async () => {
+    const { nextItems, deletedItems } = clearCompletedOneOffTodos(
+      otherStuffRef.current,
+      missionTemplatesRef.current
+    );
+    if (deletedItems.length === 0) return;
+
+    otherStuffRef.current = nextItems;
+    setOtherStuff(nextItems);
+    saveLocalOtherStuff(nextItems);
+    recordMissionHistorySnapshot(nextItems, dailyState.dateKey);
+
+    if (canCloudSync && user) {
+      try {
+        await syncOtherStuffChangesToCloud(
+          user.uid,
+          [],
+          deletedItems.map((i) => i.id)
+        );
+        clearLocalOtherStuffCopy();
+      } catch (err) {
+        setSyncError(formatCloudErrorMessage(err));
+      }
+    }
+
+    showToast(
+      `Cleared ${deletedItems.length} completed ${deletedItems.length === 1 ? 'to-do' : 'to-dos'}.`
+    );
   };
 
   const handleSaveMissionRoutine = (payload: {
@@ -3691,6 +3906,7 @@ function MizanWorkspace() {
       updatedAtMs: now,
     };
     const next = [...missionTemplates, created];
+    missionTemplatesRef.current = next;
     setMissionTemplates(next);
     saveLocalMissionTemplates(next);
     syncUserPreferences({ missionTemplates: next });
@@ -3704,6 +3920,7 @@ function MizanWorkspace() {
         .map((i) => i.title.trim().toLowerCase())
     );
     let added = 0;
+    const addedItems: OtherStuffItem[] = [];
     const nextItems = [...otherStuff];
     for (const step of template.steps) {
       const key = step.title.trim().toLowerCase();
@@ -3715,6 +3932,7 @@ function MizanWorkspace() {
         title: step.title,
         description: step.description,
         subject: template.name.trim().slice(0, 48),
+        isRoutine: true,
         completed: false,
         priority: step.priority,
         dateKey: dailyState.dateKey,
@@ -3722,28 +3940,34 @@ function MizanWorkspace() {
         updatedAtMs: now,
       };
       nextItems.push(item);
+      addedItems.push(item);
       added += 1;
-      if (canCloudSync && user) {
-        try {
-          await saveOtherStuffToCloud(user.uid, item, false);
-        } catch (err) {
-          setSyncError(formatCloudErrorMessage(err));
-        }
-      }
     }
     if (added === 0) {
-      showToast(`"${template.name}" missions are already in today’s list.`);
+      showToast(`"${template.name}" steps are already in today’s list.`);
       return;
     }
     const clean = sanitizeOtherStuffList(nextItems, dailyState.dateKey);
+    otherStuffRef.current = clean;
     setOtherStuff(clean);
     saveLocalOtherStuff(clean);
     recordMissionHistorySnapshot(clean, dailyState.dateKey);
-    showToast(`Added ${added} ${added === 1 ? 'mission' : 'missions'} from "${template.name}".`);
+
+    if (canCloudSync && user) {
+      try {
+        await Promise.all(addedItems.map((item) => saveOtherStuffToCloud(user.uid, item, false)));
+        clearLocalOtherStuffCopy();
+      } catch (err) {
+        setSyncError(formatCloudErrorMessage(err));
+      }
+    }
+
+    showToast(`Added ${added} daily routine ${added === 1 ? 'step' : 'steps'} from "${template.name}".`);
   };
 
   const handleDeleteMissionRoutine = (templateId: string) => {
     const next = missionTemplates.filter((t) => t.id !== templateId);
+    missionTemplatesRef.current = next;
     setMissionTemplates(next);
     saveLocalMissionTemplates(next);
     syncUserPreferences({ missionTemplates: next });
@@ -4207,17 +4431,24 @@ function MizanWorkspace() {
       }
     }
 
-    const carriedQuestions = await runQuestionMissionsRollover(nextDayState.dateKey);
+    const [carriedQuestions, otherStuffRollover] = await Promise.all([
+      runQuestionMissionsRollover(nextDayState.dateKey),
+      runOtherStuffRollover(dailyState.dateKey, nextDayState.dateKey),
+    ]);
     const carriedSuffix =
       carriedQuestions > 0
         ? ` ${carriedQuestions} unfinished question ${carriedQuestions === 1 ? 'mission' : 'missions'} stayed on your list.`
+        : '';
+    const routineSuffix =
+      otherStuffRollover.resetCount > 0
+        ? ` Reset ${otherStuffRollover.resetCount} daily ${otherStuffRollover.resetCount === 1 ? 'routine' : 'routines'}.`
         : '';
 
     setNewDayOpen(false);
     showToast(
       cloudArchived
-        ? `Saved "${archivedRecord.dayLabel}" (${archivedRecord.overallScore}%). Now on ${nextDayState.dayLabel}.${carriedSuffix}`
-        : `Saved "${archivedRecord.dayLabel}" locally (cloud sync blocked). Now on ${nextDayState.dayLabel}.${carriedSuffix}`
+        ? `Saved "${archivedRecord.dayLabel}" (${archivedRecord.overallScore}%). Now on ${nextDayState.dayLabel}.${carriedSuffix}${routineSuffix}`
+        : `Saved "${archivedRecord.dayLabel}" locally (cloud sync blocked). Now on ${nextDayState.dayLabel}.${carriedSuffix}${routineSuffix}`
     );
   };
 
@@ -4244,7 +4475,10 @@ function MizanWorkspace() {
       }
     }
 
-    await runQuestionMissionsRollover(nextDayState.dateKey);
+    await Promise.all([
+      runQuestionMissionsRollover(nextDayState.dateKey),
+      runOtherStuffRollover(dailyState.dateKey, nextDayState.dateKey),
+    ]);
 
     setNewDayOpen(false);
     showToast(`Dropped old day and jumped to Today (${nextDayState.dayLabel}).`);
@@ -4923,6 +5157,7 @@ function MizanWorkspace() {
   return (
     <div id="top" className="min-h-screen flex bg-[#F5F7FB] dark:bg-[#080D18] transition-colors">
       <DoctorDoomAmbientFX />
+      <IronManAmbientFX />
       <SidebarNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -5242,10 +5477,13 @@ function MizanWorkspace() {
                   <OtherStuffCard
                     items={otherStuff}
                     todayDateKey={dailyState.dateKey}
+                    realTodayKey={realTodayKey}
                     onAddItem={handleAddOtherStuff}
                     onToggleItem={handleToggleOtherStuff}
                     onUpdateItem={handleUpdateOtherStuff}
                     onDeleteItem={handleDeleteOtherStuff}
+                    onResetRoutines={handleResetOtherStuffRoutines}
+                    onClearCompletedTodos={handleClearCompletedOtherStuffTodos}
                     routineTemplates={missionTemplates}
                     onSaveRoutineTemplate={handleSaveMissionRoutine}
                     onApplyRoutineTemplate={handleApplyMissionRoutine}

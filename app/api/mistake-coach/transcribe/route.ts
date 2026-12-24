@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, extractBearerToken, getClientIp } from '@/lib/codex-server';
 import { verifyFirebaseIdToken } from '@/lib/firebase-auth-server';
 import {
+  extractInteractionText,
+  formatSafeUpstreamError,
+  isTimeoutError,
+} from '@/lib/gemini-interactions-utils';
+import {
   GEMINI_TRANSCRIBE_MODELS,
   getUpstreamStatus,
   isKeyAuthError,
@@ -12,6 +17,7 @@ import {
 } from '@/lib/gemini-key-pool';
 
 export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 const MAX_REQUEST_BYTES = 14 * 1024 * 1024; // ~10 MB audio binary after base64 encoding
 const MAX_AUDIO_BASE64_LEN = 13_500_000;
@@ -187,6 +193,8 @@ export async function POST(req: NextRequest) {
     const pooled = await runWithGeminiKeyPool({
       models: GEMINI_TRANSCRIBE_MODELS,
       apiVersion: 'v1beta',
+      timeoutMs: 30_000,
+      maxAttempts: 4,
       execute: async ({ ai, model }) =>
         ai.interactions.create({
           model,
@@ -198,7 +206,7 @@ export async function POST(req: NextRequest) {
         }),
     });
 
-    const transcript = (pooled.result.output_text ?? '').trim();
+    const transcript = extractInteractionText(pooled.result);
     return NextResponse.json(
       { text: transcript },
       { status: 200, headers: { 'Cache-Control': 'no-store' } }
@@ -206,6 +214,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const poolErr = err as GeminiPoolError;
     const status = getUpstreamStatus(err);
+    console.error('[mistake-coach-transcribe] request failed:', formatSafeUpstreamError(err));
     if (poolErr.noKeysConfigured) {
       return NextResponse.json(
         {
@@ -213,6 +222,12 @@ export async function POST(req: NextRequest) {
             'Voice dictation needs GEMINI_API_KEY in your Vercel Environment Variables (or hosting secrets).',
         },
         { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    if (poolErr.timedOut || isTimeoutError(err) || status === 504) {
+      return NextResponse.json(
+        { error: 'Voice clip took too long to transcribe. Tap Retry or try a shorter clip.' },
+        { status: 504, headers: { 'Cache-Control': 'no-store' } }
       );
     }
     if (poolErr.allQuotaExhausted || isQuotaError(err) || status === 429) {

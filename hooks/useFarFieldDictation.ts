@@ -2,6 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MistakeCoachLanguage } from '@/lib/daily-tracker';
+import {
+  applyFinalTranscript,
+  applyInterimTranscript,
+  applyUserEditToLiveDictation,
+  createLiveDictationState,
+  downsampleToPcm16,
+  flushOnStop,
+  freezeOnCancel,
+  uint8ToBase64,
+  type LiveDictationState,
+} from '@/lib/live-dictation-buffer';
 
 export type MicDistanceMode = 'normal' | 'far' | 'very_far';
 
@@ -39,16 +50,48 @@ export const MIC_DISTANCE_OPTIONS: readonly {
   },
 ] as const;
 
-export type DictationStatus = 'idle' | 'recording' | 'transcribing';
+export type DictationStatus = 'idle' | 'connecting' | 'recording' | 'transcribing';
+export type DictationTransportMode = 'live' | 'clip';
+
+export interface LiveDraftSnapshot {
+  text: string;
+  selectionStart?: number;
+  selectionEnd?: number;
+}
 
 interface UseFarFieldDictationParams {
   languageHint: MistakeCoachLanguage;
   distanceMode: MicDistanceMode;
   getAuthToken: () => Promise<string | null>;
   onTranscript: (text: string) => void;
+  getInitialDraft?: () => LiveDraftSnapshot;
+  getSelection?: () => { start: number; end: number } | undefined;
+  onLiveDraftChange?: (nextDraft: string, selectionStart?: number, selectionEnd?: number) => void;
+  onLiveComplete?: (finalDraft: string, startedFromEmpty: boolean) => void;
 }
 
-const MAX_RECORDING_SECONDS = 240; // 4 minutes max per clip
+interface LiveSessionHandle {
+  sendRealtimeInput: (params: {
+    audio?: { data: string; mimeType: string };
+    audioStreamEnd?: boolean;
+  }) => void;
+  close: () => void;
+}
+
+interface LiveTokenResponse {
+  token?: string;
+  model?: string;
+  apiVersion?: string;
+  languageCodes?: string[];
+  error?: string;
+}
+
+const MAX_RECORDING_SECONDS = 240; // 4 minutes max per session
+const LIVE_TOKEN_TIMEOUT_MS = 8_000;
+const LIVE_CONNECT_TIMEOUT_MS = 10_000;
+const LIVE_STOP_FLUSH_MS = 650;
+const LIVE_PCM_SAMPLE_RATE = 16_000;
+const SCRIPT_PROCESSOR_BUFFER = 4096;
 
 function pickSupportedRecorderMime(): string | undefined {
   if (typeof MediaRecorder === 'undefined') return undefined;
@@ -89,29 +132,75 @@ function getLowSpeechHint(languageHint: MistakeCoachLanguage): string {
   return 'No clear speech was heard. Try switching Mic Range to "Very Far" or speaking a bit louder.';
 }
 
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const id = window.setTimeout(() => reject(new Error(message)), timeoutMs);
+    promise.then(
+      (value) => {
+        window.clearTimeout(id);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(id);
+        reject(err);
+      }
+    );
+  });
+}
+
 export function useFarFieldDictation({
   languageHint,
   distanceMode,
   getAuthToken,
   onTranscript,
+  getInitialDraft,
+  getSelection,
+  onLiveDraftChange,
+  onLiveComplete,
 }: UseFarFieldDictationParams) {
   const [status, setStatus] = useState<DictationStatus>('idle');
+  const [mode, setMode] = useState<DictationTransportMode>('live');
   const [levelPct, setLevelPct] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
 
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioOutputNodeRef = useRef<AudioNode | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const silentGainRef = useRef<GainNode | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const rafRef = useRef<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const sessionSeqRef = useRef(0);
   const cancelFlagRef = useRef(false);
+  const stoppingLiveRef = useRef(false);
   const activeMimeRef = useRef<string>('audio/webm');
   const lastFailedClipRef = useRef<{ blob: Blob; mime: string } | null>(null);
+  const sessionStartedAtRef = useRef(0);
+
+  // Live streaming refs (always read via ref inside audio/WS callbacks)
+  const liveSessionRef = useRef<LiveSessionHandle | null>(null);
+  const liveActiveRef = useRef(false);
+  const liveStateRef = useRef<LiveDictationState | null>(null);
+  const liveReceivedTextRef = useRef(false);
+  const liveUserEditedRef = useRef(false);
+  const liveStartedFromEmptyRef = useRef(true);
+  const liveStopFlushResolveRef = useRef<(() => void) | null>(null);
+  const liveStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tokenAbortRef = useRef<AbortController | null>(null);
+  const modeRef = useRef<DictationTransportMode>('live');
+  const statusRef = useRef<DictationStatus>('idle');
+
   const onTranscriptRef = useRef(onTranscript);
   const getAuthTokenRef = useRef(getAuthToken);
+  const getInitialDraftRef = useRef(getInitialDraft);
+  const getSelectionRef = useRef(getSelection);
+  const onLiveDraftChangeRef = useRef(onLiveDraftChange);
+  const onLiveCompleteRef = useRef(onLiveComplete);
   const languageHintRef = useRef(languageHint);
   const distanceModeRef = useRef(distanceMode);
 
@@ -124,6 +213,22 @@ export function useFarFieldDictation({
   }, [getAuthToken]);
 
   useEffect(() => {
+    getInitialDraftRef.current = getInitialDraft;
+  }, [getInitialDraft]);
+
+  useEffect(() => {
+    getSelectionRef.current = getSelection;
+  }, [getSelection]);
+
+  useEffect(() => {
+    onLiveDraftChangeRef.current = onLiveDraftChange;
+  }, [onLiveDraftChange]);
+
+  useEffect(() => {
+    onLiveCompleteRef.current = onLiveComplete;
+  }, [onLiveComplete]);
+
+  useEffect(() => {
     languageHintRef.current = languageHint;
   }, [languageHint]);
 
@@ -131,7 +236,65 @@ export function useFarFieldDictation({
     distanceModeRef.current = distanceMode;
   }, [distanceMode]);
 
+  const setTrackedStatus = useCallback((next: DictationStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
+
+  const setTrackedMode = useCallback((next: DictationTransportMode) => {
+    modeRef.current = next;
+    setMode(next);
+  }, []);
+
+  const clearStopFlushWait = useCallback(() => {
+    if (liveStopTimerRef.current !== null) {
+      clearTimeout(liveStopTimerRef.current);
+      liveStopTimerRef.current = null;
+    }
+    const resolve = liveStopFlushResolveRef.current;
+    liveStopFlushResolveRef.current = null;
+    if (resolve) resolve();
+  }, []);
+
+  const closeLiveSession = useCallback(() => {
+    liveActiveRef.current = false;
+    const session = liveSessionRef.current;
+    liveSessionRef.current = null;
+    if (session) {
+      try {
+        session.close();
+      } catch {
+        // Ignore close errors
+      }
+    }
+  }, []);
+
+  const disconnectProcessor = useCallback(() => {
+    if (processorRef.current) {
+      const proc = processorRef.current;
+      processorRef.current = null;
+      proc.onaudioprocess = null;
+      try {
+        proc.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }
+    if (silentGainRef.current) {
+      const gain = silentGainRef.current;
+      silentGainRef.current = null;
+      try {
+        gain.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }
+  }, []);
+
   const cleanupAudio = useCallback(() => {
+    disconnectProcessor();
+    audioOutputNodeRef.current = null;
+
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -158,226 +321,146 @@ export function useFarFieldDictation({
       });
     }
     setLevelPct(0);
-  }, []);
+  }, [disconnectProcessor]);
 
-  const transcribeClip = useCallback(async (blob: Blob, mime: string) => {
-    setErrorMessage(null);
-    setStatus('transcribing');
-    try {
-      const audioBase64 = await blobToBase64(blob);
-      const token = await getAuthTokenRef.current();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) headers.Authorization = `Bearer ${token}`;
+  const finishLiveSession = useCallback(
+    (reason: 'stop' | 'cancel' | 'drop' | 'goaway') => {
+      clearStopFlushWait();
+      stoppingLiveRef.current = false;
+      closeLiveSession();
 
-      const res = await fetch('/api/mistake-coach/transcribe', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          audioBase64,
-          mimeType: mime,
-          languageHint: languageHintRef.current,
-          farField: distanceModeRef.current !== 'normal',
-        }),
-      });
+      const currentState = liveStateRef.current;
+      const hadText = liveReceivedTextRef.current;
+      const hadEdit = liveUserEditedRef.current;
+      const startedEmpty = liveStartedFromEmptyRef.current;
+      const elapsed = sessionStartedAtRef.current
+        ? Math.floor((Date.now() - sessionStartedAtRef.current) / 1000)
+        : 0;
 
-      const data = (await res.json().catch(() => ({}))) as {
-        text?: string;
-        error?: string;
-      };
+      liveStateRef.current = null;
+      liveReceivedTextRef.current = false;
+      liveUserEditedRef.current = false;
 
-      if (!res.ok) {
-        lastFailedClipRef.current = { blob, mime };
-        setCanRetry(true);
+      cleanupAudio();
+      setElapsedSec(0);
+      setTrackedStatus('idle');
+
+      if (!currentState) return;
+
+      if (reason === 'cancel') {
+        const frozen = freezeOnCancel(currentState);
+        if (frozen.draft !== currentState.draft) {
+          onLiveDraftChangeRef.current?.(frozen.draft);
+        }
+        return;
+      }
+
+      const flushed = flushOnStop(currentState);
+      if (flushed.draft !== currentState.draft) {
+        onLiveDraftChangeRef.current?.(flushed.draft);
+      }
+
+      if (reason === 'drop') {
         setErrorMessage(
-          data.error || 'Could not turn your voice into text right now. Tap Retry to send it again.'
+          hadText
+            ? 'Live voice paused — everything written so far is kept in the box. Tap Talk to continue.'
+            : 'Live voice connection ended unexpectedly. Tap Talk to try again.'
         );
         return;
       }
 
-      const transcript = (data.text ?? '').trim();
-      lastFailedClipRef.current = null;
-      setCanRetry(false);
-      if (!transcript) {
+      if (reason === 'goaway') {
+        setFallbackNotice('Live session wrapped up cleanly — tap Talk to keep dictating.');
+        return;
+      }
+
+      if (!hadText && !hadEdit && elapsed >= 1) {
         setErrorMessage(getLowSpeechHint(languageHintRef.current));
-      } else {
-        onTranscriptRef.current(transcript);
+        return;
       }
-    } catch {
-      lastFailedClipRef.current = { blob, mime };
-      setCanRetry(true);
-      setErrorMessage('Could not connect for voice dictation. Tap Retry to send your clip again.');
-    } finally {
-      setStatus('idle');
-    }
-  }, []);
 
-  useEffect(() => {
-    return () => {
-      cancelFlagRef.current = true;
-      lastFailedClipRef.current = null;
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-        try {
-          recorderRef.current.stop();
-        } catch {
-          // Ignore stop errors on unmount
-        }
+      if (flushed.draft.trim()) {
+        onLiveCompleteRef.current?.(flushed.draft, startedEmpty);
       }
-      cleanupAudio();
-    };
-  }, [cleanupAudio]);
+    },
+    [cleanupAudio, clearStopFlushWait, closeLiveSession, setTrackedStatus]
+  );
 
-  const stop = useCallback(() => {
-    if (recorderRef.current && recorderRef.current.state === 'recording') {
-      cancelFlagRef.current = false;
+  const transcribeClip = useCallback(
+    async (blob: Blob, mime: string) => {
+      setErrorMessage(null);
+      setTrackedStatus('transcribing');
       try {
-        recorderRef.current.stop();
+        const audioBase64 = await blobToBase64(blob);
+        const token = await getAuthTokenRef.current();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+
+        const res = await fetch('/api/mistake-coach/transcribe', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            audioBase64,
+            mimeType: mime,
+            languageHint: languageHintRef.current,
+            farField: distanceModeRef.current !== 'normal',
+          }),
+        });
+
+        const data = (await res.json().catch(() => ({}))) as {
+          text?: string;
+          error?: string;
+        };
+
+        if (!res.ok) {
+          lastFailedClipRef.current = { blob, mime };
+          setCanRetry(true);
+          setErrorMessage(
+            data.error ||
+              'Could not turn your voice into text right now. Tap Retry to send it again.'
+          );
+          return;
+        }
+
+        const transcript = (data.text ?? '').trim();
+        lastFailedClipRef.current = null;
+        setCanRetry(false);
+        if (!transcript) {
+          setErrorMessage(getLowSpeechHint(languageHintRef.current));
+        } else {
+          onTranscriptRef.current(transcript);
+        }
       } catch {
+        lastFailedClipRef.current = { blob, mime };
+        setCanRetry(true);
+        setErrorMessage(
+          'Could not connect for voice dictation. Tap Retry to send your clip again.'
+        );
+      } finally {
+        setTrackedStatus('idle');
+      }
+    },
+    [setTrackedStatus]
+  );
+
+  const startClipRecorder = useCallback(
+    (recordStream: MediaStream, seq: number, fallbackReason?: string) => {
+      if (seq !== sessionSeqRef.current || cancelFlagRef.current) {
         cleanupAudio();
-        setStatus('idle');
+        setTrackedStatus('idle');
+        return;
       }
-    }
-  }, [cleanupAudio]);
 
-  const cancel = useCallback(() => {
-    cancelFlagRef.current = true;
-    lastFailedClipRef.current = null;
-    setCanRetry(false);
-    if (recorderRef.current && recorderRef.current.state === 'recording') {
-      try {
-        recorderRef.current.stop();
-      } catch {
-        // Ignore stop errors
+      if (typeof MediaRecorder === 'undefined') {
+        cleanupAudio();
+        setTrackedStatus('idle');
+        setErrorMessage('Voice dictation is not supported in this browser. Try Chrome or Edge.');
+        return;
       }
-    }
-    cleanupAudio();
-    setElapsedSec(0);
-    setStatus('idle');
-  }, [cleanupAudio]);
 
-  const retry = useCallback(async () => {
-    if (status !== 'idle') return;
-    const saved = lastFailedClipRef.current;
-    if (!saved) return;
-    await transcribeClip(saved.blob, saved.mime);
-  }, [status, transcribeClip]);
-
-  const start = useCallback(async () => {
-    setErrorMessage(null);
-    lastFailedClipRef.current = null;
-    setCanRetry(false);
-    if (status !== 'idle') return;
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
-      typeof MediaRecorder === 'undefined'
-    ) {
-      setErrorMessage('Voice dictation is not supported in this browser. Try Chrome or Edge.');
-      return;
-    }
-
-    const spec =
-      MIC_DISTANCE_OPTIONS.find((opt) => opt.id === distanceModeRef.current) ??
-      MIC_DISTANCE_OPTIONS[1];
-
-    try {
-      const rawStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: spec.noiseSuppression,
-          autoGainControl: true,
-        },
-      });
-      mediaStreamRef.current = rawStream;
-
-      // Route mic through Web Audio API filter + compressor + limiter so quiet voices stay clear
-      // without clipping against fan or AC noise.
-      let recordStream: MediaStream = rawStream;
-      const AudioCtxCtor =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-
-      if (AudioCtxCtor) {
-        try {
-          const ctx = new AudioCtxCtor();
-          audioCtxRef.current = ctx;
-          if (ctx.state === 'suspended') {
-            await ctx.resume().catch(() => {});
-          }
-
-          const source = ctx.createMediaStreamSource(rawStream);
-
-          // Stronger low-cut removes fan / AC hum before amplification.
-          const highPass = ctx.createBiquadFilter();
-          highPass.type = 'highpass';
-          highPass.frequency.value = spec.id === 'very_far' ? 115 : spec.id === 'far' ? 95 : 80;
-          highPass.Q.value = 0.7;
-
-          // Subtle vocal clarity presence boost for far-field speech.
-          const presence = ctx.createBiquadFilter();
-          presence.type = 'peaking';
-          presence.frequency.value = 2500;
-          presence.gain.value = spec.id === 'normal' ? 0 : spec.id === 'far' ? 2.5 : 4;
-          presence.Q.value = 1.0;
-
-          const gainNode = ctx.createGain();
-          gainNode.gain.value = spec.gain;
-
-          // Smooth compressor lifts distant syllables cleanly without pumping background noise.
-          const compressor = ctx.createDynamicsCompressor();
-          compressor.threshold.value = spec.id === 'very_far' ? -34 : spec.id === 'far' ? -28 : -22;
-          compressor.knee.value = 28;
-          compressor.ratio.value = spec.id === 'very_far' ? 8 : spec.id === 'far' ? 6 : 4;
-          compressor.attack.value = 0.005;
-          compressor.release.value = 0.2;
-
-          const makeupGain = ctx.createGain();
-          makeupGain.gain.value = spec.makeupGain;
-
-          // Soft safety ceiling limiter prevents distortion spikes from loud nearby sounds.
-          const limiter = ctx.createDynamicsCompressor();
-          limiter.threshold.value = -2;
-          limiter.knee.value = 0;
-          limiter.ratio.value = 20;
-          limiter.attack.value = 0.002;
-          limiter.release.value = 0.06;
-
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 512;
-          const timeData = new Uint8Array(analyser.fftSize);
-
-          const destination = ctx.createMediaStreamDestination();
-
-          source.connect(highPass);
-          highPass.connect(presence);
-          presence.connect(gainNode);
-          gainNode.connect(compressor);
-          compressor.connect(makeupGain);
-          makeupGain.connect(limiter);
-          limiter.connect(analyser);
-          limiter.connect(destination);
-
-          recordStream = destination.stream;
-
-          const updateLevel = () => {
-            if (!audioCtxRef.current) return;
-            analyser.getByteTimeDomainData(timeData);
-            let sumSq = 0;
-            for (let i = 0; i < timeData.length; i++) {
-              const v = (timeData[i] - 128) / 128;
-              sumSq += v * v;
-            }
-            const rms = Math.sqrt(sumSq / timeData.length);
-            const pct = Math.min(100, Math.round(rms * 280));
-            setLevelPct(pct);
-            rafRef.current = requestAnimationFrame(updateLevel);
-          };
-          rafRef.current = requestAnimationFrame(updateLevel);
-        } catch {
-          // Fall back gracefully to raw microphone stream if Web Audio pipeline fails
-          recordStream = rawStream;
-        }
+      setTrackedMode('clip');
+      if (fallbackReason) {
+        setFallbackNotice(fallbackReason);
       }
 
       const preferredMime = pickSupportedRecorderMime();
@@ -406,7 +489,7 @@ export function useFarFieldDictation({
         setElapsedSec(0);
 
         if (wasCancelled || blob.size < 256) {
-          setStatus('idle');
+          setTrackedStatus('idle');
           return;
         }
 
@@ -414,47 +497,635 @@ export function useFarFieldDictation({
       };
 
       recorder.start(250);
+      sessionStartedAtRef.current = Date.now();
       setElapsedSec(0);
-      setStatus('recording');
+      setTrackedStatus('recording');
 
-      const startedAt = Date.now();
+      if (timerRef.current !== null) clearInterval(timerRef.current);
       timerRef.current = setInterval(() => {
-        const secs = Math.floor((Date.now() - startedAt) / 1000);
+        const secs = Math.floor((Date.now() - sessionStartedAtRef.current) / 1000);
         setElapsedSec(secs);
-        if (secs >= MAX_RECORDING_SECONDS) {
-          stop();
+        if (secs >= MAX_RECORDING_SECONDS && recorderRef.current?.state === 'recording') {
+          try {
+            recorderRef.current.stop();
+          } catch {
+            cleanupAudio();
+            setTrackedStatus('idle');
+          }
         }
       }, 500);
-    } catch (err) {
+    },
+    [cleanupAudio, setTrackedMode, setTrackedStatus, transcribeClip]
+  );
+
+  useEffect(() => {
+    return () => {
+      sessionSeqRef.current += 1;
+      cancelFlagRef.current = true;
+      tokenAbortRef.current?.abort();
+      clearStopFlushWait();
+      closeLiveSession();
+      liveStateRef.current = null;
+      lastFailedClipRef.current = null;
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // Ignore stop errors on unmount
+        }
+      }
       cleanupAudio();
-      setStatus('idle');
+    };
+  }, [cleanupAudio, clearStopFlushWait, closeLiveSession]);
+
+  /**
+   * Must be called from the textarea's onChange on every user edit while live
+   * dictation is active. Guarantees edits and deletions ALWAYS win.
+   */
+  const notifyUserEdit = useCallback(
+    (nextDraft: string, selectionStart?: number, selectionEnd?: number) => {
+      const state = liveStateRef.current;
+      if (!state) return;
+      if (nextDraft === state.draft) return;
+      liveUserEditedRef.current = true;
+      liveStateRef.current = applyUserEditToLiveDictation(
+        state,
+        nextDraft,
+        selectionStart,
+        selectionEnd
+      );
+    },
+    []
+  );
+
+  const stop = useCallback(() => {
+    if (statusRef.current === 'connecting') {
+      sessionSeqRef.current += 1;
+      cancelFlagRef.current = true;
+      tokenAbortRef.current?.abort();
+      closeLiveSession();
+      liveStateRef.current = null;
+      cleanupAudio();
+      setElapsedSec(0);
+      setTrackedStatus('idle');
+      return;
+    }
+
+    if (modeRef.current === 'live' && liveActiveRef.current) {
+      if (stoppingLiveRef.current) return;
+      stoppingLiveRef.current = true;
+      cancelFlagRef.current = false;
+
+      // Stop streaming new mic frames while keeping the socket briefly open for final flush.
+      disconnectProcessor();
+      const session = liveSessionRef.current;
+      try {
+        session?.sendRealtimeInput({ audioStreamEnd: true });
+      } catch {
+        // Ignore flush signal errors
+      }
+
+      const waitForFlush = new Promise<void>((resolve) => {
+        liveStopFlushResolveRef.current = resolve;
+        liveStopTimerRef.current = setTimeout(() => {
+          liveStopTimerRef.current = null;
+          if (liveStopFlushResolveRef.current === resolve) {
+            liveStopFlushResolveRef.current = null;
+            resolve();
+          }
+        }, LIVE_STOP_FLUSH_MS);
+      });
+
+      void waitForFlush.then(() => {
+        if (liveSessionRef.current === session || liveStateRef.current) {
+          finishLiveSession('stop');
+        }
+      });
+      return;
+    }
+
+    if (recorderRef.current && recorderRef.current.state === 'recording') {
+      cancelFlagRef.current = false;
+      try {
+        recorderRef.current.stop();
+      } catch {
+        cleanupAudio();
+        setTrackedStatus('idle');
+      }
+    }
+  }, [cleanupAudio, closeLiveSession, disconnectProcessor, finishLiveSession, setTrackedStatus]);
+
+  const cancel = useCallback(() => {
+    sessionSeqRef.current += 1;
+    cancelFlagRef.current = true;
+    tokenAbortRef.current?.abort();
+    lastFailedClipRef.current = null;
+    setCanRetry(false);
+    setFallbackNotice(null);
+
+    if (modeRef.current === 'live' && (liveSessionRef.current || liveStateRef.current)) {
+      finishLiveSession('cancel');
+      return;
+    }
+
+    if (recorderRef.current && recorderRef.current.state === 'recording') {
+      try {
+        recorderRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+    }
+    cleanupAudio();
+    setElapsedSec(0);
+    setTrackedStatus('idle');
+  }, [cleanupAudio, finishLiveSession, setTrackedStatus]);
+
+  const retry = useCallback(async () => {
+    if (statusRef.current !== 'idle') return;
+    const saved = lastFailedClipRef.current;
+    if (!saved) return;
+    await transcribeClip(saved.blob, saved.mime);
+  }, [transcribeClip]);
+
+  const start = useCallback(async () => {
+    if (statusRef.current !== 'idle') return;
+    setErrorMessage(null);
+    setFallbackNotice(null);
+    lastFailedClipRef.current = null;
+    setCanRetry(false);
+    cancelFlagRef.current = false;
+    stoppingLiveRef.current = false;
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function'
+    ) {
+      setErrorMessage('Voice dictation is not supported in this browser. Try Chrome or Edge.');
+      return;
+    }
+
+    const seq = ++sessionSeqRef.current;
+    const spec =
+      MIC_DISTANCE_OPTIONS.find((opt) => opt.id === distanceModeRef.current) ??
+      MIC_DISTANCE_OPTIONS[1];
+
+    setTrackedStatus('connecting');
+    setTrackedMode('live');
+
+    let rawStream: MediaStream;
+    try {
+      rawStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: spec.noiseSuppression,
+          autoGainControl: true,
+        },
+      });
+    } catch (err) {
+      if (seq !== sessionSeqRef.current) return;
+      cleanupAudio();
+      setTrackedStatus('idle');
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        setErrorMessage('Microphone permission is blocked. Allow mic access in your browser and try again.');
+        setErrorMessage(
+          'Microphone permission is blocked. Allow mic access in your browser and try again.'
+        );
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
         setErrorMessage('No microphone was found on this device.');
       } else {
         setErrorMessage('Could not start the microphone. Please check your device settings.');
       }
+      return;
     }
-  }, [cleanupAudio, status, stop, transcribeClip]);
+
+    if (seq !== sessionSeqRef.current || cancelFlagRef.current) {
+      rawStream.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // Ignore stop errors
+        }
+      });
+      return;
+    }
+
+    mediaStreamRef.current = rawStream;
+
+    // Route mic through far-field Web Audio pipeline (high-pass + vocal presence + compressor + limiter)
+    // so both Live streaming and clip fallback share clean, anti-clipping audio.
+    let recordStream: MediaStream = rawStream;
+    let audioCtx: AudioContext | null = null;
+    let tapNode: AudioNode | null = null;
+    const AudioCtxCtor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+
+    if (AudioCtxCtor) {
+      try {
+        const ctx = new AudioCtxCtor();
+        audioCtx = ctx;
+        audioCtxRef.current = ctx;
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+
+        const source = ctx.createMediaStreamSource(rawStream);
+
+        const highPass = ctx.createBiquadFilter();
+        highPass.type = 'highpass';
+        highPass.frequency.value = spec.id === 'very_far' ? 115 : spec.id === 'far' ? 95 : 80;
+        highPass.Q.value = 0.7;
+
+        const presence = ctx.createBiquadFilter();
+        presence.type = 'peaking';
+        presence.frequency.value = 2500;
+        presence.gain.value = spec.id === 'normal' ? 0 : spec.id === 'far' ? 2.5 : 4;
+        presence.Q.value = 1.0;
+
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = spec.gain;
+
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = spec.id === 'very_far' ? -34 : spec.id === 'far' ? -28 : -22;
+        compressor.knee.value = 28;
+        compressor.ratio.value = spec.id === 'very_far' ? 8 : spec.id === 'far' ? 6 : 4;
+        compressor.attack.value = 0.005;
+        compressor.release.value = 0.2;
+
+        const makeupGain = ctx.createGain();
+        makeupGain.gain.value = spec.makeupGain;
+
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -2;
+        limiter.knee.value = 0;
+        limiter.ratio.value = 20;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.06;
+
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        const timeData = new Uint8Array(analyser.fftSize);
+
+        const destination = ctx.createMediaStreamDestination();
+
+        source.connect(highPass);
+        highPass.connect(presence);
+        presence.connect(gainNode);
+        gainNode.connect(compressor);
+        compressor.connect(makeupGain);
+        makeupGain.connect(limiter);
+        limiter.connect(analyser);
+        limiter.connect(destination);
+
+        tapNode = limiter;
+        audioOutputNodeRef.current = limiter;
+        recordStream = destination.stream;
+
+        const updateLevel = () => {
+          if (!audioCtxRef.current) return;
+          analyser.getByteTimeDomainData(timeData);
+          let sumSq = 0;
+          for (let i = 0; i < timeData.length; i++) {
+            const v = (timeData[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / timeData.length);
+          const pct = Math.min(100, Math.round(rms * 280));
+          setLevelPct(pct);
+          rafRef.current = requestAnimationFrame(updateLevel);
+        };
+        rafRef.current = requestAnimationFrame(updateLevel);
+      } catch {
+        audioCtx = null;
+        tapNode = null;
+        recordStream = rawStream;
+      }
+    }
+
+    if (seq !== sessionSeqRef.current || cancelFlagRef.current) {
+      cleanupAudio();
+      setTrackedStatus('idle');
+      return;
+    }
+
+    // Attempt live streaming transcription via ephemeral token (Vercel-safe, no real key on client).
+    if (
+      !onLiveDraftChangeRef.current ||
+      audioCtx === null ||
+      tapNode === null ||
+      typeof audioCtx.createScriptProcessor !== 'function'
+    ) {
+      startClipRecorder(
+        recordStream,
+        seq,
+        'Using clip mode in this browser — tap Stop & Write when finished.'
+      );
+      return;
+    }
+
+    const liveAudioCtx = audioCtx;
+    const liveTapNode = tapNode;
+
+    try {
+      const tokenController = new AbortController();
+      tokenAbortRef.current = tokenController;
+      const tokenTimeout = window.setTimeout(() => tokenController.abort(), LIVE_TOKEN_TIMEOUT_MS);
+
+      let tokenData: LiveTokenResponse;
+      try {
+        const authToken = await getAuthTokenRef.current();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+        const res = await fetch('/api/mistake-coach/live-token', {
+          method: 'POST',
+          headers,
+          signal: tokenController.signal,
+          body: JSON.stringify({ languageHint: languageHintRef.current }),
+        });
+
+        tokenData = (await res.json().catch(() => ({}))) as LiveTokenResponse;
+        if (!res.ok || !tokenData.token) {
+          throw new Error(tokenData.error || `Live token HTTP ${res.status}`);
+        }
+      } finally {
+        window.clearTimeout(tokenTimeout);
+        if (tokenAbortRef.current === tokenController) tokenAbortRef.current = null;
+      }
+
+      if (seq !== sessionSeqRef.current || cancelFlagRef.current) {
+        cleanupAudio();
+        setTrackedStatus('idle');
+        return;
+      }
+
+      const { GoogleGenAI, Modality } = await import('@google/genai');
+      const liveAi = new GoogleGenAI({
+        apiKey: tokenData.token,
+        httpOptions: { apiVersion: tokenData.apiVersion || 'v1alpha' },
+      });
+
+      const model = tokenData.model || 'gemini-3.5-transcribe-live';
+      const languageCodes = Array.isArray(tokenData.languageCodes) ? tokenData.languageCodes : [];
+
+      let opened = false;
+      let connectAttemptFailed = false;
+      const connectPromise = liveAi.live.connect({
+        model,
+        config: {
+          responseModalities: [Modality.TEXT],
+          inputAudioTranscription: {
+            languageCodes,
+          },
+        },
+        callbacks: {
+          onopen: () => {
+            opened = true;
+          },
+          onmessage: (message) => {
+            if (seq !== sessionSeqRef.current || connectAttemptFailed) return;
+            if (message.goAway && liveActiveRef.current) {
+              finishLiveSession('goaway');
+              return;
+            }
+
+            const content = message.serverContent;
+            if (!content) return;
+
+            const current = liveStateRef.current;
+            if (!current) return;
+
+            const caret = getSelectionRef.current?.();
+            const interimText = content.interimInputTranscription?.text;
+            const inputTx = content.inputTranscription;
+
+            if (typeof interimText === 'string' && interimText.trim()) {
+              const prevDraft = current.draft;
+              const applied = applyInterimTranscript(
+                current,
+                interimText,
+                caret?.start,
+                caret?.end
+              );
+              liveStateRef.current = applied.state;
+              if (applied.state.draft !== prevDraft) {
+                liveReceivedTextRef.current = true;
+                onLiveDraftChangeRef.current?.(
+                  applied.state.draft,
+                  applied.selectionStart,
+                  applied.selectionEnd
+                );
+              }
+            }
+
+            if (inputTx && typeof inputTx.text === 'string') {
+              const latest = liveStateRef.current;
+              if (!latest) return;
+              const prevDraft = latest.draft;
+              const latestCaret = getSelectionRef.current?.();
+
+              if (inputTx.finished === false) {
+                const applied = applyInterimTranscript(
+                  latest,
+                  inputTx.text,
+                  latestCaret?.start,
+                  latestCaret?.end
+                );
+                liveStateRef.current = applied.state;
+                if (applied.state.draft !== prevDraft) {
+                  liveReceivedTextRef.current = true;
+                  onLiveDraftChangeRef.current?.(
+                    applied.state.draft,
+                    applied.selectionStart,
+                    applied.selectionEnd
+                  );
+                }
+              } else {
+                const applied = applyFinalTranscript(
+                  latest,
+                  inputTx.text,
+                  latestCaret?.start,
+                  latestCaret?.end
+                );
+                liveStateRef.current = applied.state;
+                if (applied.state.draft !== prevDraft) {
+                  liveReceivedTextRef.current = true;
+                  onLiveDraftChangeRef.current?.(
+                    applied.state.draft,
+                    applied.selectionStart,
+                    applied.selectionEnd
+                  );
+                }
+                if (stoppingLiveRef.current && liveStopFlushResolveRef.current) {
+                  clearStopFlushWait();
+                }
+              }
+            }
+          },
+          onerror: () => {
+            if (seq !== sessionSeqRef.current || connectAttemptFailed) return;
+            if (liveActiveRef.current && !stoppingLiveRef.current) {
+              finishLiveSession('drop');
+            }
+          },
+          onclose: () => {
+            if (seq !== sessionSeqRef.current || connectAttemptFailed) return;
+            if (stoppingLiveRef.current) {
+              clearStopFlushWait();
+              return;
+            }
+            if (liveActiveRef.current) {
+              finishLiveSession('drop');
+            }
+          },
+        },
+      });
+
+      connectPromise.then(
+        (lateSession) => {
+          if (connectAttemptFailed || seq !== sessionSeqRef.current || cancelFlagRef.current) {
+            try {
+              lateSession.close();
+            } catch {
+              // Ignore close errors
+            }
+          }
+        },
+        () => {
+          // Rejection handled by withTimeout below
+        }
+      );
+
+      let session;
+      try {
+        session = await withTimeout(
+          connectPromise,
+          LIVE_CONNECT_TIMEOUT_MS,
+          'Live voice connection timed out.'
+        );
+      } catch (connectErr) {
+        connectAttemptFailed = true;
+        throw connectErr;
+      }
+
+      if (seq !== sessionSeqRef.current || cancelFlagRef.current) {
+        try {
+          session.close();
+        } catch {
+          // Ignore close errors
+        }
+        cleanupAudio();
+        setTrackedStatus('idle');
+        return;
+      }
+
+      if (!opened) {
+        // SDK resolves on open in normal cases; guard just in case
+        opened = true;
+      }
+
+      // Initialize live reconciliation buffer strictly from the user's current draft & caret
+      const initial = getInitialDraftRef.current?.() ?? { text: '' };
+      liveStateRef.current = createLiveDictationState(initial.text, initial.selectionStart);
+      liveStartedFromEmptyRef.current = initial.text.trim().length === 0;
+      liveReceivedTextRef.current = false;
+      liveUserEditedRef.current = false;
+      liveSessionRef.current = session as unknown as LiveSessionHandle;
+      liveActiveRef.current = true;
+
+      // Tap processed far-field audio node into a silent 16kHz PCM stream
+      const processor = liveAudioCtx.createScriptProcessor(SCRIPT_PROCESSOR_BUFFER, 1, 1);
+      const silentGain = liveAudioCtx.createGain();
+      silentGain.gain.value = 0;
+
+      processorRef.current = processor;
+      silentGainRef.current = silentGain;
+
+      const sampleRate = liveAudioCtx.sampleRate;
+      processor.onaudioprocess = (event) => {
+        if (!liveActiveRef.current || stoppingLiveRef.current) return;
+        const activeSession = liveSessionRef.current;
+        if (!activeSession) return;
+        const input = event.inputBuffer.getChannelData(0);
+        const pcmBytes = downsampleToPcm16(input, sampleRate, LIVE_PCM_SAMPLE_RATE);
+        if (pcmBytes.length === 0) return;
+        try {
+          activeSession.sendRealtimeInput({
+            audio: {
+              data: uint8ToBase64(pcmBytes),
+              mimeType: `audio/pcm;rate=${LIVE_PCM_SAMPLE_RATE}`,
+            },
+          });
+        } catch {
+          // Handled by onclose/onerror
+        }
+      };
+
+      liveTapNode.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(liveAudioCtx.destination);
+
+      sessionStartedAtRef.current = Date.now();
+      setElapsedSec(0);
+      setTrackedMode('live');
+      setTrackedStatus('recording');
+
+      if (timerRef.current !== null) clearInterval(timerRef.current);
+      timerRef.current = setInterval(() => {
+        const secs = Math.floor((Date.now() - sessionStartedAtRef.current) / 1000);
+        setElapsedSec(secs);
+        if (secs >= MAX_RECORDING_SECONDS && liveActiveRef.current) {
+          stop();
+        }
+      }, 500);
+    } catch {
+      if (seq !== sessionSeqRef.current || cancelFlagRef.current) {
+        cleanupAudio();
+        setTrackedStatus('idle');
+        return;
+      }
+      // Cleanly fall back to clip mode using the already-acquired microphone stream!
+      closeLiveSession();
+      liveStateRef.current = null;
+      startClipRecorder(
+        recordStream,
+        seq,
+        'Live streaming is temporarily unavailable — recording a clip instead.'
+      );
+    }
+  }, [
+    cleanupAudio,
+    clearStopFlushWait,
+    closeLiveSession,
+    finishLiveSession,
+    setTrackedMode,
+    setTrackedStatus,
+    startClipRecorder,
+    stop,
+  ]);
 
   const clearError = useCallback(() => {
     setErrorMessage(null);
+    setFallbackNotice(null);
     lastFailedClipRef.current = null;
     setCanRetry(false);
   }, []);
 
   return {
     status,
+    mode,
     levelPct,
     elapsedSec,
     errorMessage,
+    fallbackNotice,
     canRetry,
     start,
     stop,
     cancel,
     retry,
     clearError,
+    notifyUserEdit,
   };
 }

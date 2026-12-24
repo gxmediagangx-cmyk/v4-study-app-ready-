@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookMarked,
@@ -46,13 +46,20 @@ import {
 } from '@/lib/coach-voice-intent';
 import { CoachMemoryPanel } from './CoachMemoryPanel';
 import {
+  DEFAULT_MISTAKE_PERSPECTIVE,
+  DEFAULT_PROBLEM_SOLVER_SKILLS,
   sanitizeMistakeCoachChatMessages,
+  sanitizeMistakeCoachSkills,
+  sanitizeMistakePerspective,
   type MistakeCoachChatMessage,
   type MistakeCoachChatToolTrace,
   type MistakeCoachLanguage,
   type MistakeCoachMode,
+  type MistakeCoachSkillId,
   type MistakeCoachSummary,
+  type MistakeCoachWorkspace,
   type MistakeEntry,
+  type MistakePerspectiveMode,
   type RuvoCodexSnapshot,
 } from '@/lib/daily-tracker';
 import {
@@ -64,12 +71,19 @@ import {
   useFarFieldDictation,
   type MicDistanceMode,
 } from '@/hooks/useFarFieldDictation';
+import { ProblemSolverControls } from './ProblemSolverControls';
 
 const CHAT_STORAGE_KEY = 'ruvo_mistake_coach_chat_v1';
+const SOLVER_STORAGE_KEY = 'ruvo_mistake_coach_solver_v1';
 const MIC_DISTANCE_STORAGE_KEY = 'ruvo_mistake_coach_mic_distance_v1';
 const DEPTH_STORAGE_KEY = 'ruvo_mistake_coach_depth_v1';
+const SOLVER_DEPTH_STORAGE_KEY = 'ruvo_mistake_coach_solver_depth_v1';
+const SOLVER_PERSPECTIVE_STORAGE_KEY = 'ruvo_mistake_coach_solver_perspective_v1';
+const SOLVER_SKILLS_STORAGE_KEY = 'ruvo_mistake_coach_solver_skills_v1';
+const REQUEST_TIMEOUT_MS = 85_000;
 
 export interface MistakeCoachChatProps {
+  workspace?: MistakeCoachWorkspace;
   mistakes: MistakeEntry[];
   activeSummary: MistakeCoachSummary | null;
   todayDateKey: string;
@@ -162,7 +176,32 @@ function formatDuration(sec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function getStarterPrompts(language: MistakeCoachLanguage): string[] {
+function getStarterPrompts(
+  language: MistakeCoachLanguage,
+  workspace: MistakeCoachWorkspace
+): string[] {
+  if (workspace === 'problem-solver') {
+    if (language === 'ar') {
+      return [
+        'أنا واقف في درس صعب ومش فاهمه — أسيبه وأبص على الحل دلوقتي ولا أعافر فيه أكتر؟ فكر معايا من الناحيتين.',
+        'خطتي بتبوظ كل يوم لنفس السبب — إيه الحل الحقيقي؟ وهل في "غلطة" قديمة ممكن تكون هي الحل الصح النهارده؟',
+        'وقتي ضيق النهارده وعندي حاجتين مهمين عكس بعض — رتبلي الاختيارات بالمميزات والعيوب.',
+      ];
+    }
+    if (language === 'both') {
+      return [
+        'I’m stuck on a tough lesson — should I peek at the solution now or keep pushing? Weigh both sides, including when a past mistake might actually be the smart move here.',
+        'My plan keeps breaking for the same reason — help me rethink the real cause, not just repeat an old rule. / خطتي بتبوظ كل يوم لنفس السبب.',
+        'I have limited time today and two competing priorities — lay out my options, trade-offs, and best move.',
+      ];
+    }
+    return [
+      'I’m stuck on a tough lesson — should I peek at the solution now or keep pushing? Weigh both sides, including when a past mistake might actually be the smart move here.',
+      'My plan keeps breaking for the same reason — help me rethink the real cause instead of just repeating an old rule.',
+      'I have limited time today and two competing priorities — lay out my options, trade-offs, and best move.',
+    ];
+  }
+
   if (language === 'ar') {
     return [
       'على حسب الوقت دلوقتي، إيه أخلصه النهارده وإيه أأجله لبكرة وبأي ترتيب؟',
@@ -185,6 +224,7 @@ function getStarterPrompts(language: MistakeCoachLanguage): string[] {
 }
 
 export function MistakeCoachChat({
+  workspace = 'chat',
   mistakes,
   activeSummary,
   todayDateKey,
@@ -197,6 +237,10 @@ export function MistakeCoachChat({
   onChangeMemory,
   cloudSyncEnabled = false,
 }: MistakeCoachChatProps) {
+  const isProblemSolver = workspace === 'problem-solver';
+  const threadStorageKey = isProblemSolver ? SOLVER_STORAGE_KEY : CHAT_STORAGE_KEY;
+  const depthStorageKey = isProblemSolver ? SOLVER_DEPTH_STORAGE_KEY : DEPTH_STORAGE_KEY;
+
   const [messages, setMessages] = useState<MistakeCoachChatMessage[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [draft, setDraft] = useState('');
@@ -204,7 +248,14 @@ export function MistakeCoachChat({
   const [chatError, setChatError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedTracesId, setExpandedTracesId] = useState<string | null>(null);
-  const [depth, setDepth] = useState<CoachReasoningDepth>('fast');
+  const [depth, setDepth] = useState<CoachReasoningDepth>(isProblemSolver ? 'deep' : 'fast');
+  const [perspective, setPerspective] = useState<MistakePerspectiveMode>(
+    DEFAULT_MISTAKE_PERSPECTIVE
+  );
+  const [solverSkills, setSolverSkills] = useState<MistakeCoachSkillId[]>([
+    ...DEFAULT_PROBLEM_SOLVER_SKILLS,
+  ]);
+  const [solverSkillsOpen, setSolverSkillsOpen] = useState(false);
   const [localFallbackMemory, setLocalFallbackMemory] = useState<CoachMemory>(() =>
     createEmptyCoachMemory()
   );
@@ -217,8 +268,32 @@ export function MistakeCoachChat({
   const [actionDraft, setActionDraft] = useState<CoachActionProposal | null>(null);
   const applyingRef = useRef<Set<string>>(new Set());
   const lastInputWasVoiceRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const abortedByUserRef = useRef(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const draftRef = useRef('');
+  const pendingSelectionRef = useRef<{ start: number; end: number } | null>(null);
+
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  useLayoutEffect(() => {
+    const pending = pendingSelectionRef.current;
+    if (!pending) return;
+    pendingSelectionRef.current = null;
+    const el = textareaRef.current;
+    if (!el || document.activeElement !== el) return;
+    const len = el.value.length;
+    const start = Math.max(0, Math.min(len, pending.start));
+    const end = Math.max(start, Math.min(len, pending.end));
+    try {
+      el.setSelectionRange(start, end);
+    } catch {
+      // Ignore selection range errors on unsupported inputs
+    }
+  }, [draft]);
 
   const memory = externalMemory ?? localFallbackMemory;
 
@@ -227,7 +302,7 @@ export function MistakeCoachChat({
     Promise.resolve().then(() => {
       if (cancelled) return;
       try {
-        const rawChat = window.localStorage.getItem(CHAT_STORAGE_KEY);
+        const rawChat = window.localStorage.getItem(threadStorageKey);
         if (rawChat) {
           setMessages(sanitizeMistakeCoachChatMessages(JSON.parse(rawChat)));
         }
@@ -235,9 +310,22 @@ export function MistakeCoachChat({
         if (rawDist === 'normal' || rawDist === 'far' || rawDist === 'very_far') {
           setDistanceMode(rawDist);
         }
-        const rawDepth = window.localStorage.getItem(DEPTH_STORAGE_KEY);
+        const rawDepth = window.localStorage.getItem(depthStorageKey);
         if (rawDepth === 'fast' || rawDepth === 'deep') {
           setDepth(rawDepth);
+        }
+        if (isProblemSolver) {
+          const rawPerspective = window.localStorage.getItem(SOLVER_PERSPECTIVE_STORAGE_KEY);
+          if (rawPerspective) {
+            setPerspective(sanitizeMistakePerspective(rawPerspective));
+          }
+          const rawSkills = window.localStorage.getItem(SOLVER_SKILLS_STORAGE_KEY);
+          if (rawSkills) {
+            const parsedSkills = JSON.parse(rawSkills);
+            if (Array.isArray(parsedSkills) && parsedSkills.length > 0) {
+              setSolverSkills(sanitizeMistakeCoachSkills(parsedSkills));
+            }
+          }
         }
         if (!externalMemory) {
           setLocalFallbackMemory(loadLocalCoachMemory());
@@ -249,8 +337,9 @@ export function MistakeCoachChat({
     });
     return () => {
       cancelled = true;
+      abortRef.current?.abort();
     };
-  }, [externalMemory]);
+  }, [externalMemory, threadStorageKey, depthStorageKey, isProblemSolver]);
 
   const handleUpdateMemory = (next: CoachMemory) => {
     if (onChangeMemory) {
@@ -393,17 +482,23 @@ export function MistakeCoachChat({
   useEffect(() => {
     if (!hydrated) return;
     try {
-      window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages));
+      window.localStorage.setItem(threadStorageKey, JSON.stringify(messages));
     } catch {
       // Ignore quota errors
     }
-  }, [messages, hydrated]);
+  }, [messages, hydrated, threadStorageKey]);
 
   useEffect(() => {
     if (messages.length > 0 || sending) {
       endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }, [messages.length, sending]);
+
+  const handleStopSending = () => {
+    if (!abortRef.current) return;
+    abortedByUserRef.current = true;
+    abortRef.current.abort();
+  };
 
   const sendMessage = async (
     rawText: string,
@@ -418,9 +513,15 @@ export function MistakeCoachChat({
 
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
+    draftRef.current = '';
     setDraft('');
     lastInputWasVoiceRef.current = false;
     setSending(true);
+    abortedByUserRef.current = false;
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
     try {
       const token = await getAuthToken();
@@ -434,7 +535,9 @@ export function MistakeCoachChat({
       const res = await fetch('/api/mistake-coach/chat', {
         method: 'POST',
         headers,
+        signal: controller.signal,
         body: JSON.stringify({
+          workspace,
           messages: nextHistory,
           mistakes,
           activeSummary,
@@ -442,6 +545,12 @@ export function MistakeCoachChat({
           language,
           mode,
           depth,
+          ...(isProblemSolver
+            ? {
+                perspective,
+                activeSkills: solverSkills,
+              }
+            : {}),
           memory,
           clientClock: buildClientClockContext(new Date(), memory.targetBedtime),
           ...(intent ? { intent } : {}),
@@ -460,6 +569,7 @@ export function MistakeCoachChat({
 
       if (!res.ok || !data.reply) {
         setChatError(data.error || 'Could not get a reply right now. Please try again.');
+        draftRef.current = clean;
         setDraft(clean);
         setMessages(messages);
         return;
@@ -472,11 +582,22 @@ export function MistakeCoachChat({
         actions: Array.isArray(data.actions) ? data.actions : [],
       });
       setMessages((prev) => sanitizeMistakeCoachChatMessages([...prev, assistantMsg]));
-    } catch {
-      setChatError('Could not connect right now. Check your internet and try again.');
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      if (isAbort && abortedByUserRef.current) {
+        setChatError('Stopped waiting. Your message is back in the box whenever you want to send it.');
+      } else if (isAbort) {
+        setChatError('The coach took too long to answer. Try Fast mode or send your message again.');
+      } else {
+        setChatError('Could not connect right now. Check your internet and try again.');
+      }
+      draftRef.current = clean;
       setDraft(clean);
       setMessages(messages);
     } finally {
+      window.clearTimeout(timeoutId);
+      if (abortRef.current === controller) abortRef.current = null;
+      abortedByUserRef.current = false;
       setSending(false);
     }
   };
@@ -485,12 +606,42 @@ export function MistakeCoachChat({
     languageHint: language,
     distanceMode,
     getAuthToken,
+    getInitialDraft: () => {
+      const el = textareaRef.current;
+      const focused = el !== null && document.activeElement === el;
+      return {
+        text: draftRef.current,
+        selectionStart: focused ? el.selectionStart : undefined,
+        selectionEnd: focused ? el.selectionEnd : undefined,
+      };
+    },
+    getSelection: () => {
+      const el = textareaRef.current;
+      if (!el || document.activeElement !== el) return undefined;
+      return { start: el.selectionStart, end: el.selectionEnd };
+    },
+    onLiveDraftChange: (nextDraft, selectionStart, selectionEnd) => {
+      lastInputWasVoiceRef.current = true;
+      draftRef.current = nextDraft;
+      if (typeof selectionStart === 'number' && typeof selectionEnd === 'number') {
+        pendingSelectionRef.current = { start: selectionStart, end: selectionEnd };
+      }
+      setDraft(nextDraft);
+    },
+    onLiveComplete: (finalDraft, startedFromEmpty) => {
+      lastInputWasVoiceRef.current = true;
+      if (autoSendVoice && startedFromEmpty && finalDraft.trim()) {
+        void sendMessage(finalDraft, true);
+      }
+    },
     onTranscript: (text) => {
-      if (autoSendVoice && !draft.trim()) {
+      if (autoSendVoice && !draftRef.current.trim()) {
         void sendMessage(text, true);
       } else {
         lastInputWasVoiceRef.current = true;
-        setDraft((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+        const next = draftRef.current.trim() ? `${draftRef.current.trim()} ${text}` : text;
+        draftRef.current = next;
+        setDraft(next);
         textareaRef.current?.focus();
       }
     },
@@ -508,7 +659,42 @@ export function MistakeCoachChat({
   const handleSelectDepth = (next: CoachReasoningDepth) => {
     setDepth(next);
     try {
-      window.localStorage.setItem(DEPTH_STORAGE_KEY, next);
+      window.localStorage.setItem(depthStorageKey, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleSelectPerspective = (next: MistakePerspectiveMode) => {
+    setPerspective(next);
+    try {
+      window.localStorage.setItem(SOLVER_PERSPECTIVE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleSolverSkill = (skillId: MistakeCoachSkillId) => {
+    setSolverSkills((prev) => {
+      const next = prev.includes(skillId)
+        ? prev.length <= 1
+          ? prev
+          : prev.filter((id) => id !== skillId)
+        : [...prev, skillId];
+      try {
+        window.localStorage.setItem(SOLVER_SKILLS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handleResetSolverSkills = () => {
+    const next = [...DEFAULT_PROBLEM_SOLVER_SKILLS];
+    setSolverSkills(next);
+    try {
+      window.localStorage.setItem(SOLVER_SKILLS_STORAGE_KEY, JSON.stringify(next));
     } catch {
       // Ignore storage errors
     }
@@ -528,13 +714,16 @@ export function MistakeCoachChat({
     setMessages([]);
     setChatError(null);
     try {
-      window.localStorage.removeItem(CHAT_STORAGE_KEY);
+      window.localStorage.removeItem(threadStorageKey);
     } catch {
       // Ignore storage errors
     }
   };
 
-  const starterPrompts = useMemo(() => getStarterPrompts(language), [language]);
+  const starterPrompts = useMemo(
+    () => getStarterPrompts(language, workspace),
+    [language, workspace]
+  );
   const selectedDistanceSpec =
     MIC_DISTANCE_OPTIONS.find((o) => o.id === distanceMode) ?? MIC_DISTANCE_OPTIONS[1];
 
@@ -544,10 +733,12 @@ export function MistakeCoachChat({
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-[#1A2036]">
         <div>
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Chat with your Coach
+            {isProblemSolver ? 'Solve a Problem' : 'Chat with your Coach'}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Type or talk in English, Arabic, or mix both in the same sentence.
+            {isProblemSolver
+              ? 'Think through tough problems with options, trade-offs, and your mistakes as smart clues — not strict bans.'
+              : 'Type or talk in English, Arabic, or mix both in the same sentence.'}
           </p>
         </div>
 
@@ -635,6 +826,19 @@ export function MistakeCoachChat({
           )}
         </div>
       </div>
+
+      {isProblemSolver && (
+        <ProblemSolverControls
+          perspective={perspective}
+          onChangePerspective={handleSelectPerspective}
+          activeSkills={solverSkills}
+          onToggleSkill={handleToggleSolverSkill}
+          onResetSkills={handleResetSolverSkills}
+          skillsOpen={solverSkillsOpen}
+          onToggleSkillsOpen={() => setSolverSkillsOpen((prev) => !prev)}
+          disabled={sending}
+        />
+      )}
 
       {memoryOpen && (
         <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-[#1E243B]">
@@ -1022,47 +1226,81 @@ export function MistakeCoachChat({
 
         {sending && (
           <div className="flex justify-start">
-            <div className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-[#12172A] border border-slate-200/80 dark:border-[#222943] text-xs text-slate-600 dark:text-slate-300">
+            <div className="inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-[#12172A] border border-slate-200/80 dark:border-[#222943] text-xs text-slate-600 dark:text-slate-300">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500" aria-hidden="true" />
               <span>
-                {getCoachSnapshot
+                {isProblemSolver
                   ? depth === 'deep'
-                    ? 'Checking your data & thinking deeply...'
-                    : 'Checking your data...'
-                  : 'Thinking...'}
+                    ? 'Weighing options, trade-offs & your data...'
+                    : 'Thinking through your problem...'
+                  : getCoachSnapshot
+                    ? depth === 'deep'
+                      ? 'Checking your data & thinking deeply...'
+                      : 'Checking your data...'
+                    : 'Thinking...'}
               </span>
+              <button
+                type="button"
+                onClick={handleStopSending}
+                className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-300 dark:border-[#323C5C] bg-white dark:bg-[#0B0F1A] text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+              >
+                <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+                <span>Stop</span>
+              </button>
             </div>
           </div>
         )}
         <div ref={endRef} />
       </div>
 
-      {/* Live recording bar */}
+      {/* Live connecting / recording bar */}
+      {dictation.status === 'connecting' && (
+        <div className="p-3 rounded-xl bg-violet-500/10 border border-violet-500/25 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-violet-700 dark:text-violet-300">
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+            <span>Starting live mic...</span>
+          </div>
+          <button
+            type="button"
+            onClick={dictation.cancel}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-[#141A30] hover:bg-white transition-colors"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Cancel</span>
+          </button>
+        </div>
+      )}
+
       {dictation.status === 'recording' && (
         <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
             <div className="space-y-1 min-w-0">
               <p className="text-xs font-semibold text-rose-700 dark:text-rose-300 tabular-nums">
-                Listening ({selectedDistanceSpec.label} mic · {formatDuration(dictation.elapsedSec)})
+                {dictation.mode === 'live' ? 'Live · Listening' : 'Listening'} ({selectedDistanceSpec.label} mic · {formatDuration(dictation.elapsedSec)})
               </p>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Volume2 className="w-3 h-3 text-rose-500 shrink-0" aria-hidden="true" />
-                <div className="w-36 sm:w-48 h-1.5 rounded-full bg-rose-500/20 overflow-hidden">
+                <div className="w-32 sm:w-44 h-1.5 rounded-full bg-rose-500/20 overflow-hidden">
                   <div
                     className="h-full bg-rose-500 transition-[width] duration-75"
                     style={{ width: `${Math.max(4, dictation.levelPct)}%` }}
                   />
                 </div>
+                {dictation.mode === 'live' && (
+                  <span className="text-[11px] text-rose-700/80 dark:text-rose-200/80">
+                    Edit or delete any word while speaking — your changes stay put.
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={dictation.cancel}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-[#141A30] hover:bg-white transition-colors"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-[#141A30] hover:bg-white transition-colors whitespace-nowrap"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Cancel</span>
@@ -1070,10 +1308,10 @@ export function MistakeCoachChat({
             <button
               type="button"
               onClick={dictation.stop}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 transition-colors whitespace-nowrap"
             >
               <Square className="w-3 h-3 fill-current" aria-hidden="true" />
-              <span>Stop &amp; Write</span>
+              <span>{dictation.mode === 'live' ? 'Stop' : 'Stop & Write'}</span>
             </button>
           </div>
         </div>
@@ -1083,6 +1321,20 @@ export function MistakeCoachChat({
         <div className="p-3 rounded-xl bg-violet-500/10 border border-violet-500/25 flex items-center gap-2 text-xs text-violet-700 dark:text-violet-300">
           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
           <span>Writing down what you said (Arabic + English)...</span>
+        </div>
+      )}
+
+      {dictation.fallbackNotice && !dictation.errorMessage && (
+        <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200">
+          <span>{dictation.fallbackNotice}</span>
+          <button
+            type="button"
+            onClick={dictation.clearError}
+            className="text-amber-600 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-100 shrink-0"
+            aria-label="Dismiss notice"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
         </div>
       )}
 
@@ -1159,19 +1411,26 @@ export function MistakeCoachChat({
             rows={2}
             value={draft}
             onChange={(e) => {
-              lastInputWasVoiceRef.current = false;
-              setDraft(e.target.value);
+              const nextValue = e.target.value;
+              lastInputWasVoiceRef.current = dictation.status === 'recording';
+              draftRef.current = nextValue;
+              dictation.notifyUserEdit(nextValue, e.target.selectionStart, e.target.selectionEnd);
+              setDraft(nextValue);
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter' && !e.shiftKey && dictation.status === 'idle') {
                 e.preventDefault();
                 void sendMessage(draft, lastInputWasVoiceRef.current);
               }
             }}
             placeholder={
-              language === 'ar'
-                ? 'اكتب سؤالك أو اضغط الميكروفون وتكلم...'
-                : 'Ask anything or tap Talk to speak (EN / عربي)...'
+              isProblemSolver
+                ? language === 'ar'
+                  ? 'اشرح المشكلة اللي بتواجهك أو الاختيارات اللي محتار بينها...'
+                  : 'Describe the problem you are stuck on or the decision you are weighing (EN / عربي)...'
+                : language === 'ar'
+                  ? 'اكتب سؤالك أو اضغط الميكروفون وتكلم...'
+                  : 'Ask anything or tap Talk to speak (EN / عربي)...'
             }
             className="flex-1 resize-none rounded-xl border border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0B0F1A] px-3.5 py-2.5 text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-violet-500/40"
           />
@@ -1179,7 +1438,7 @@ export function MistakeCoachChat({
           <button
             type="button"
             onClick={() => {
-              if (dictation.status === 'recording') {
+              if (dictation.status === 'recording' || dictation.status === 'connecting') {
                 dictation.stop();
               } else if (dictation.status === 'idle') {
                 void dictation.start();
@@ -1187,20 +1446,32 @@ export function MistakeCoachChat({
             }}
             disabled={dictation.status === 'transcribing' || sending}
             title={selectedDistanceSpec.hint}
-            aria-label={dictation.status === 'recording' ? 'Stop voice dictation' : 'Start voice dictation'}
-            className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${
+            aria-label={
+              dictation.status === 'recording' || dictation.status === 'connecting'
+                ? 'Stop voice dictation'
+                : 'Start live voice dictation'
+            }
+            className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap ${
               dictation.status === 'recording'
                 ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                : 'bg-slate-100 dark:bg-[#151B30] hover:bg-violet-500/15 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#242B45]'
+                : dictation.status === 'connecting'
+                  ? 'bg-violet-600 hover:bg-violet-500 text-white'
+                  : 'bg-slate-100 dark:bg-[#151B30] hover:bg-violet-500/15 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#242B45]'
             }`}
           >
             {dictation.status === 'recording' ? (
               <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+            ) : dictation.status === 'connecting' ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
             ) : (
               <Mic className="w-4 h-4" aria-hidden="true" />
             )}
             <span className="hidden sm:inline">
-              {dictation.status === 'recording' ? 'Stop' : 'Talk'}
+              {dictation.status === 'recording'
+                ? 'Stop'
+                : dictation.status === 'connecting'
+                  ? 'Cancel'
+                  : 'Talk'}
             </span>
           </button>
 

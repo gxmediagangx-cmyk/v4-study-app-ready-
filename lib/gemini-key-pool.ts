@@ -33,6 +33,7 @@ export interface GeminiPoolError extends Error {
   status?: number;
   allQuotaExhausted?: boolean;
   noKeysConfigured?: boolean;
+  timedOut?: boolean;
 }
 
 const MINUTE_QUOTA_COOLDOWN_MS = 60 * 1000;
@@ -160,7 +161,7 @@ export function isRetryableServerError(err: unknown): boolean {
   const status = getUpstreamStatus(err);
   if (status === 500 || status === 502 || status === 503 || status === 504) return true;
   const msg = getErrorMessage(err);
-  return /timeout|network|ECONNRESET|ETIMEDOUT|overloaded|unavailable/i.test(msg);
+  return /timeout|timed\s*out|network|ECONNRESET|ETIMEDOUT|overloaded|unavailable/i.test(msg);
 }
 
 export function markSlotCooldown(
@@ -243,11 +244,36 @@ function getOrCreateClient(apiKey: string, apiVersion?: string): GoogleGenAI {
   return client;
 }
 
+async function runWithTimeout<T>(promise: Promise<T>, timeoutMs?: number): Promise<T> {
+  if (!timeoutMs || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return promise;
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const err: GeminiPoolError = new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s.`);
+          err.name = 'TimeoutError';
+          err.status = 504;
+          err.timedOut = true;
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function runWithGeminiKeyPool<T>(options: {
   models: ReadonlyArray<string>;
   apiVersion?: string;
   env?: Record<string, string | undefined>;
   nowMs?: () => number;
+  timeoutMs?: number;
+  maxAttempts?: number;
   clientFactory?: (apiKey: string, apiVersion?: string) => GoogleGenAI;
   execute: (ctx: {
     ai: GoogleGenAI;
@@ -270,9 +296,14 @@ export async function runWithGeminiKeyPool<T>(options: {
 
   let lastError: unknown = null;
   let sawQuota = false;
+  let sawTimeout = false;
   let attempts = 0;
   // Cap attempts to avoid very long hangs if someone configures many dead slots
-  const maxAttempts = Math.min(candidates.length, 10);
+  const attemptCap =
+    typeof options.maxAttempts === 'number' && options.maxAttempts > 0
+      ? Math.floor(options.maxAttempts)
+      : 10;
+  const maxAttempts = Math.min(candidates.length, attemptCap);
 
   for (const slot of candidates) {
     if (attempts >= maxAttempts) break;
@@ -282,12 +313,15 @@ export async function runWithGeminiKeyPool<T>(options: {
     const modelLabel = getGeminiModelLabel(slot.model);
 
     try {
-      const result = await options.execute({
-        ai,
-        model: slot.model,
-        modelLabel,
-        keyIndex: slot.keyIndex,
-      });
+      const result = await runWithTimeout(
+        options.execute({
+          ai,
+          model: slot.model,
+          modelLabel,
+          keyIndex: slot.keyIndex,
+        }),
+        options.timeoutMs
+      );
       return {
         result,
         model: slot.model,
@@ -296,6 +330,12 @@ export async function runWithGeminiKeyPool<T>(options: {
       };
     } catch (err) {
       lastError = err;
+      const typedErr = err as GeminiPoolError;
+      if (typedErr.timedOut) {
+        sawTimeout = true;
+        markSlotCooldown(slot.apiKey, slot.model, 15 * 1000, nowFn());
+        continue;
+      }
 
       if (isQuotaError(err)) {
         sawQuota = true;
@@ -330,9 +370,12 @@ export async function runWithGeminiKeyPool<T>(options: {
 
   const finalErr: GeminiPoolError =
     lastError instanceof Error ? lastError : new Error('All Gemini API slots failed.');
-  if (sawQuota) {
+  if (sawQuota && !sawTimeout) {
     finalErr.allQuotaExhausted = true;
     finalErr.status = 429;
+  } else if (sawTimeout && !sawQuota) {
+    finalErr.timedOut = true;
+    finalErr.status = 504;
   }
   throw finalErr;
 }

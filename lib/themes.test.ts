@@ -46,9 +46,9 @@ function contrastRatio(hexA: string, hexB: string): number {
   return (bright + 0.05) / (dark + 0.05);
 }
 
-test('SURFACE_THEMES provides all 64 curated color themes (51 dark, 13 light) with Obsidian Blue default', () => {
-  assert.equal(SURFACE_THEMES.length, 64);
-  assert.equal(DARK_SURFACE_IDS.length, 51);
+test('SURFACE_THEMES provides all 66 curated color themes (53 dark, 13 light) with Obsidian Blue default', () => {
+  assert.equal(SURFACE_THEMES.length, 66);
+  assert.equal(DARK_SURFACE_IDS.length, 53);
   assert.equal(LIGHT_SURFACE_IDS.length, 13);
   assert.equal(DEFAULT_SURFACE, 'obsidian-blue');
   assert.equal(DEFAULT_DARK_SURFACE, 'obsidian-blue');
@@ -96,6 +96,8 @@ test('SURFACE_THEMES provides all 64 curated color themes (51 dark, 13 light) wi
     'imperial-jade': { canvas: '#060D0A', card: '#0C1914', accent: '#059669' },
     'astral-lilac': { canvas: '#0A0810', card: '#13101C', accent: '#B794F4' },
     'doctor-doom': { canvas: '#050706', card: '#0C100E', accent: '#28C76F' },
+    'iron-man-mark-7': { canvas: '#0B0607', card: '#140B0C', accent: '#D4AF37' },
+    'iron-man-mark-85': { canvas: '#090507', card: '#120A0E', accent: '#EAB949' },
     'cloud-white': { canvas: '#F5F7FB', card: '#FFFFFF', accent: '#2563EB' },
     'warm-paper': { canvas: '#F5F0E6', card: '#FFF9EF', accent: '#9A6A3A' },
     'porcelain-blue': { canvas: '#F0F5FC', card: '#FFFFFF', accent: '#477DBB' },

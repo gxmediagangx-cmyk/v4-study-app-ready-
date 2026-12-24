@@ -43,6 +43,8 @@ import {
 } from '@/lib/daily-tracker';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { DoctorDoomStopwatchFX } from './DoctorDoomEffects';
+import { IronManStopwatchDial, useIronManThemeState } from './IronManStopwatch';
+import { getIronManPalette } from '@/lib/iron-man-fx';
 import { StopwatchHistorySection } from './StopwatchHistorySection';
 import { getSubjectIcon } from './subject-icons';
 
@@ -193,6 +195,8 @@ export function FocusStopwatchView({
   preferredSubtaskByTask: controlledPreferredSubtasks,
   onChangePreferredSubtask,
 }: FocusStopwatchViewProps) {
+  const { suitVariant: ironManSuit } = useIronManThemeState();
+  const ironManPalette = ironManSuit ? getIronManPalette(ironManSuit) : null;
   const [localPreferredSubtasks, setLocalPreferredSubtasks] = useState<
     Record<string, string | null>
   >({});
@@ -901,7 +905,27 @@ export function FocusStopwatchView({
           )}
         </div>
 
-        {/* Circular Stopwatch Dial */}
+        {/* Circular Stopwatch Dial (Realistic 3-style watch strictly inside Iron Man themes) */}
+        {ironManSuit ? (
+          <IronManStopwatchDial
+            suitVariant={ironManSuit}
+            watchFocusLabel={watchFocusLabel}
+            watchFocusSec={watchFocusSec}
+            watchFocusClockText={formatLiveTimerClock(watchFocusSec)}
+            sharedElapsedSec={sharedSession.sharedElapsedSec}
+            sharedElapsedClockText={formatLiveTimerClock(sharedSession.sharedElapsedSec)}
+            focusedRatio={focusedRatio}
+            elapsedRatio={elapsedRatio}
+            focusedClockSizeClass={focusedClockSizeClass}
+            plannedSec={watchPlannedSec}
+            isRunning={isRunning}
+            isPaused={isPaused}
+            isFinished={isFinished}
+            isSavedStopped={isSavedStopped}
+            isOverTarget={watchOverTarget}
+            splitCount={currentTask.focusSplits?.length ?? 0}
+          />
+        ) : (
         <div className="doom-dial-shell relative mt-6 w-[292px] h-[292px] sm:w-[356px] sm:h-[356px] flex items-center justify-center select-none">
           <DoctorDoomStopwatchFX
             isRunning={isRunning}
@@ -1057,6 +1081,7 @@ export function FocusStopwatchView({
             </div>
           </div>
         </div>
+        )}
 
         {/* Full Task & Current Step Goal Cards */}
         <div
@@ -1225,35 +1250,65 @@ export function FocusStopwatchView({
 
         {/* Dial Ring Key */}
         <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-          <span className="inline-flex items-center gap-1.5">
-            <span className={`w-2.5 h-2.5 rounded-full ${focusedDotClass}`} aria-hidden="true" />
-            <span>
-              Outer ring: Focused{' '}
-              <span className={focusedTextClass}>
-                (
-                {isPaused
-                  ? 'Paused'
-                  : isRunning
-                  ? 'Active'
-                  : isSavedStopped
-                  ? 'Saved'
-                  : isFinished
-                  ? 'Done'
-                  : 'Ready'}
-                )
-              </span>
-            </span>
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-sky-500" aria-hidden="true" />
-            <span>
-              Inner ring:{' '}
-              <span className="text-sky-700 dark:text-sky-400">
-                Elapsed{isSharedElapsedRunning ? ' (Running)' : ''}
-              </span>
-            </span>
-          </span>
+          {(() => {
+            const ironOuterColor = ironManPalette
+              ? isFinished
+                ? ironManPalette.doneEmerald
+                : watchOverTarget || isPaused
+                ? ironManPalette.pausedAmber
+                : isRunning
+                ? ironManPalette.arcCyan
+                : ironManPalette.armorGold
+              : null;
+            const ironInnerColor = ironManPalette ? ironManPalette.armorGold : null;
+            return (
+              <>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    style={ironOuterColor ? { backgroundColor: ironOuterColor } : undefined}
+                    className={`w-2.5 h-2.5 rounded-full ${ironOuterColor ? '' : focusedDotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Outer ring: Focused{' '}
+                    <span
+                      style={ironOuterColor ? { color: ironOuterColor } : undefined}
+                      className={ironOuterColor ? undefined : focusedTextClass}
+                    >
+                      (
+                      {isPaused
+                        ? 'Paused'
+                        : isRunning
+                        ? 'Active'
+                        : isSavedStopped
+                        ? 'Saved'
+                        : isFinished
+                        ? 'Done'
+                        : 'Ready'}
+                      )
+                    </span>
+                  </span>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    style={ironInnerColor ? { backgroundColor: ironInnerColor } : undefined}
+                    className={`w-2.5 h-2.5 rounded-full ${ironInnerColor ? '' : 'bg-sky-500'}`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Inner ring:{' '}
+                    <span
+                      style={ironManPalette ? { color: ironManPalette.armorGoldBright } : undefined}
+                      className={ironManPalette ? undefined : 'text-sky-700 dark:text-sky-400'}
+                    >
+                      Elapsed{isSharedElapsedRunning ? ' (Running)' : ''}
+                    </span>
+                  </span>
+                </span>
+              </>
+            );
+          })()}
         </div>
 
         {/* Live Break Counter (tracks time since focus stopped or paused) */}

@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, extractBearerToken, getClientIp } from '@/lib/codex-server';
 import { verifyFirebaseIdToken } from '@/lib/firebase-auth-server';
 import {
+  extractInteractionText,
+  formatSafeUpstreamError,
+  isTimeoutError,
+} from '@/lib/gemini-interactions-utils';
+import {
   GEMINI_THINKING_MODELS,
   getUpstreamStatus,
   isKeyAuthError,
@@ -34,6 +39,7 @@ import {
 import { sanitizeMistakesList, type MistakeEntry } from '@/lib/mistakes-domain';
 
 export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 const MAX_REQUEST_BYTES = 512 * 1024;
 
@@ -475,16 +481,25 @@ export async function POST(req: NextRequest) {
   let rawText = '';
   let modelUsed = '';
 
-  try {
+  const preferredThinkingLevel: 'low' | 'medium' | 'high' =
+    mode === 'quick-reset'
+      ? 'low'
+      : mode === 'deep-audit'
+        ? 'high'
+        : 'medium';
+
+  const runSummaryAttempt = async (level: 'low' | 'medium' | 'high', timeoutMs: number) => {
     const pooled = await runWithGeminiKeyPool({
       models: GEMINI_THINKING_MODELS,
+      timeoutMs,
+      maxAttempts: 4,
       execute: async ({ ai, model }) =>
         ai.interactions.create({
           model,
           system_instruction: systemInstruction,
           input: finalPromptInput,
           generation_config: {
-            thinking_level: 'high',
+            thinking_level: level,
           },
           store: false,
           response_format: {
@@ -494,11 +509,37 @@ export async function POST(req: NextRequest) {
           },
         }),
     });
-    rawText = pooled.result.output_text ?? '';
-    modelUsed = pooled.modelLabel;
+    return {
+      text: extractInteractionText(pooled.result),
+      modelLabel: pooled.modelLabel,
+    };
+  };
+
+  try {
+    let attemptResult: { text: string; modelLabel: string };
+    try {
+      attemptResult = await runSummaryAttempt(
+        preferredThinkingLevel,
+        preferredThinkingLevel === 'high' ? 42_000 : 38_000
+      );
+    } catch (firstErr) {
+      const firstPoolErr = firstErr as GeminiPoolError;
+      if (
+        preferredThinkingLevel === 'high' &&
+        (firstPoolErr.timedOut || isTimeoutError(firstErr))
+      ) {
+        console.warn('[mistake-coach] high thinking timed out, retrying at medium');
+        attemptResult = await runSummaryAttempt('medium', 34_000);
+      } else {
+        throw firstErr;
+      }
+    }
+    rawText = attemptResult.text;
+    modelUsed = attemptResult.modelLabel;
   } catch (err) {
     const poolErr = err as GeminiPoolError;
     const status = getUpstreamStatus(err);
+    console.error('[mistake-coach] request failed:', formatSafeUpstreamError(err));
     if (poolErr.noKeysConfigured) {
       return NextResponse.json(
         {
@@ -506,6 +547,15 @@ export async function POST(req: NextRequest) {
             'Mistake Coach is not configured yet. Add GEMINI_API_KEY in your Vercel Environment Variables (or hosting secrets) and redeploy.',
         },
         { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    if (poolErr.timedOut || isTimeoutError(err) || status === 504) {
+      return NextResponse.json(
+        {
+          error:
+            'Building your plan took too long this time. Try Quick Read mode, English only, or click retry.',
+        },
+        { status: 504, headers: { 'Cache-Control': 'no-store' } }
       );
     }
     if (poolErr.allQuotaExhausted || isQuotaError(err) || status === 429) {
@@ -517,11 +567,20 @@ export async function POST(req: NextRequest) {
         { status: 429, headers: { 'Cache-Control': 'no-store' } }
       );
     }
-    if (isKeyAuthError(err) || status === 401 || status === 403 || status === 400) {
+    if (isKeyAuthError(err) || status === 401 || status === 403) {
       return NextResponse.json(
         {
           error:
             'Could not connect to Gemini. Please verify your GEMINI_API_KEY variables in Vercel.',
+        },
+        { status: 502, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    if (status === 400) {
+      return NextResponse.json(
+        {
+          error:
+            'Gemini rejected the summary request format. Try switching area filter or mode and retry.',
         },
         { status: 502, headers: { 'Cache-Control': 'no-store' } }
       );

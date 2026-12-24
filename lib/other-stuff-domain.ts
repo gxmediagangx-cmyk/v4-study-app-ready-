@@ -19,6 +19,7 @@ export interface OtherStuffItem {
   priority: OtherStuffPriority;
   dateKey: string; // YYYY-MM-DD (manual daily errands or linked event date)
   subject?: string;
+  isRoutine?: boolean; // true = daily recurring routine (resets unchecked every new day); false = one-off to-do
   startTime?: string;
   endTime?: string;
   fromCalendar?: boolean;
@@ -26,6 +27,17 @@ export interface OtherStuffItem {
   createdAtMs: number;
   updatedAtMs: number;
 }
+
+export const BUILTIN_DAILY_ROUTINE_SECTIONS = [
+  'Morning Routine',
+  'Afternoon',
+  'Night Routine',
+  'Self-Care & Hair',
+] as const;
+
+const BUILTIN_ROUTINE_SECTION_SET = new Set(
+  BUILTIN_DAILY_ROUTINE_SECTIONS.map((s) => s.toLowerCase())
+);
 
 export function sanitizeOtherStuffPriority(raw: unknown): OtherStuffPriority {
   if (raw === 'high' || raw === 'medium' || raw === 'low' || raw === 'none') {
@@ -80,6 +92,7 @@ export function sanitizeOtherStuffItem(
     updatedAtMs,
   };
 
+  if (typeof raw.isRoutine === 'boolean') item.isRoutine = raw.isRoutine;
   if (description) item.description = description;
   if (subject) item.subject = subject;
   if (startTime) item.startTime = startTime;
@@ -140,6 +153,7 @@ export function buildOtherStuffFromScheduleEvent(
     priority: sanitizeOtherStuffPriority(event.priority),
     dateKey: cleanDateKey,
     subject: normalizeSubject(event.subject),
+    isRoutine: false,
     startTime: normalizeScheduleTime(event.startTime),
     endTime: normalizeScheduleTime(event.endTime),
     fromCalendar: true,
@@ -154,6 +168,28 @@ export function buildOtherStuffFromScheduleEvent(
   if (!item.startTime) delete item.startTime;
   if (!item.endTime) delete item.endTime;
   return item;
+}
+
+export function isSectionDefaultDailyRoutine(
+  sectionName: string | undefined,
+  routineTemplates: ReadonlyArray<{ name: string }> = []
+): boolean {
+  const normalized = (sectionName ?? '').trim().toLowerCase();
+  if (!normalized) return false;
+  if (BUILTIN_ROUTINE_SECTION_SET.has(normalized)) return true;
+  if (normalized.includes('routine')) return true;
+  return routineTemplates.some((tpl) => tpl.name.trim().toLowerCase() === normalized);
+}
+
+export function isOtherStuffDailyRoutine(
+  item: Pick<OtherStuffItem, 'isRoutine' | 'fromCalendar' | 'subject'>,
+  routineTemplates: ReadonlyArray<{ name: string }> = []
+): boolean {
+  if (typeof item.isRoutine === 'boolean') {
+    return item.isRoutine;
+  }
+  if (item.fromCalendar) return false;
+  return isSectionDefaultDailyRoutine(item.subject, routineTemplates);
 }
 
 export interface MissionRoutineStep {
@@ -271,4 +307,204 @@ export function sanitizeDailyMissionHistory(
     .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
     .slice(-180);
 }
+
+export interface OtherStuffRolloverResult {
+  nextItems: OtherStuffItem[];
+  resetRoutineItems: OtherStuffItem[];
+  clearedCompletedTodos: OtherStuffItem[];
+  historyEntryToRecord: DailyMissionHistoryEntry | null;
+  changed: boolean;
+}
+
+/**
+ * Idempotent new-day rollover for Personal Routines & To-Do items:
+ * - Snapshots prior day's missionHistory stats (when stale items exist before `nextDateKey`).
+ * - Daily routines (`isOtherStuffDailyRoutine(item)` === true) whose `dateKey < nextDateKey`
+ *   automatically reset to `completed: false` with `dateKey: nextDateKey` and `isRoutine: true`.
+ * - Completed one-off to-dos from prior days (`completed && dateKey < nextDateKey`) are cleared
+ *   so yesterday's finished errands don't pile up forever (unless `clearCompletedTodos === false`).
+ * - Unfinished one-off to-dos stay intact with their original `dateKey` so nothing gets lost.
+ * - Items already at `item.dateKey >= nextDateKey` are never touched, making repeated calls idempotent.
+ */
+export function rolloverOtherStuffForNewDay(
+  items: ReadonlyArray<OtherStuffItem>,
+  previousDateKey: string,
+  nextDateKey: string,
+  options: {
+    routineTemplates?: ReadonlyArray<{ name: string }>;
+    nowMs?: number;
+    clearCompletedTodos?: boolean;
+  } = {}
+): OtherStuffRolloverResult {
+  const cleanNextKey = typeof nextDateKey === 'string' ? nextDateKey.trim() : '';
+  if (!LIMITS.DATE_KEY_REGEX.test(cleanNextKey)) {
+    return {
+      nextItems: [...items],
+      resetRoutineItems: [],
+      clearedCompletedTodos: [],
+      historyEntryToRecord: null,
+      changed: false,
+    };
+  }
+
+  const nowMs =
+    typeof options.nowMs === 'number' && Number.isFinite(options.nowMs)
+      ? Math.max(1, Math.floor(options.nowMs))
+      : Date.now();
+  const clearCompletedTodos = options.clearCompletedTodos !== false;
+  const routineTemplates = options.routineTemplates ?? [];
+
+  // Snapshot stats for the day we're leaving (if it actually had items) before resetting anything.
+  let historyDateKey =
+    typeof previousDateKey === 'string' &&
+    LIMITS.DATE_KEY_REGEX.test(previousDateKey.trim()) &&
+    previousDateKey.trim() < cleanNextKey
+      ? previousDateKey.trim()
+      : '';
+
+  if (!historyDateKey) {
+    let newestStaleDate = '';
+    for (const item of items) {
+      if (LIMITS.DATE_KEY_REGEX.test(item.dateKey) && item.dateKey < cleanNextKey) {
+        if (!newestStaleDate || item.dateKey > newestStaleDate) {
+          newestStaleDate = item.dateKey;
+        }
+      }
+    }
+    historyDateKey = newestStaleDate;
+  }
+
+  let historyEntryToRecord: DailyMissionHistoryEntry | null = null;
+  if (historyDateKey) {
+    const prevDayItems = items.filter((i) => i.dateKey === historyDateKey);
+    if (prevDayItems.length > 0) {
+      const stats = computeDailyMissionsStats(prevDayItems, historyDateKey);
+      historyEntryToRecord = {
+        dateKey: historyDateKey,
+        done: stats.done,
+        total: stats.total,
+        pct: stats.pct,
+      };
+    }
+  }
+
+  const nextItems: OtherStuffItem[] = [];
+  const resetRoutineItems: OtherStuffItem[] = [];
+  const clearedCompletedTodos: OtherStuffItem[] = [];
+
+  for (const item of items) {
+    const isRoutine = isOtherStuffDailyRoutine(item, routineTemplates);
+    const isBeforeNextDay =
+      LIMITS.DATE_KEY_REGEX.test(item.dateKey) && item.dateKey < cleanNextKey;
+
+    if (isRoutine) {
+      if (isBeforeNextDay) {
+        const resetItem: OtherStuffItem = {
+          ...item,
+          completed: false,
+          dateKey: cleanNextKey,
+          isRoutine: true,
+          updatedAtMs: Math.max(item.createdAtMs, item.updatedAtMs, nowMs),
+        };
+        nextItems.push(resetItem);
+        resetRoutineItems.push(resetItem);
+      } else {
+        nextItems.push(item);
+      }
+      continue;
+    }
+
+    // One-off to-do item
+    if (clearCompletedTodos && item.completed && isBeforeNextDay) {
+      clearedCompletedTodos.push(item);
+      continue;
+    }
+
+    nextItems.push(item);
+  }
+
+  const changed = resetRoutineItems.length > 0 || clearedCompletedTodos.length > 0;
+  return {
+    nextItems: changed ? sanitizeOtherStuffList(nextItems, cleanNextKey) : [...items],
+    resetRoutineItems,
+    clearedCompletedTodos,
+    historyEntryToRecord,
+    changed,
+  };
+}
+
+export function resetDailyRoutinesForDate(
+  items: ReadonlyArray<OtherStuffItem>,
+  targetDateKey: string,
+  options: {
+    sectionName?: string;
+    routineTemplates?: ReadonlyArray<{ name: string }>;
+    nowMs?: number;
+  } = {}
+): {
+  nextItems: OtherStuffItem[];
+  updatedItems: OtherStuffItem[];
+} {
+  const cleanTargetKey = LIMITS.DATE_KEY_REGEX.test(targetDateKey)
+    ? targetDateKey
+    : getLocalDateKey();
+  const nowMs =
+    typeof options.nowMs === 'number' && Number.isFinite(options.nowMs)
+      ? Math.max(1, Math.floor(options.nowMs))
+      : Date.now();
+  const routineTemplates = options.routineTemplates ?? [];
+  const targetSection = options.sectionName?.trim();
+
+  const updatedItems: OtherStuffItem[] = [];
+  const nextItems = items.map((item) => {
+    const isRoutine = isOtherStuffDailyRoutine(item, routineTemplates);
+    const itemSection = (item.subject ?? '').trim() || 'General To-Do';
+    const matchesSection = targetSection ? itemSection === targetSection : isRoutine;
+
+    if (!matchesSection) return item;
+    if (!targetSection && !isRoutine) return item;
+
+    const needsReset =
+      item.completed ||
+      item.dateKey !== cleanTargetKey ||
+      (targetSection ? false : typeof item.isRoutine !== 'boolean');
+
+    if (!needsReset) return item;
+
+    const updated: OtherStuffItem = {
+      ...item,
+      completed: false,
+      dateKey: cleanTargetKey,
+      ...(isRoutine || targetSection ? { isRoutine: isRoutine || item.isRoutine === true } : {}),
+      updatedAtMs: Math.max(item.createdAtMs, item.updatedAtMs, nowMs),
+    };
+    updatedItems.push(updated);
+    return updated;
+  });
+
+  return {
+    nextItems: updatedItems.length > 0 ? sanitizeOtherStuffList(nextItems, cleanTargetKey) : [...items],
+    updatedItems,
+  };
+}
+
+export function clearCompletedOneOffTodos(
+  items: ReadonlyArray<OtherStuffItem>,
+  routineTemplates: ReadonlyArray<{ name: string }> = []
+): {
+  nextItems: OtherStuffItem[];
+  deletedItems: OtherStuffItem[];
+} {
+  const nextItems: OtherStuffItem[] = [];
+  const deletedItems: OtherStuffItem[] = [];
+  for (const item of items) {
+    if (item.completed && !isOtherStuffDailyRoutine(item, routineTemplates)) {
+      deletedItems.push(item);
+    } else {
+      nextItems.push(item);
+    }
+  }
+  return { nextItems, deletedItems };
+}
+
 

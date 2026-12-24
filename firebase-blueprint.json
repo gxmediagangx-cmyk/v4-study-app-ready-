@@ -565,6 +565,10 @@
           "description": "Optional subject/category label or empty string.",
           "maxLength": 48
         },
+        "isRoutine": {
+          "type": "boolean",
+          "description": "Optional flag marking whether the item is a daily repeating routine that resets unchecked each new day."
+        },
         "startTime": {
           "type": "string",
           "description": "Optional 24-hour HH:MM start time or empty string."

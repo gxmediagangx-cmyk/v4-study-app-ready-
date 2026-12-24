@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Moon, Palette, RotateCcw, Sun, Type, Zap } from 'lucide-react';
+import { Check, Moon, Palette, RotateCcw, Sun, Type, Watch, Zap } from 'lucide-react';
 import {
   DARK_THEME_CATEGORY_ORDER,
   DEFAULT_FONT_SCALE,
@@ -176,10 +176,19 @@ function ThemeSwatchPreview({
       aria-hidden="true"
       style={{
         backgroundColor: theme.preview.canvas,
-        borderColor: theme.id === 'doctor-doom' ? '#B0914F' : theme.preview.border,
+        borderColor:
+          theme.id === 'doctor-doom'
+            ? '#B0914F'
+            : theme.id === 'iron-man-mark-7'
+            ? '#D4AF37'
+            : theme.id === 'iron-man-mark-85'
+            ? '#EAB949'
+            : theme.preview.border,
         boxShadow:
           theme.id === 'doctor-doom'
             ? '0 0 10px rgba(40, 199, 111, 0.16), inset 0 0 0 1px rgba(176, 145, 79, 0.22)'
+            : theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85'
+            ? '0 0 10px rgba(212, 175, 55, 0.18), inset 0 0 0 1px rgba(185, 28, 28, 0.28)'
             : undefined,
       }}
       className={`${
@@ -498,7 +507,11 @@ export function ThemePickerPopover() {
                   : undefined
               }
               className={`group flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors ${
-                theme.id === 'doctor-doom' && active ? 'doom-theme-card-glow ' : ''
+                theme.id === 'doctor-doom' && active
+                  ? 'doom-theme-card-glow '
+                  : (theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85') && active
+                  ? 'iron-man-theme-card-glow '
+                  : ''
               }${
                 active
                   ? 'bg-violet-500/10 ring-1 ring-inset ring-violet-500/50'
@@ -512,12 +525,17 @@ export function ThemePickerPopover() {
                   {theme.id === 'doctor-doom' && (
                     <Zap className="w-3 h-3 text-[#28C76F] shrink-0" aria-hidden="true" />
                   )}
+                  {(theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85') && (
+                    <Watch className="w-3 h-3 text-[#67C7EB] shrink-0" aria-hidden="true" />
+                  )}
                 </span>
                 <span className="mt-0.5 block text-[10px] text-slate-500 dark:text-slate-400">
                   {theme.id === DEFAULT_SURFACE
                     ? 'Dark · Default'
                     : theme.id === 'doctor-doom'
                     ? 'Dark · Live FX'
+                    : theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85'
+                    ? 'Dark · Watch FX'
                     : theme.mode === 'dark'
                     ? 'Dark'
                     : 'Light'}
@@ -646,7 +664,11 @@ export function ThemeStudioPanel() {
                   : undefined
               }
               className={`p-3 rounded-xl border text-left transition-colors flex items-start gap-3 ${
-                theme.id === 'doctor-doom' && active ? 'doom-theme-card-glow ' : ''
+                theme.id === 'doctor-doom' && active
+                  ? 'doom-theme-card-glow '
+                  : (theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85') && active
+                  ? 'iron-man-theme-card-glow '
+                  : ''
               }${
                 active
                   ? 'bg-violet-500/10 ring-1 ring-inset ring-violet-500/50'
@@ -661,6 +683,9 @@ export function ThemeStudioPanel() {
                     {theme.id === 'doctor-doom' && (
                       <Zap className="w-3.5 h-3.5 text-[#28C76F] shrink-0" aria-hidden="true" />
                     )}
+                    {(theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85') && (
+                      <Watch className="w-3.5 h-3.5 text-[#67C7EB] shrink-0" aria-hidden="true" />
+                    )}
                   </span>
                   <span className="flex items-center gap-1.5 shrink-0">
                     {theme.id === DEFAULT_SURFACE && (
@@ -671,6 +696,11 @@ export function ThemeStudioPanel() {
                     {theme.id === 'doctor-doom' && !active && (
                       <span className="text-[10px] font-semibold text-[#C4A55A]">
                         Animated
+                      </span>
+                    )}
+                    {(theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85') && !active && (
+                      <span className="text-[10px] font-semibold text-[#D4AF37]">
+                        Watch FX
                       </span>
                     )}
                     {active && (

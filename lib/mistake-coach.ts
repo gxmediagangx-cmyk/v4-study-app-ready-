@@ -24,20 +24,29 @@ import { addDaysToDateKey, sanitizeText } from './tracker-shared.ts';
 
 export {
   composeMistakeCoachChatSystemInstruction,
+  composeProblemSolverSystemInstruction,
   DEFAULT_MISTAKE_COACH_LANGUAGE,
   DEFAULT_MISTAKE_COACH_MODE,
+  DEFAULT_MISTAKE_PERSPECTIVE,
+  DEFAULT_PROBLEM_SOLVER_SKILLS,
   getMistakeCoachLanguageSpec,
   getMistakeCoachModeSpec,
+  getMistakePerspectiveSpec,
   MISTAKE_COACH_LANGUAGES,
   MISTAKE_COACH_MODES,
   MISTAKE_COACH_SKILLS,
+  MISTAKE_PERSPECTIVE_OPTIONS,
   sanitizeMistakeCoachLanguage,
   sanitizeMistakeCoachMode,
   sanitizeMistakeCoachSkills,
+  sanitizeMistakePerspective,
   type MistakeCoachLanguage,
   type MistakeCoachLanguageSpec,
   type MistakeCoachMode,
   type MistakeCoachSkillId,
+  type MistakeCoachWorkspace,
+  type MistakePerspectiveMode,
+  type MistakePerspectiveSpec,
 } from './mistake-coach-skills.ts';
 
 export type MistakeCoachFocus = 'all' | MistakeCategoryId;

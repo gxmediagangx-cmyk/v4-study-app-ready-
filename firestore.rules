@@ -359,6 +359,7 @@ service cloud.firestore {
         && data.priority is string && data.priority.size() >= 1 && data.priority.size() <= 64
         && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.subject is string && data.subject.size() <= 256
+        && (!('isRoutine' in data) || data.isRoutine is bool)
         && data.startTime is string && (data.startTime == '' || data.startTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
         && data.endTime is string && (data.endTime == '' || data.endTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
         && data.fromCalendar is bool

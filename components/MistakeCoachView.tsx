@@ -17,6 +17,7 @@ import {
   FlaskConical,
   Globe,
   LifeBuoy,
+  Lightbulb,
   Loader2,
   MessageSquare,
   Pin,
@@ -24,6 +25,7 @@ import {
   Repeat,
   SlidersHorizontal,
   Sparkles,
+  Square,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
@@ -73,9 +75,10 @@ import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { MistakeCoachChat } from './MistakeCoachChat';
 
 type ResultLens = 'guard' | 'loops' | 'blindspots' | 'recovery' | 'rules';
-type CoachWorkspaceTab = 'summary' | 'chat';
+type CoachWorkspaceTab = 'summary' | 'problem-solver' | 'chat';
 
 const LANGUAGE_STORAGE_KEY = 'ruvo_mistake_coach_language_v1';
+const SUMMARY_TIMEOUT_MS = 75_000;
 
 export interface MistakeCoachViewProps {
   mistakes: MistakeEntry[];
@@ -172,6 +175,8 @@ export function MistakeCoachView({
   const [generating, setGenerating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const generateAbortRef = React.useRef<AbortController | null>(null);
+  const generateCanceledByUserRef = React.useRef(false);
 
   const effectiveMemory = externalCoachMemory ?? localFallbackMemory;
   const memoryCount = useMemo(() => countCoachMemoryItems(effectiveMemory), [effectiveMemory]);
@@ -338,6 +343,18 @@ export function MistakeCoachView({
     setActiveSkills([...getMistakeCoachModeSpec(mode).defaultSkills]);
   };
 
+  useEffect(() => {
+    return () => {
+      generateAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleCancelGenerate = () => {
+    if (!generateAbortRef.current) return;
+    generateCanceledByUserRef.current = true;
+    generateAbortRef.current.abort();
+  };
+
   const handleGenerate = async () => {
     if (generating) return;
     setErrorMessage(null);
@@ -352,6 +369,11 @@ export function MistakeCoachView({
     }
 
     setGenerating(true);
+    generateCanceledByUserRef.current = false;
+    const controller = new AbortController();
+    generateAbortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), SUMMARY_TIMEOUT_MS);
+
     try {
       const token = await getAuthToken();
       const headers: Record<string, string> = {
@@ -373,6 +395,7 @@ export function MistakeCoachView({
       const res = await fetch('/api/mistake-coach', {
         method: 'POST',
         headers,
+        signal: controller.signal,
         body: JSON.stringify({
           mistakes: matchingMistakes,
           focus,
@@ -423,9 +446,21 @@ export function MistakeCoachView({
       setSelectedSummaryId(clean.id);
       setExpandedEvidenceId(null);
       setActiveLens(clean.dailyChecklist && clean.dailyChecklist.length > 0 ? 'guard' : 'rules');
-    } catch {
-      setErrorMessage('Could not reach the analysis service. Check your connection and try again.');
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      if (isAbort && generateCanceledByUserRef.current) {
+        setErrorMessage('Stopped building your plan. Click Build my plan whenever you are ready.');
+      } else if (isAbort) {
+        setErrorMessage(
+          'Building your plan took too long. Try Quick Read mode, English only, or click retry.'
+        );
+      } else {
+        setErrorMessage('Could not reach the analysis service. Check your connection and try again.');
+      }
     } finally {
+      window.clearTimeout(timeoutId);
+      if (generateAbortRef.current === controller) generateAbortRef.current = null;
+      generateCanceledByUserRef.current = false;
       setGenerating(false);
     }
   };
@@ -469,12 +504,12 @@ export function MistakeCoachView({
 
   return (
     <div className="space-y-6 max-w-5xl">
-      {/* Top Switcher: Summary vs Chat & Voice + Language */}
+      {/* Top Switcher: Plan & Summary vs Solve a Problem vs Chat & Voice + Language */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           role="tablist"
           aria-label="Mistake Coach sections"
-          className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#111629] border border-slate-200/80 dark:border-[#1E243B] rounded-xl"
+          className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-[#111629] border border-slate-200/80 dark:border-[#1E243B] rounded-xl"
         >
           <button
             type="button"
@@ -489,6 +524,20 @@ export function MistakeCoachView({
           >
             <Sparkles className="w-3.5 h-3.5 text-violet-500" aria-hidden="true" />
             <span>Plan &amp; Summary</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceTab === 'problem-solver'}
+            onClick={() => setWorkspaceTab('problem-solver')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              workspaceTab === 'problem-solver'
+                ? 'bg-white dark:bg-[#1A2138] text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <Lightbulb className="w-3.5 h-3.5 text-violet-500" aria-hidden="true" />
+            <span>Solve a Problem</span>
           </button>
           <button
             type="button"
@@ -540,12 +589,37 @@ export function MistakeCoachView({
         </div>
       </div>
 
+      {workspaceTab === 'problem-solver' && (
+        <section
+          aria-label="Solve a problem with Mistake Coach"
+          className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 sm:p-6"
+        >
+          <MistakeCoachChat
+            key="problem-solver"
+            workspace="problem-solver"
+            mistakes={mistakes}
+            activeSummary={activeSummary}
+            todayDateKey={todayDateKey}
+            language={language}
+            mode={mode}
+            getAuthToken={getAuthToken}
+            getCoachSnapshot={getCoachSnapshot}
+            onApplyAction={onApplyCoachAction}
+            memory={effectiveMemory}
+            onChangeMemory={handleUpdateMemory}
+            cloudSyncEnabled={cloudSyncEnabled}
+          />
+        </section>
+      )}
+
       {workspaceTab === 'chat' && (
         <section
           aria-label="Chat with Mistake Coach"
           className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 sm:p-6"
         >
           <MistakeCoachChat
+            key="chat"
+            workspace="chat"
             mistakes={mistakes}
             activeSummary={activeSummary}
             todayDateKey={todayDateKey}
@@ -671,24 +745,36 @@ export function MistakeCoachView({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleGenerate()}
-            disabled={generating || matchingMistakes.length === 0}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-violet-600 hover:bg-violet-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-          >
-            {generating ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-                <span>Building your plan...</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Build my plan</span>
-              </>
+          <div className="flex items-center gap-2 shrink-0">
+            {generating && (
+              <button
+                type="button"
+                onClick={handleCancelGenerate}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-300 dark:border-[#323C5C] bg-white dark:bg-[#0B0F1A] text-slate-700 dark:text-slate-200 hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors whitespace-nowrap"
+              >
+                <Square className="w-3 h-3 fill-current shrink-0" aria-hidden="true" />
+                <span>Stop</span>
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              onClick={() => void handleGenerate()}
+              disabled={generating || matchingMistakes.length === 0}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-violet-600 hover:bg-violet-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+            >
+              {generating ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                  <span>Building your plan...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Build my plan</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Shared Coach Memory Editor inside Plan & Summary */}
@@ -1467,8 +1553,8 @@ export function MistakeCoachView({
           </h2>
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
             {mistakes.length === 0
-              ? 'Mistake Coach reads your Mistakes Review log without changing it. Log a few mistakes first, then come back here for your personal plan.'
-              : 'Pick a mode above, choose your language (English, Arabic, or Both), and click Build my plan — or switch to Chat & Voice to talk right away.'}
+              ? 'Mistake Coach reads your Mistakes Review log without changing it. Log a few mistakes first — or switch to Solve a Problem to discuss anything right now.'
+              : 'Pick a mode above, choose your language (English, Arabic, or Both), and click Build my plan — or switch to Solve a Problem or Chat & Voice.'}
           </p>
           {mistakes.length === 0 && (
             <button

@@ -66,6 +66,8 @@ export type SurfaceThemeId =
   | 'imperial-jade'
   | 'astral-lilac'
   | 'doctor-doom'
+  | 'iron-man-mark-7'
+  | 'iron-man-mark-85'
   // Light (13 total: 8 existing + 5 eye-comfort matte paper)
   | 'cloud-white'
   | 'warm-paper'
@@ -967,6 +969,44 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
       text: '#E9EFEA',
       accent: '#28C76F',
       onAccent: '#041009',
+    },
+  },
+  {
+    id: 'iron-man-mark-7',
+    name: 'Iron Man · Mark VII',
+    mode: 'dark',
+    category: 'royale-cosmic',
+    description: 'The Avengers (2012) hot-rod crimson, brushed brass gold & circular arc-reactor watches',
+    preview: {
+      canvas: '#0B0607',
+      chrome: '#0F0809',
+      card: '#140B0C',
+      inner: '#1C1012',
+      elevated: '#261518',
+      borderSubtle: '#2C181B',
+      border: '#3F2227',
+      text: '#F7EFE7',
+      accent: '#D4AF37',
+      onAccent: '#0B0607',
+    },
+  },
+  {
+    id: 'iron-man-mark-85',
+    name: 'Iron Man · Mark LXXXV',
+    mode: 'dark',
+    category: 'royale-cosmic',
+    description: 'Avengers: Endgame (2019) deep oxblood, warm metallic gold & hexagonal nano watches',
+    preview: {
+      canvas: '#090507',
+      chrome: '#0D070A',
+      card: '#120A0E',
+      inner: '#1A0F14',
+      elevated: '#24141B',
+      borderSubtle: '#2A1720',
+      border: '#3E212D',
+      text: '#FBF4EC',
+      accent: '#EAB949',
+      onAccent: '#090507',
     },
   },
 

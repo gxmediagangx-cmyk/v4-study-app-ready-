@@ -1426,6 +1426,7 @@ export function subscribeToOtherStuff(
             priority: raw.priority,
             dateKey: String(raw.dateKey ?? ''),
             subject: String(raw.subject ?? ''),
+            ...(typeof raw.isRoutine === 'boolean' ? { isRoutine: raw.isRoutine } : {}),
             startTime: String(raw.startTime ?? ''),
             endTime: String(raw.endTime ?? ''),
             fromCalendar: Boolean(raw.fromCalendar),
@@ -1475,7 +1476,7 @@ export async function saveOtherStuffToCloud(
   const path = `users/${uid}/otherStuff/${safeId}`;
   const ref = doc(db, 'users', uid, 'otherStuff', safeId);
 
-  const mutableFields = {
+  const mutableFields: Record<string, unknown> = {
     title: clean.title,
     description: clean.description ?? '',
     completed: Boolean(clean.completed),
@@ -1488,6 +1489,9 @@ export async function saveOtherStuffToCloud(
     sourceCalendarEventId: clean.sourceCalendarEventId ?? '',
     updatedAtMs: clean.updatedAtMs,
   };
+  if (typeof clean.isRoutine === 'boolean') {
+    mutableFields.isRoutine = clean.isRoutine;
+  }
 
   const createFields = {
     ...mutableFields,
@@ -1510,6 +1514,22 @@ export async function deleteOtherStuffFromCloud(uid: string, itemId: string): Pr
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export async function syncOtherStuffChangesToCloud(
+  uid: string,
+  updatedItems: ReadonlyArray<OtherStuffItem>,
+  deletedItemIds: ReadonlyArray<string>
+): Promise<void> {
+  const tasks: Promise<void>[] = [];
+  for (const item of updatedItems) {
+    tasks.push(saveOtherStuffToCloud(uid, item, true));
+  }
+  for (const id of deletedItemIds) {
+    tasks.push(deleteOtherStuffFromCloud(uid, id));
+  }
+  if (tasks.length === 0) return;
+  await Promise.all(tasks);
 }
 
 export function subscribeToStopwatchLogs(

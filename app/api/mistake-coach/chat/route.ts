@@ -28,6 +28,12 @@ import { checkRateLimit, extractBearerToken, getClientIp } from '@/lib/codex-ser
 import type { RuvoCodexSnapshot } from '@/lib/daily-tracker';
 import { verifyFirebaseIdToken } from '@/lib/firebase-auth-server';
 import {
+  extractInteractionText,
+  formatSafeUpstreamError,
+  isTimeoutError,
+  sanitizeStepsForNextTurn,
+} from '@/lib/gemini-interactions-utils';
+import {
   GEMINI_THINKING_MODELS,
   getUpstreamStatus,
   isKeyAuthError,
@@ -39,15 +45,21 @@ import {
 import {
   buildMistakeCoachChatContext,
   composeMistakeCoachChatSystemInstruction,
+  composeProblemSolverSystemInstruction,
+  DEFAULT_PROBLEM_SOLVER_SKILLS,
   MISTAKE_COACH_CHAT_LIMITS,
   sanitizeMistakeCoachChatMessages,
   sanitizeMistakeCoachLanguage,
   sanitizeMistakeCoachMode,
+  sanitizeMistakeCoachSkills,
+  sanitizeMistakePerspective,
   type MistakeCoachSummary,
+  type MistakeCoachWorkspace,
 } from '@/lib/mistake-coach';
 import { sanitizeMistakesList, type MistakeEntry } from '@/lib/mistakes-domain';
 
 export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 const MAX_REQUEST_BYTES = 2.5 * 1024 * 1024;
 
@@ -162,6 +174,9 @@ export async function POST(req: NextRequest) {
     memory?: unknown;
     clientClock?: unknown;
     intent?: unknown;
+    workspace?: unknown;
+    perspective?: unknown;
+    activeSkills?: unknown;
   };
   try {
     body = JSON.parse(rawBody) as typeof body;
@@ -180,8 +195,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const workspace: MistakeCoachWorkspace =
+    body.workspace === 'problem-solver' ? 'problem-solver' : 'chat';
   const language = sanitizeMistakeCoachLanguage(body.language);
   const mode = sanitizeMistakeCoachMode(body.mode);
+  const perspective = sanitizeMistakePerspective(body.perspective);
+  const activeSkills =
+    workspace === 'problem-solver'
+      ? sanitizeMistakeCoachSkills(
+          Array.isArray(body.activeSkills) && body.activeSkills.length > 0
+            ? body.activeSkills
+            : DEFAULT_PROBLEM_SOLVER_SKILLS
+        )
+      : sanitizeMistakeCoachSkills(body.activeSkills, mode);
   const depth = sanitizeCoachReasoningDepth(body.depth);
   const thinkingLevel = depth === 'deep' ? 'high' : 'medium';
   const maxToolHops = depth === 'deep' ? 5 : 3;
@@ -231,11 +257,15 @@ export async function POST(req: NextRequest) {
     ? formatRecentAndAllTimeProgress(snapshot, todayDateKey)
     : '';
 
-  const systemInstruction = composeMistakeCoachChatSystemInstruction(
-    language,
-    mode,
-    hasLiveTools
-  );
+  const systemInstruction =
+    workspace === 'problem-solver'
+      ? composeProblemSolverSystemInstruction({
+          language,
+          activeSkills,
+          perspective,
+          hasLiveTools,
+        })
+      : composeMistakeCoachChatSystemInstruction(language, mode, hasLiveTools);
 
   const recentMessages = messages.slice(-MISTAKE_COACH_CHAT_LIMITS.MAX_PROMPT_MESSAGES);
   const conversationTranscript = recentMessages
@@ -266,6 +296,8 @@ export async function POST(req: NextRequest) {
     if (!snapshot) {
       const pooled = await runWithGeminiKeyPool({
         models: GEMINI_THINKING_MODELS,
+        timeoutMs: workspace === 'problem-solver' ? 48_000 : 36_000,
+        maxAttempts: 2,
         execute: async ({ ai, model }) =>
           ai.interactions.create({
             model,
@@ -278,7 +310,7 @@ export async function POST(req: NextRequest) {
           }),
       });
 
-      const rawReply = (pooled.result.output_text ?? '').trim();
+      const rawReply = extractInteractionText(pooled.result);
       if (!rawReply) {
         return NextResponse.json(
           { error: 'The coach returned an empty reply. Please try asking again.' },
@@ -293,6 +325,8 @@ export async function POST(req: NextRequest) {
           actions,
           language,
           depth,
+          workspace,
+          ...(workspace === 'problem-solver' ? { perspective } : {}),
           toolsUsed: [],
           modelUsed: pooled.modelLabel,
         },
@@ -316,6 +350,8 @@ export async function POST(req: NextRequest) {
     for (let hop = 0; hop < maxToolHops; hop++) {
       const pooled = await runWithGeminiKeyPool({
         models: GEMINI_THINKING_MODELS,
+        timeoutMs: 32_000,
+        maxAttempts: 4,
         execute: async ({ ai, model }) =>
           ai.interactions.create({
             model,
@@ -344,7 +380,7 @@ export async function POST(req: NextRequest) {
       );
 
       if (functionCalls.length === 0) {
-        finalReply = (interaction.output_text ?? '').trim();
+        finalReply = extractInteractionText(interaction);
         break;
       }
 
@@ -369,7 +405,8 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      conversationSteps.push(...steps, ...resultSteps);
+      const safeReturnedSteps = sanitizeStepsForNextTurn(steps);
+      conversationSteps.push(...safeReturnedSteps, ...resultSteps);
     }
 
     // Wrap-up turn without tools if the model finished its last hop still calling tools
@@ -385,6 +422,8 @@ export async function POST(req: NextRequest) {
       });
       const wrapPooled = await runWithGeminiKeyPool({
         models: GEMINI_THINKING_MODELS,
+        timeoutMs: 32_000,
+        maxAttempts: 4,
         execute: async ({ ai, model }) =>
           ai.interactions.create({
             model,
@@ -399,7 +438,7 @@ export async function POST(req: NextRequest) {
           }),
       });
       lastModelLabel = wrapPooled.modelLabel;
-      finalReply = (wrapPooled.result.output_text ?? '').trim();
+      finalReply = extractInteractionText(wrapPooled.result);
     }
 
     if (!finalReply) {
@@ -417,6 +456,8 @@ export async function POST(req: NextRequest) {
         actions,
         language,
         depth,
+        workspace,
+        ...(workspace === 'problem-solver' ? { perspective } : {}),
         toolsUsed,
         modelUsed: lastModelLabel,
       },
@@ -425,6 +466,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const poolErr = err as GeminiPoolError;
     const status = getUpstreamStatus(err);
+    console.error(`[mistake-coach-chat:${workspace}] request failed:`, formatSafeUpstreamError(err));
     if (poolErr.noKeysConfigured) {
       return NextResponse.json(
         {
@@ -432,6 +474,15 @@ export async function POST(req: NextRequest) {
             'Mistake Coach Chat needs GEMINI_API_KEY in your Vercel Environment Variables (or hosting secrets).',
         },
         { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    if (poolErr.timedOut || isTimeoutError(err) || status === 504) {
+      return NextResponse.json(
+        {
+          error:
+            'The coach took too long to respond this time. Try Fast mode or resend your message.',
+        },
+        { status: 504, headers: { 'Cache-Control': 'no-store' } }
       );
     }
     if (poolErr.allQuotaExhausted || isQuotaError(err) || status === 429) {
@@ -443,11 +494,20 @@ export async function POST(req: NextRequest) {
         { status: 429, headers: { 'Cache-Control': 'no-store' } }
       );
     }
-    if (isKeyAuthError(err) || status === 401 || status === 403 || status === 400) {
+    if (isKeyAuthError(err) || status === 401 || status === 403) {
       return NextResponse.json(
         {
           error:
             'Could not connect to Gemini. Please verify your GEMINI_API_KEY variables in Vercel.',
+        },
+        { status: 502, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    if (status === 400) {
+      return NextResponse.json(
+        {
+          error:
+            'Gemini rejected the conversation step format. Try clearing old chat messages or retrying.',
         },
         { status: 502, headers: { 'Cache-Control': 'no-store' } }
       );
