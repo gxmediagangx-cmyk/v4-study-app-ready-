@@ -190,20 +190,29 @@ export async function POST(req: NextRequest) {
   ].join('\n');
 
   try {
+    const deadlineMs = Date.now() + 50_000;
     const pooled = await runWithGeminiKeyPool({
       models: GEMINI_TRANSCRIBE_MODELS,
       apiVersion: 'v1beta',
       timeoutMs: 30_000,
+      deadlineMs,
+      signal: req.signal,
       maxAttempts: 4,
-      execute: async ({ ai, model }) =>
-        ai.interactions.create({
-          model,
-          input: [
-            { type: 'audio', data: cleanedBase64, mime_type: mimeType },
-            { type: 'text', text: transcribePrompt },
-          ],
-          store: false,
-        }),
+      execute: async ({ ai, model, signal, attemptTimeoutMs }) =>
+        ai.interactions.create(
+          {
+            model,
+            input: [
+              { type: 'audio', data: cleanedBase64, mime_type: mimeType },
+              { type: 'text', text: transcribePrompt },
+            ],
+            store: false,
+          },
+          {
+            signal,
+            ...(attemptTimeoutMs ? { timeout_ms: attemptTimeoutMs } : {}),
+          }
+        ),
     });
 
     const transcript = extractInteractionText(pooled.result);

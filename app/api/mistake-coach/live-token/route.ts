@@ -98,10 +98,13 @@ export async function POST(req: NextRequest) {
   const newSessionExpireTime = new Date(now + 2 * 60 * 1000).toISOString();
 
   try {
+    const deadlineMs = Date.now() + 22_000;
     const pooled = await runWithGeminiKeyPool({
       models: LIVE_TRANSCRIBE_MODELS,
       apiVersion: 'v1alpha',
       timeoutMs: 12_000,
+      deadlineMs,
+      signal: req.signal,
       maxAttempts: 3,
       execute: async ({ ai, model }) =>
         ai.authTokens.create({

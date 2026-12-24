@@ -68,7 +68,7 @@ export const COACH_MEMORY_LIMITS = {
   MAX_RULES: 25,
   MAX_PROMISES: 20,
   MAX_NOTES_LEN: 1200,
-  MAX_ACTIONS_PER_REPLY: 5,
+  MAX_ACTIONS_PER_REPLY: 8,
 } as const;
 
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;

@@ -20,11 +20,17 @@ import {
   type MistakeCategoryId,
   type MistakeEntry,
 } from './mistakes-domain.ts';
+import {
+  sanitizeCoachAgentSteps,
+  type CoachAgentStep,
+} from './coach-agent-stream.ts';
 import { addDaysToDateKey, sanitizeText } from './tracker-shared.ts';
 
 export {
   composeMistakeCoachChatSystemInstruction,
   composeProblemSolverSystemInstruction,
+  composeUltraChatCriticInstruction,
+  composeUltraPlanCriticInstruction,
   DEFAULT_MISTAKE_COACH_LANGUAGE,
   DEFAULT_MISTAKE_COACH_MODE,
   DEFAULT_MISTAKE_PERSPECTIVE,
@@ -34,6 +40,7 @@ export {
   getMistakePerspectiveSpec,
   MISTAKE_COACH_LANGUAGES,
   MISTAKE_COACH_MODES,
+  MISTAKE_COACH_SKILL_CATEGORIES,
   MISTAKE_COACH_SKILLS,
   MISTAKE_PERSPECTIVE_OPTIONS,
   sanitizeMistakeCoachLanguage,
@@ -43,6 +50,8 @@ export {
   type MistakeCoachLanguage,
   type MistakeCoachLanguageSpec,
   type MistakeCoachMode,
+  type MistakeCoachSkillCategory,
+  type MistakeCoachSkillCategoryMeta,
   type MistakeCoachSkillId,
   type MistakeCoachWorkspace,
   type MistakePerspectiveMode,
@@ -121,6 +130,7 @@ export interface MistakeCoachSummary {
   mode?: MistakeCoachMode;
   activeSkills?: MistakeCoachSkillId[];
   language?: MistakeCoachLanguage;
+  thinkingDepth?: 'fast' | 'high' | 'xhigh' | 'ultra';
   confidenceLevel?: MistakeCoachConfidence;
   title: string;
   overview: string;
@@ -576,6 +586,13 @@ export function sanitizeMistakeCoachSummary(
   const confidenceLevel = sanitizeMistakeCoachConfidence(obj.confidenceLevel);
   const language =
     obj.language !== undefined ? sanitizeMistakeCoachLanguage(obj.language) : undefined;
+  const thinkingDepth =
+    obj.thinkingDepth === 'fast' ||
+    obj.thinkingDepth === 'high' ||
+    obj.thinkingDepth === 'xhigh' ||
+    obj.thinkingDepth === 'ultra'
+      ? obj.thinkingDepth
+      : undefined;
 
   const result: MistakeCoachSummary = {
     id: sanitizeMistakeCoachId(obj.id, fallbackId),
@@ -593,6 +610,7 @@ export function sanitizeMistakeCoachSummary(
   if (mode) result.mode = mode;
   if (activeSkills && activeSkills.length > 0) result.activeSkills = activeSkills;
   if (language) result.language = language;
+  if (thinkingDepth) result.thinkingDepth = thinkingDepth;
   if (confidenceLevel) result.confidenceLevel = confidenceLevel;
   if (coreInsight) result.coreInsight = coreInsight;
   if (trendAssessment) result.trendAssessment = trendAssessment;
@@ -1245,7 +1263,17 @@ export function parseMistakeCoachModelOutput(rawText: string): {
   try {
     parsed = JSON.parse(cleaned);
   } catch {
-    return null;
+    // Fallback: extract the outermost JSON object if the model added stray text outside braces.
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace === -1 || lastBrace <= firstBrace) {
+      return null;
+    }
+    try {
+      parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    } catch {
+      return null;
+    }
   }
 
   if (!parsed || typeof parsed !== 'object') return null;
@@ -1402,10 +1430,12 @@ export interface MistakeCoachChatMessage {
   createdAtMs: number;
   language?: MistakeCoachLanguage;
   viaVoice?: boolean;
-  depth?: 'fast' | 'deep';
+  depth?: 'fast' | 'high' | 'xhigh' | 'ultra' | 'deep';
   modelUsed?: string;
   toolsUsed?: MistakeCoachChatToolTrace[];
   actions?: CoachActionProposal[];
+  agentSteps?: CoachAgentStep[];
+  elapsedMs?: number;
 }
 
 export const MISTAKE_COACH_CHAT_LIMITS = {
@@ -1450,8 +1480,10 @@ export function sanitizeMistakeCoachChatMessages(
     if (obj.viaVoice) {
       msg.viaVoice = true;
     }
-    if (obj.depth === 'fast' || obj.depth === 'deep') {
+    if (obj.depth === 'fast' || obj.depth === 'high' || obj.depth === 'xhigh' || obj.depth === 'ultra') {
       msg.depth = obj.depth;
+    } else if (obj.depth === 'deep') {
+      msg.depth = 'high';
     }
     if (typeof obj.modelUsed === 'string' && obj.modelUsed.trim()) {
       msg.modelUsed = obj.modelUsed.trim().slice(0, 48);
@@ -1476,6 +1508,15 @@ export function sanitizeMistakeCoachChatMessages(
       if (cleanActions.length > 0) {
         msg.actions = cleanActions;
       }
+    }
+    if (Array.isArray(obj.agentSteps) && obj.agentSteps.length > 0) {
+      const cleanSteps = sanitizeCoachAgentSteps(obj.agentSteps);
+      if (cleanSteps.length > 0) {
+        msg.agentSteps = cleanSteps;
+      }
+    }
+    if (typeof obj.elapsedMs === 'number' && Number.isFinite(obj.elapsedMs) && obj.elapsedMs >= 0) {
+      msg.elapsedMs = Math.round(obj.elapsedMs);
     }
     out.push(msg);
   }

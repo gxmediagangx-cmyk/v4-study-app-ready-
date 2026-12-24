@@ -34,14 +34,47 @@ import {
 } from '@/lib/coach-memory';
 import {
   composeMistakeCoachSystemInstruction,
+  composeUltraPlanCriticInstruction,
   sanitizeMistakeCoachLanguage,
 } from '@/lib/mistake-coach-skills';
+import {
+  getCoachReasoningTier,
+  sanitizeCoachReasoningDepth,
+} from '@/lib/coach-intelligence';
+import {
+  COACH_AGENT_SERVER_BUDGET_MS,
+  createCoachNdjsonResponse,
+  formatElapsedMs,
+  type CoachAgentStep,
+} from '@/lib/coach-agent-stream';
 import { sanitizeMistakesList, type MistakeEntry } from '@/lib/mistakes-domain';
 
 export const runtime = 'nodejs';
-export const maxDuration = 60;
+export const maxDuration = 600;
 
-const MAX_REQUEST_BYTES = 512 * 1024;
+const MAX_REQUEST_BYTES = 3 * 1024 * 1024;
+
+function formatPoolFailureReason(reason: string, statusCode: number | null): string {
+  const code = statusCode ? `HTTP ${statusCode}` : '';
+  switch (reason) {
+    case 'timeout':
+      return code ? `timed out (${code})` : 'timed out';
+    case 'daily_quota':
+      return code ? `daily quota reached (${code})` : 'daily quota reached';
+    case 'quota':
+      return code ? `rate limit (${code})` : 'rate limit';
+    case 'auth':
+      return code ? `key rejected (${code})` : 'key rejected';
+    case 'model_unavailable':
+      return code ? `model unavailable (${code})` : 'model unavailable';
+    case 'server_error':
+      return code ? `server error (${code})` : 'server error';
+    case 'aborted':
+      return 'stopped';
+    default:
+      return code ? `rejected (${code})` : 'rejected';
+  }
+}
 
 const SUMMARY_SCHEMA = {
   type: 'object',
@@ -404,12 +437,15 @@ export async function POST(req: NextRequest) {
     mode?: unknown;
     activeSkills?: unknown;
     language?: unknown;
+    thinkingDepth?: unknown;
     previousSummary?: unknown;
     crossAppDigest?: unknown;
     memory?: unknown;
     clientClock?: unknown;
     progressDigest?: unknown;
+    stream?: unknown;
   };
+  const wantsStream = obj.stream === true;
 
   if (!Array.isArray(obj.mistakes)) {
     return NextResponse.json(
@@ -446,7 +482,7 @@ export async function POST(req: NextRequest) {
   });
   const crossAppDigest =
     typeof obj.crossAppDigest === 'string'
-      ? obj.crossAppDigest.replace(/\r\n/g, '\n').trim().slice(0, 4500)
+      ? obj.crossAppDigest.replace(/\r\n/g, '\n').trim().slice(0, 60000)
       : '';
   const cleanMemory = sanitizeCoachMemory(obj.memory);
   const memoryDigest = formatCoachMemoryForPrompt(cleanMemory, todayDateKey);
@@ -466,7 +502,7 @@ export async function POST(req: NextRequest) {
     memoryDigest,
     progressDigest,
     crossAppDigest
-      ? `CROSS-APP CONTEXT (real data across the whole app — connect habits, timers, schedule, backlog, questions, and day notes to the mistakes above):\n${crossAppDigest}`
+      ? `CROSS-APP DATA (neutral raw records across the app — schedule, daily notes/voice journal, habits, timers, backlog, questions; use your judgment to draw on what is genuinely relevant and never force connections):\n${crossAppDigest}`
       : '',
   ]
     .filter(Boolean)
@@ -478,135 +514,381 @@ export async function POST(req: NextRequest) {
     language
   );
 
-  let rawText = '';
-  let modelUsed = '';
-
-  const preferredThinkingLevel: 'low' | 'medium' | 'high' =
-    mode === 'quick-reset'
+  const requestedDepth =
+    obj.thinkingDepth !== undefined
+      ? sanitizeCoachReasoningDepth(obj.thinkingDepth)
+      : mode === 'quick-reset'
+        ? 'fast'
+        : mode === 'deep-audit'
+          ? 'xhigh'
+          : 'high';
+  const tier = getCoachReasoningTier(requestedDepth);
+  const preferredThinkingLevel: 'low' | 'medium' | 'high' | 'xhigh' =
+    obj.thinkingDepth === undefined && mode === 'quick-reset'
       ? 'low'
-      : mode === 'deep-audit'
-        ? 'high'
-        : 'medium';
+      : tier.thinkingLevel;
 
-  const runSummaryAttempt = async (level: 'low' | 'medium' | 'high', timeoutMs: number) => {
-    const pooled = await runWithGeminiKeyPool({
-      models: GEMINI_THINKING_MODELS,
-      timeoutMs,
-      maxAttempts: 4,
-      execute: async ({ ai, model }) =>
-        ai.interactions.create({
-          model,
-          system_instruction: systemInstruction,
-          input: finalPromptInput,
-          generation_config: {
-            thinking_level: level,
-          },
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: SUMMARY_SCHEMA,
-          },
-        }),
-    });
-    return {
-      text: extractInteractionText(pooled.result),
-      modelLabel: pooled.modelLabel,
-    };
+  const isThinkingRejected = (err: unknown): boolean => {
+    const status = getUpstreamStatus(err);
+    if (status !== 400) return false;
+    const msg = err instanceof Error ? err.message : String(err ?? '');
+    return /thinking[_ ]?level|xhigh/i.test(msg);
   };
 
-  try {
-    let attemptResult: { text: string; modelLabel: string };
+  const executeAnalysis = async (ctx: {
+    emitStep: (step: CoachAgentStep) => void;
+    getSteps: () => CoachAgentStep[];
+    succeed: (data: Record<string, unknown>) => void;
+    fail: (status: number, error: string) => void;
+    signal: AbortSignal;
+    startedAtMs: number;
+  }) => {
+    const deadlineMs = ctx.startedAtMs + COACH_AGENT_SERVER_BUDGET_MS;
+    const configuredKeyCount = parseGeminiApiKeys().length;
+    const maxAttempts = Math.min(40, Math.max(4, configuredKeyCount * GEMINI_THINKING_MODELS.length));
+
+    const contextExtras: string[] = [];
+    if (crossAppDigest) contextExtras.push('cross-app signals');
+    if (memoryDigest) contextExtras.push('coach memory');
+    if (progressDigest) contextExtras.push('progress history');
+    if (previousSummary) contextExtras.push('prior summary');
+
+    ctx.emitStep({
+      id: 'prepare_context',
+      kind: 'prepare',
+      label: `Loaded ${payload.totalCount} ${payload.totalCount === 1 ? 'mistake' : 'mistakes'} (${payload.unresolvedCount} open)`,
+      detail: [
+        `Mode: ${mode}`,
+        `Thinking: ${preferredThinkingLevel}`,
+        `Keys configured: ${configuredKeyCount}`,
+        ...(contextExtras.length > 0 ? [`Context: ${contextExtras.join(', ')}`] : []),
+      ].join(' · '),
+      status: 'done',
+      startedAtMs: ctx.startedAtMs,
+      durationMs: Math.max(1, Date.now() - ctx.startedAtMs),
+    });
+
+    const runSummaryAttempt = async (
+      stage: string,
+      level: 'low' | 'medium' | 'high' | 'xhigh',
+      perAttemptTimeoutMs: number,
+      overrideSystem?: string,
+      overrideInput?: string
+    ) => {
+      const attemptStartTimes = new Map<string, number>();
+
+      const pooled = await runWithGeminiKeyPool({
+        models: GEMINI_THINKING_MODELS,
+        timeoutMs: perAttemptTimeoutMs,
+        deadlineMs,
+        signal: ctx.signal,
+        maxAttempts,
+        onEvent: (event) => {
+          const stepId = `model_${stage}_att${event.attempt}`;
+          const keySlot = event.keyIndex + 1;
+          if (event.type === 'attempt_start') {
+            const now = Date.now();
+            attemptStartTimes.set(stepId, now);
+            ctx.emitStep({
+              id: stepId,
+              kind: 'thinking',
+              label: `Thinking with ${event.modelLabel} · Key #${keySlot}`,
+              detail: [
+                `Level: ${level}`,
+                `Attempt ${event.attempt}/${event.totalSlots}`,
+                event.coolingDown ? 'cooling-down slot' : undefined,
+                event.timeoutMs ? `timeout ${formatElapsedMs(event.timeoutMs)}` : undefined,
+              ]
+                .filter(Boolean)
+                .join(' · '),
+              status: 'running',
+              startedAtMs: now,
+              modelLabel: event.modelLabel,
+              keySlot,
+            });
+          } else if (event.type === 'attempt_success') {
+            ctx.emitStep({
+              id: stepId,
+              kind: 'thinking',
+              label: `Thought for ${formatElapsedMs(event.durationMs)} · ${event.modelLabel}`,
+              detail: `Key #${keySlot} · Level: ${level}`,
+              status: 'done',
+              startedAtMs: attemptStartTimes.get(stepId) ?? Date.now() - event.durationMs,
+              durationMs: event.durationMs,
+              modelLabel: event.modelLabel,
+              keySlot,
+            });
+          } else if (event.type === 'attempt_retry') {
+            ctx.emitStep({
+              id: stepId,
+              kind: 'retry',
+              label: `${event.modelLabel} · Key #${keySlot} ${formatPoolFailureReason(event.reason, event.statusCode)}`,
+              detail: `${event.message} — trying next slot`,
+              status: 'retrying',
+              startedAtMs: attemptStartTimes.get(stepId) ?? Date.now() - event.durationMs,
+              durationMs: event.durationMs,
+              modelLabel: event.modelLabel,
+              keySlot,
+              ...(event.statusCode ? { errorCode: event.statusCode } : {}),
+            });
+          } else if (event.type === 'attempt_error') {
+            ctx.emitStep({
+              id: stepId,
+              kind: 'error',
+              label: `${event.modelLabel} · Key #${keySlot} ${formatPoolFailureReason(event.reason, event.statusCode)}`,
+              detail: event.message,
+              status: 'failed',
+              startedAtMs: attemptStartTimes.get(stepId) ?? Date.now() - event.durationMs,
+              durationMs: event.durationMs,
+              modelLabel: event.modelLabel,
+              keySlot,
+              ...(event.statusCode ? { errorCode: event.statusCode } : {}),
+            });
+          }
+        },
+        execute: async ({ ai, model, signal, attemptTimeoutMs }) =>
+          ai.interactions.create(
+            {
+              model,
+              system_instruction: overrideSystem ?? systemInstruction,
+              input: overrideInput ?? finalPromptInput,
+              generation_config: {
+                thinking_level: level,
+              },
+              store: false,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: SUMMARY_SCHEMA,
+              },
+            },
+            {
+              signal,
+              ...(attemptTimeoutMs ? { timeout_ms: attemptTimeoutMs } : {}),
+            }
+          ),
+      });
+      return {
+        text: extractInteractionText(pooled.result),
+        modelLabel: pooled.modelLabel,
+      };
+    };
+
+    let rawText = '';
+    let modelUsed = '';
+
     try {
-      attemptResult = await runSummaryAttempt(
-        preferredThinkingLevel,
-        preferredThinkingLevel === 'high' ? 42_000 : 38_000
-      );
-    } catch (firstErr) {
-      const firstPoolErr = firstErr as GeminiPoolError;
-      if (
-        preferredThinkingLevel === 'high' &&
-        (firstPoolErr.timedOut || isTimeoutError(firstErr))
-      ) {
-        console.warn('[mistake-coach] high thinking timed out, retrying at medium');
-        attemptResult = await runSummaryAttempt('medium', 34_000);
-      } else {
-        throw firstErr;
+      let attemptResult: { text: string; modelLabel: string };
+      try {
+        attemptResult = await runSummaryAttempt(
+          'primary',
+          preferredThinkingLevel,
+          preferredThinkingLevel === 'low' ? 150_000 : tier.perHopTimeoutMs
+        );
+      } catch (firstErr) {
+        if (ctx.signal.aborted) throw firstErr;
+        const firstPoolErr = firstErr as GeminiPoolError;
+        const remainingMs = deadlineMs - Date.now();
+        if (preferredThinkingLevel === 'xhigh' && isThinkingRejected(firstErr)) {
+          ctx.emitStep({
+            id: 'downgrade_xhigh',
+            kind: 'retry',
+            label: 'xhigh unavailable on this key — retrying at high depth',
+            status: 'retrying',
+            startedAtMs: Date.now(),
+            errorCode: 400,
+          });
+          attemptResult = await runSummaryAttempt('fallback_high', 'high', 220_000);
+        } else if (
+          preferredThinkingLevel === 'xhigh' &&
+          (firstPoolErr.timedOut || isTimeoutError(firstErr)) &&
+          remainingMs > 25_000
+        ) {
+          ctx.emitStep({
+            id: 'fallback_high',
+            kind: 'retry',
+            label: 'Extra High thinking hit timeout — retrying at high depth',
+            detail: `Time remaining: ${formatElapsedMs(remainingMs)}`,
+            status: 'retrying',
+            startedAtMs: Date.now(),
+            errorCode: 504,
+          });
+          attemptResult = await runSummaryAttempt('fallback_high', 'high', Math.min(200_000, remainingMs - 5_000));
+        } else if (
+          preferredThinkingLevel === 'high' &&
+          (firstPoolErr.timedOut || isTimeoutError(firstErr)) &&
+          remainingMs > 20_000
+        ) {
+          console.warn('[mistake-coach] high thinking timed out, retrying at medium');
+          ctx.emitStep({
+            id: 'fallback_medium',
+            kind: 'retry',
+            label: 'High thinking hit timeout — retrying at medium depth',
+            detail: `Time remaining: ${formatElapsedMs(remainingMs)}`,
+            status: 'retrying',
+            startedAtMs: Date.now(),
+            errorCode: 504,
+          });
+          attemptResult = await runSummaryAttempt('fallback_medium', 'medium', Math.min(180_000, remainingMs - 5_000));
+        } else {
+          throw firstErr;
+        }
+      }
+      rawText = attemptResult.text;
+      modelUsed = attemptResult.modelLabel;
+    } catch (err) {
+      if (ctx.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        return;
+      }
+      const poolErr = err as GeminiPoolError;
+      const status = getUpstreamStatus(err);
+      console.error('[mistake-coach] request failed:', formatSafeUpstreamError(err));
+      if (poolErr.noKeysConfigured) {
+        ctx.fail(
+          503,
+          'Mistake Coach is not configured yet. Add GEMINI_API_KEY in your Vercel Environment Variables (or hosting secrets) and redeploy.'
+        );
+        return;
+      }
+      if (poolErr.timedOut || isTimeoutError(err) || status === 504) {
+        ctx.fail(
+          504,
+          'Building your plan hit the 10-minute timeout limit across the available slots. Check the steps below, then try Quick Read mode or retry.'
+        );
+        return;
+      }
+      if (poolErr.allQuotaExhausted || isQuotaError(err) || status === 429) {
+        ctx.fail(
+          429,
+          'All configured Gemini keys hit their limit on Helium and Hydrogen right now. Please try again shortly.'
+        );
+        return;
+      }
+      if (isKeyAuthError(err) || status === 401 || status === 403) {
+        ctx.fail(
+          502,
+          'Could not connect to Gemini. Please verify your GEMINI_API_KEY variables in Vercel.'
+        );
+        return;
+      }
+      if (status === 400) {
+        ctx.fail(
+          502,
+          'Gemini rejected the summary request format. Try switching area filter or mode and retry.'
+        );
+        return;
+      }
+      ctx.fail(502, 'Unable to generate your summary right now. Please try again.');
+      return;
+    }
+
+    const validateStart = Date.now();
+    ctx.emitStep({
+      id: 'validate_summary',
+      kind: 'validate',
+      label: 'Validating structured plan output',
+      status: 'running',
+      startedAtMs: validateStart,
+      modelLabel: modelUsed,
+    });
+
+    let parsed = parseMistakeCoachModelOutput(rawText);
+    if (!parsed) {
+      ctx.emitStep({
+        id: 'validate_summary',
+        kind: 'validate',
+        label: 'Summary response could not be parsed',
+        detail: 'Model output was empty or invalid JSON.',
+        status: 'failed',
+        startedAtMs: validateStart,
+        durationMs: Math.max(1, Date.now() - validateStart),
+        modelLabel: modelUsed,
+        errorCode: 502,
+      });
+      ctx.fail(502, 'The summary came back incomplete. Please try generating again.');
+      return;
+    }
+
+    if (tier.enableCriticPass && !ctx.signal.aborted && deadlineMs - Date.now() > 35_000) {
+      const criticStart = Date.now();
+      ctx.emitStep({
+        id: 'ultra_plan_critic',
+        kind: 'validate',
+        label: 'Ultra Critic · Auditing & upgrading structured plan',
+        status: 'running',
+        startedAtMs: criticStart,
+      });
+      try {
+        const criticInput = [
+          'ORIGINAL STUDENT DATA:',
+          finalPromptInput,
+          '',
+          'DRAFT JSON PLAN TO AUDIT & UPGRADE:',
+          JSON.stringify(parsed),
+        ].join('\n');
+        const criticLevel: 'high' | 'xhigh' =
+          deadlineMs - Date.now() > 140_000 ? 'xhigh' : 'high';
+        const refinedRes = await runSummaryAttempt(
+          'ultra_critic',
+          criticLevel,
+          Math.min(180_000, Math.max(30_000, deadlineMs - Date.now() - 10_000)),
+          composeUltraPlanCriticInstruction(language),
+          criticInput
+        );
+        const refinedParsed = parseMistakeCoachModelOutput(refinedRes.text);
+        if (refinedParsed) {
+          parsed = refinedParsed;
+          modelUsed = refinedRes.modelLabel;
+          ctx.emitStep({
+            id: 'ultra_plan_critic',
+            kind: 'validate',
+            label: `Ultra Critic · Upgraded plan (${formatElapsedMs(Date.now() - criticStart)})`,
+            status: 'done',
+            startedAtMs: criticStart,
+            durationMs: Math.max(1, Date.now() - criticStart),
+            modelLabel: refinedRes.modelLabel,
+          });
+        } else {
+          ctx.emitStep({
+            id: 'ultra_plan_critic',
+            kind: 'validate',
+            label: 'Ultra Critic · Kept primary validated plan',
+            status: 'done',
+            startedAtMs: criticStart,
+            durationMs: Math.max(1, Date.now() - criticStart),
+          });
+        }
+      } catch {
+        ctx.emitStep({
+          id: 'ultra_plan_critic',
+          kind: 'validate',
+          label: 'Ultra Critic · Kept primary validated plan',
+          status: 'done',
+          startedAtMs: criticStart,
+          durationMs: Math.max(1, Date.now() - criticStart),
+        });
       }
     }
-    rawText = attemptResult.text;
-    modelUsed = attemptResult.modelLabel;
-  } catch (err) {
-    const poolErr = err as GeminiPoolError;
-    const status = getUpstreamStatus(err);
-    console.error('[mistake-coach] request failed:', formatSafeUpstreamError(err));
-    if (poolErr.noKeysConfigured) {
-      return NextResponse.json(
-        {
-          error:
-            'Mistake Coach is not configured yet. Add GEMINI_API_KEY in your Vercel Environment Variables (or hosting secrets) and redeploy.',
-        },
-        { status: 503, headers: { 'Cache-Control': 'no-store' } }
-      );
-    }
-    if (poolErr.timedOut || isTimeoutError(err) || status === 504) {
-      return NextResponse.json(
-        {
-          error:
-            'Building your plan took too long this time. Try Quick Read mode, English only, or click retry.',
-        },
-        { status: 504, headers: { 'Cache-Control': 'no-store' } }
-      );
-    }
-    if (poolErr.allQuotaExhausted || isQuotaError(err) || status === 429) {
-      return NextResponse.json(
-        {
-          error:
-            'All configured Gemini keys hit their limit on Helium and Hydrogen right now. Please try again shortly.',
-        },
-        { status: 429, headers: { 'Cache-Control': 'no-store' } }
-      );
-    }
-    if (isKeyAuthError(err) || status === 401 || status === 403) {
-      return NextResponse.json(
-        {
-          error:
-            'Could not connect to Gemini. Please verify your GEMINI_API_KEY variables in Vercel.',
-        },
-        { status: 502, headers: { 'Cache-Control': 'no-store' } }
-      );
-    }
-    if (status === 400) {
-      return NextResponse.json(
-        {
-          error:
-            'Gemini rejected the summary request format. Try switching area filter or mode and retry.',
-        },
-        { status: 502, headers: { 'Cache-Control': 'no-store' } }
-      );
-    }
-    return NextResponse.json(
-      { error: 'Unable to generate your summary right now. Please try again.' },
-      { status: 502, headers: { 'Cache-Control': 'no-store' } }
-    );
-  }
 
-  const parsed = parseMistakeCoachModelOutput(rawText);
-  if (!parsed) {
-    return NextResponse.json(
-      { error: 'The summary came back incomplete. Please try generating again.' },
-      { status: 502, headers: { 'Cache-Control': 'no-store' } }
-    );
-  }
+    ctx.emitStep({
+      id: 'validate_summary',
+      kind: 'validate',
+      label: `Validated plan (${parsed.dailyChecklist.length} checks · ${parsed.rootLoops.length} loops · ${parsed.dos.length + parsed.donts.length} rules)`,
+      status: 'done',
+      startedAtMs: validateStart,
+      durationMs: Math.max(1, Date.now() - validateStart),
+      modelLabel: modelUsed,
+    });
 
-  return NextResponse.json(
-    {
+    ctx.succeed({
       modelUsed,
+      elapsedMs: Date.now() - ctx.startedAtMs,
       summary: {
         focus,
         mode,
         activeSkills,
         language,
+        thinkingDepth: requestedDepth,
         confidenceLevel: parsed.confidenceLevel ?? payload.confidenceEstimate,
         title: parsed.title,
         overview: parsed.overview,
@@ -623,7 +905,31 @@ export async function POST(req: NextRequest) {
         unresolvedCount: payload.unresolvedCount,
         dateRangeLabel: payload.dateRangeLabel,
       },
+    });
+  };
+
+  if (wantsStream) {
+    return createCoachNdjsonResponse(req.signal, executeAnalysis);
+  }
+
+  let jsonStatus = 200;
+  let jsonBody: Record<string, unknown> = {};
+  await executeAnalysis({
+    emitStep: () => {},
+    getSteps: () => [],
+    succeed: (data) => {
+      jsonStatus = 200;
+      jsonBody = data;
     },
-    { status: 200, headers: { 'Cache-Control': 'no-store' } }
-  );
+    fail: (status, error) => {
+      jsonStatus = status;
+      jsonBody = { error };
+    },
+    signal: req.signal,
+    startedAtMs: Date.now(),
+  });
+  return NextResponse.json(jsonBody, {
+    status: jsonStatus,
+    headers: { 'Cache-Control': 'no-store' },
+  });
 }

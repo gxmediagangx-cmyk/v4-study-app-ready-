@@ -291,7 +291,7 @@ test('sanitizeDailyState enforces blueprint volumetric limits and backward-compa
   }));
   const state = createInitialDailyState(new Date('2026-11-24T12:00:00'));
   state.studyTasks = oversizedTasks;
-  state.dayNote = 'N'.repeat(1600);
+  state.dayNote = 'N'.repeat(LIMITS.MAX_DAY_NOTE_LEN + 500);
   state.physicalActivity.note = 'P'.repeat(300);
 
   const sanitized = sanitizeDailyState(state);

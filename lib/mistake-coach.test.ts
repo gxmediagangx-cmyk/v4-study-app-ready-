@@ -248,6 +248,7 @@ test('coach daily checklist state toggles cleanly and auto-resets on a new day',
 import {
   composeMistakeCoachSystemInstruction,
   MISTAKE_COACH_MODES,
+  MISTAKE_COACH_SKILL_CATEGORIES,
   MISTAKE_COACH_SKILLS,
   sanitizeMistakeCoachMode,
   sanitizeMistakeCoachSkills,
@@ -259,7 +260,14 @@ import {
 
 test('coaching modes and skills sanitize safely and compose rich multi-skill prompts', () => {
   assert.equal(MISTAKE_COACH_MODES.length, 5);
-  assert.equal(MISTAKE_COACH_SKILLS.length, 8);
+  assert.equal(MISTAKE_COACH_SKILLS.length, 16);
+  assert.equal(MISTAKE_COACH_SKILL_CATEGORIES.length, 4);
+  for (const cat of MISTAKE_COACH_SKILL_CATEGORIES) {
+    assert.ok(
+      MISTAKE_COACH_SKILLS.some((s) => s.category === cat.id),
+      `Category ${cat.id} must have skills`
+    );
+  }
   assert.equal(sanitizeMistakeCoachMode('unknown-mode'), 'daily-guard');
   assert.equal(sanitizeMistakeCoachMode('exam-prep'), 'exam-prep');
 

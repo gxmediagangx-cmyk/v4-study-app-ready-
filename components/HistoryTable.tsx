@@ -457,9 +457,17 @@ export function HistoryTable({ records, onDeleteRecord }: HistoryTableProps) {
                                 </p>
                               )}
                               {rec.dayNote && (
-                                <p className="mt-1 text-slate-600 dark:text-slate-400">
-                                  Reflection: {rec.dayNote}
-                                </p>
+                                <div className="mt-2.5 rounded-lg bg-emerald-500/[0.05] border border-emerald-500/20 px-3 py-2">
+                                  <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 mb-1">
+                                    Daily Note / Voice Journal
+                                  </p>
+                                  <p
+                                    dir="auto"
+                                    className="text-xs text-slate-700 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed"
+                                  >
+                                    {rec.dayNote}
+                                  </p>
+                                </div>
                               )}
                             </div>
                           </div>

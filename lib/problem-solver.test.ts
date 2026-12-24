@@ -13,7 +13,11 @@ import {
   runWithGeminiKeyPool,
 } from './gemini-key-pool.ts';
 import {
+  composeMistakeCoachChatSystemInstruction,
+  composeMistakeCoachSystemInstruction,
   composeProblemSolverSystemInstruction,
+  composeUltraChatCriticInstruction,
+  composeUltraPlanCriticInstruction,
   DEFAULT_PROBLEM_SOLVER_SKILLS,
   sanitizeMistakePerspective,
 } from './mistake-coach-skills.ts';
@@ -186,3 +190,37 @@ test('composeProblemSolverSystemInstruction enforces non-dogmatic trade-off reas
   assert.ok(guardrails.includes('WATCH OLD TRAPS'));
   assert.ok(guardrails.includes('ENGLISH ONLY'));
 });
+
+test('all three coach prompt builders frame Daily Notes and Schedule as neutral open context', () => {
+  const planPrompt = composeMistakeCoachSystemInstruction('daily-guard', ['pattern-hunter'], false, 'both');
+  assert.ok(planPrompt.includes('OPEN CONTEXT RULE'));
+  assert.ok(planPrompt.includes('neutral raw data'));
+
+  const chatPrompt = composeMistakeCoachChatSystemInstruction('both', 'daily-guard', true);
+  assert.ok(chatPrompt.includes('OPEN CONTEXT & FLEXIBILITY'));
+  assert.ok(chatPrompt.includes('search_day_notes'));
+  assert.ok(chatPrompt.includes('NOT a script'));
+
+  const solverPrompt = composeProblemSolverSystemInstruction({
+    language: 'both',
+    hasLiveTools: true,
+  });
+  assert.ok(solverPrompt.includes('ADAPTIVE RESPONSE GUIDE'));
+  assert.ok(solverPrompt.includes('open raw context'));
+  assert.ok(solverPrompt.includes('search_day_notes'));
+});
+
+test('Ultra critic prompt builders enforce grounding, quality gates, and bilingual language rules', () => {
+  const chatCriticAr = composeUltraChatCriticInstruction('ar');
+  assert.match(chatCriticAr, /Ultra Critic/);
+  assert.match(chatCriticAr, /Grounding/);
+  assert.match(chatCriticAr, /ARABIC ONLY/);
+  assert.match(chatCriticAr, /ruvo-actions/);
+
+  const planCriticBoth = composeUltraPlanCriticInstruction('both');
+  assert.match(planCriticBoth, /Ultra Critic/);
+  assert.match(planCriticBoth, /ifThenCue/);
+  assert.match(planCriticBoth, /firstTenSecAction/);
+  assert.match(planCriticBoth, /ENGLISH \+ ARABIC TOGETHER/);
+});
+

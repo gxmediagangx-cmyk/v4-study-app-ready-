@@ -1,8 +1,9 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { RotateCcw, Sun } from 'lucide-react';
+import { Loader2, RotateCcw, Sun } from 'lucide-react';
 import {
   archiveDayAtomic,
   clearAllStopwatchLogsFromCloud,
@@ -92,6 +93,7 @@ import {
   sanitizeMistakeEntry,
   sanitizeMultilineTitle,
   sanitizeNextStudyFocus,
+  sanitizeDayNote,
   sanitizeNote,
   sanitizeOtherStuffItem,
   sanitizeQuestionTemplate,
@@ -212,8 +214,6 @@ import {
 import { useCodexBridge } from '@/hooks/useCodexBridge';
 import { formatCloudErrorMessage, useRuvoAuthAndSync } from '@/hooks/useRuvoAuthAndSync';
 import { AchievementsPanel } from './AchievementsPanel';
-import { BacklogWorkspace } from './BacklogWorkspace';
-import { DailyLogsView } from './DailyLogsView';
 import { DashboardQuestionsCard } from './DashboardQuestionsCard';
 import {
   ConfirmLogTimeDialog,
@@ -231,9 +231,7 @@ import {
 import { DoctorDoomAmbientFX } from './DoctorDoomEffects';
 import { IronManAmbientFX } from './IronManStopwatch';
 import { ErrorBoundary } from './ErrorBoundary';
-import { FocusStopwatchView } from './FocusStopwatchView';
 import { HabitsChecklist } from './HabitsChecklist';
-import { HistoryTable } from './HistoryTable';
 import {
   EditSplitDialog,
   MarkSplitDialog,
@@ -241,21 +239,67 @@ import {
   type PendingMarkSplit,
 } from './MarkSplitDialog';
 import { DashboardCoachChecklistCard } from './DashboardCoachChecklistCard';
-import { MistakeCoachView } from './MistakeCoachView';
-import { MistakesReview } from './MistakesReview';
 import { NewDayDialog } from './NewDayDialog';
 import { OtherStuffCard } from './OtherStuffCard';
 import { PrayerChecklist } from './PrayerChecklist';
 import { ProgressChart } from './ProgressChart';
 import { OfflineIndicator } from './PWAControls';
-import { QuestionMissionsView } from './QuestionMissionsView';
 import { ScoreStrip } from './ScoreStrip';
 import { SidebarNav, type ActiveTab } from './SidebarNav';
 import { StreakCalendarCard } from './StreakCalendarCard';
 import { StudyChecklist } from './StudyChecklist';
 import { TopHeader } from './TopHeader';
 import { WeeklyCalendar } from './WeeklyCalendar';
-import { WorkspaceProgressView, WorkspaceSettingsView } from './WorkspaceTabViews';
+
+function TabLoadingFallback({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex items-center gap-2.5 rounded-xl border border-slate-200 dark:border-[#1E243B] bg-white/80 dark:bg-[#0D111E]/80 px-5 py-8 text-xs text-slate-500 dark:text-slate-400"
+    >
+      <Loader2 className="w-4 h-4 animate-spin text-violet-500 shrink-0" aria-hidden="true" />
+      <span>Loading {label}...</span>
+    </div>
+  );
+}
+
+const BacklogWorkspace = dynamic(
+  () => import('./BacklogWorkspace').then((m) => m.BacklogWorkspace),
+  { ssr: false, loading: () => <TabLoadingFallback label="backlog" /> }
+);
+const DailyLogsView = dynamic(
+  () => import('./DailyLogsView').then((m) => m.DailyLogsView),
+  { ssr: false, loading: () => <TabLoadingFallback label="daily logs" /> }
+);
+const FocusStopwatchView = dynamic(
+  () => import('./FocusStopwatchView').then((m) => m.FocusStopwatchView),
+  { ssr: false, loading: () => <TabLoadingFallback label="focus stopwatch" /> }
+);
+const HistoryTable = dynamic(
+  () => import('./HistoryTable').then((m) => m.HistoryTable),
+  { ssr: false, loading: () => <TabLoadingFallback label="history" /> }
+);
+const MistakeCoachView = dynamic(
+  () => import('./MistakeCoachView').then((m) => m.MistakeCoachView),
+  { ssr: false, loading: () => <TabLoadingFallback label="Mistake Coach" /> }
+);
+const MistakesReview = dynamic(
+  () => import('./MistakesReview').then((m) => m.MistakesReview),
+  { ssr: false, loading: () => <TabLoadingFallback label="mistakes review" /> }
+);
+const QuestionMissionsView = dynamic(
+  () => import('./QuestionMissionsView').then((m) => m.QuestionMissionsView),
+  { ssr: false, loading: () => <TabLoadingFallback label="question missions" /> }
+);
+const WorkspaceProgressView = dynamic(
+  () => import('./WorkspaceTabViews').then((m) => m.WorkspaceProgressView),
+  { ssr: false, loading: () => <TabLoadingFallback label="insights" /> }
+);
+const WorkspaceSettingsView = dynamic(
+  () => import('./WorkspaceTabViews').then((m) => m.WorkspaceSettingsView),
+  { ssr: false, loading: () => <TabLoadingFallback label="settings" /> }
+);
 
 function formatFullDateHeading(dateKey: string, fallbackLabel: string): string {
   const match = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(dateKey);
@@ -4273,7 +4317,7 @@ function MizanWorkspace() {
     persistState(
       {
         ...dailyState,
-        dayNote: sanitizeNote(note, LIMITS.MAX_DAY_NOTE_LEN),
+        dayNote: sanitizeDayNote(note),
       },
       true
     );
@@ -5667,6 +5711,9 @@ function MizanWorkspace() {
                   onSaveMistake={handleSaveMistake}
                   onToggleResolved={handleToggleMistakeResolved}
                   onDeleteMistake={handleDeleteMistake}
+                  dayNote={dailyState.dayNote}
+                  onChangeDayNote={handleChangeDayNote}
+                  getAuthToken={handleGetAuthToken}
                 />
               )}
 

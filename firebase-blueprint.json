@@ -277,8 +277,8 @@
         },
         "dayNote": {
           "type": "string",
-          "description": "Optional reflection note for the day.",
-          "maxLength": 1500
+          "description": "Optional daily reflection / yap journal note (up to 40,000 UTF-8 bytes).",
+          "maxLength": 40000
         },
         "archivedAt": {
           "type": "string",

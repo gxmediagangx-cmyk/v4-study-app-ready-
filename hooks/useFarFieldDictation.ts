@@ -92,6 +92,8 @@ const LIVE_CONNECT_TIMEOUT_MS = 10_000;
 const LIVE_STOP_FLUSH_MS = 650;
 const LIVE_PCM_SAMPLE_RATE = 16_000;
 const SCRIPT_PROCESSOR_BUFFER = 4096;
+const PCM_WORKLET_MODULE_URL = '/audio/pcm-capture-worklet.js';
+const PCM_WORKLET_NAME = 'ruvo-pcm-capture-processor';
 
 function pickSupportedRecorderMime(): string | undefined {
   if (typeof MediaRecorder === 'undefined') return undefined;
@@ -169,6 +171,7 @@ export function useFarFieldDictation({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioOutputNodeRef = useRef<AudioNode | null>(null);
+  const workletNodeRef = useRef<AudioWorkletNode | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const silentGainRef = useRef<GainNode | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -270,6 +273,21 @@ export function useFarFieldDictation({
   }, []);
 
   const disconnectProcessor = useCallback(() => {
+    if (workletNodeRef.current) {
+      const worklet = workletNodeRef.current;
+      workletNodeRef.current = null;
+      worklet.port.onmessage = null;
+      try {
+        worklet.port.postMessage({ type: 'stop' });
+      } catch {
+        // Ignore postMessage errors if context already closed
+      }
+      try {
+        worklet.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }
     if (processorRef.current) {
       const proc = processorRef.current;
       processorRef.current = null;
@@ -811,11 +829,18 @@ export function useFarFieldDictation({
     }
 
     // Attempt live streaming transcription via ephemeral token (Vercel-safe, no real key on client).
+    const supportsAudioWorklet =
+      audioCtx !== null &&
+      typeof AudioWorkletNode !== 'undefined' &&
+      Boolean(audioCtx.audioWorklet && typeof audioCtx.audioWorklet.addModule === 'function');
+    const supportsScriptProcessor =
+      audioCtx !== null && typeof audioCtx.createScriptProcessor === 'function';
+
     if (
       !onLiveDraftChangeRef.current ||
       audioCtx === null ||
       tapNode === null ||
-      typeof audioCtx.createScriptProcessor !== 'function'
+      (!supportsAudioWorklet && !supportsScriptProcessor)
     ) {
       startClipRecorder(
         recordStream,
@@ -870,8 +895,18 @@ export function useFarFieldDictation({
       const model = tokenData.model || 'gemini-3.5-transcribe-live';
       const languageCodes = Array.isArray(tokenData.languageCodes) ? tokenData.languageCodes : [];
 
+      // Initialize live reconciliation buffer strictly from the user's current draft & caret
+      // BEFORE opening the WebSocket so early packets are never dropped.
+      const initial = getInitialDraftRef.current?.() ?? { text: '' };
+      liveStateRef.current = createLiveDictationState(initial.text, initial.selectionStart);
+      liveStartedFromEmptyRef.current = initial.text.trim().length === 0;
+      liveReceivedTextRef.current = false;
+      liveUserEditedRef.current = false;
+
       let opened = false;
       let connectAttemptFailed = false;
+      let closedBeforeReady = false;
+      let goAwayBeforeReady = false;
       const connectPromise = liveAi.live.connect({
         model,
         config: {
@@ -886,8 +921,12 @@ export function useFarFieldDictation({
           },
           onmessage: (message) => {
             if (seq !== sessionSeqRef.current || connectAttemptFailed) return;
-            if (message.goAway && liveActiveRef.current) {
-              finishLiveSession('goaway');
+            if (message.goAway) {
+              if (liveActiveRef.current) {
+                finishLiveSession('goaway');
+              } else {
+                goAwayBeforeReady = true;
+              }
               return;
             }
 
@@ -968,6 +1007,8 @@ export function useFarFieldDictation({
             if (seq !== sessionSeqRef.current || connectAttemptFailed) return;
             if (liveActiveRef.current && !stoppingLiveRef.current) {
               finishLiveSession('drop');
+            } else if (!liveActiveRef.current) {
+              closedBeforeReady = true;
             }
           },
           onclose: () => {
@@ -978,6 +1019,8 @@ export function useFarFieldDictation({
             }
             if (liveActiveRef.current) {
               finishLiveSession('drop');
+            } else {
+              closedBeforeReady = true;
             }
           },
         },
@@ -1016,9 +1059,19 @@ export function useFarFieldDictation({
         } catch {
           // Ignore close errors
         }
+        liveStateRef.current = null;
         cleanupAudio();
         setTrackedStatus('idle');
         return;
+      }
+
+      if (closedBeforeReady || goAwayBeforeReady) {
+        try {
+          session.close();
+        } catch {
+          // Ignore close errors
+        }
+        throw new Error('Live voice session closed before startup finished.');
       }
 
       if (!opened) {
@@ -1026,29 +1079,20 @@ export function useFarFieldDictation({
         opened = true;
       }
 
-      // Initialize live reconciliation buffer strictly from the user's current draft & caret
-      const initial = getInitialDraftRef.current?.() ?? { text: '' };
-      liveStateRef.current = createLiveDictationState(initial.text, initial.selectionStart);
-      liveStartedFromEmptyRef.current = initial.text.trim().length === 0;
-      liveReceivedTextRef.current = false;
-      liveUserEditedRef.current = false;
       liveSessionRef.current = session as unknown as LiveSessionHandle;
       liveActiveRef.current = true;
 
-      // Tap processed far-field audio node into a silent 16kHz PCM stream
-      const processor = liveAudioCtx.createScriptProcessor(SCRIPT_PROCESSOR_BUFFER, 1, 1);
+      // Tap processed far-field audio node into a silent 16kHz PCM stream.
+      // Prefer off-main-thread AudioWorklet; fall back to ScriptProcessor only if unavailable.
       const silentGain = liveAudioCtx.createGain();
       silentGain.gain.value = 0;
-
-      processorRef.current = processor;
       silentGainRef.current = silentGain;
 
       const sampleRate = liveAudioCtx.sampleRate;
-      processor.onaudioprocess = (event) => {
+      const pushPcmFrame = (input: Float32Array) => {
         if (!liveActiveRef.current || stoppingLiveRef.current) return;
         const activeSession = liveSessionRef.current;
         if (!activeSession) return;
-        const input = event.inputBuffer.getChannelData(0);
         const pcmBytes = downsampleToPcm16(input, sampleRate, LIVE_PCM_SAMPLE_RATE);
         if (pcmBytes.length === 0) return;
         try {
@@ -1063,9 +1107,56 @@ export function useFarFieldDictation({
         }
       };
 
-      liveTapNode.connect(processor);
-      processor.connect(silentGain);
-      silentGain.connect(liveAudioCtx.destination);
+      let workletAttached = false;
+      if (supportsAudioWorklet) {
+        try {
+          await liveAudioCtx.audioWorklet.addModule(PCM_WORKLET_MODULE_URL);
+          if (seq !== sessionSeqRef.current || cancelFlagRef.current || closedBeforeReady || goAwayBeforeReady) {
+            throw new Error('Live voice session stopped while initializing audio worklet.');
+          }
+          const workletNode = new AudioWorkletNode(liveAudioCtx, PCM_WORKLET_NAME, {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [1],
+          });
+          workletNodeRef.current = workletNode;
+          workletNode.port.onmessage = (event) => {
+            if (event.data instanceof ArrayBuffer) {
+              pushPcmFrame(new Float32Array(event.data));
+            }
+          };
+          liveTapNode.connect(workletNode);
+          workletNode.connect(silentGain);
+          silentGain.connect(liveAudioCtx.destination);
+          workletAttached = true;
+        } catch {
+          if (seq !== sessionSeqRef.current || cancelFlagRef.current || closedBeforeReady || goAwayBeforeReady) {
+            throw new Error('Live voice session stopped before recording started.');
+          }
+          if (workletNodeRef.current) {
+            try {
+              workletNodeRef.current.disconnect();
+            } catch {
+              // Ignore disconnect errors
+            }
+            workletNodeRef.current = null;
+          }
+        }
+      }
+
+      if (!workletAttached) {
+        if (!supportsScriptProcessor) {
+          throw new Error('No supported audio capture node available in this browser.');
+        }
+        const processor = liveAudioCtx.createScriptProcessor(SCRIPT_PROCESSOR_BUFFER, 1, 1);
+        processorRef.current = processor;
+        processor.onaudioprocess = (event) => {
+          pushPcmFrame(event.inputBuffer.getChannelData(0));
+        };
+        liveTapNode.connect(processor);
+        processor.connect(silentGain);
+        silentGain.connect(liveAudioCtx.destination);
+      }
 
       sessionStartedAtRef.current = Date.now();
       setElapsedSec(0);

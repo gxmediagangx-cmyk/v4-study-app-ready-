@@ -36,6 +36,7 @@ import {
   sanitizeMistakeCoachId,
   sanitizeMistakeCoachSummary,
   sanitizeMistakeEntry,
+  sanitizeDayNote,
   sanitizeNote,
   sanitizeOtherStuffItem,
   sanitizeQuestionId,
@@ -238,7 +239,7 @@ function serializeRecordCreatePayload(uid: string, archivedRecord: DailyRecord) 
       cleanArchiveState.socialConnections.calledFriend.note,
       LIMITS.MAX_NOTE_LEN
     ),
-    dayNote: sanitizeNote(cleanArchiveState.dayNote, LIMITS.MAX_DAY_NOTE_LEN),
+    dayNote: sanitizeDayNote(cleanArchiveState.dayNote),
     archivedAt: serverTimestamp(),
   };
 }

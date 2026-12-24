@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronUp, Circle, History } from 'lucide-react';
+import { BookMarked, CheckCircle2, ChevronDown, ChevronUp, Circle, History } from 'lucide-react';
 import {
   computeDaySummary,
   type DailyRecord,
@@ -122,6 +122,12 @@ export function DailyLogsView({
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {dailyState.dayNote.trim().length > 0 && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                <BookMarked className="w-3 h-3" aria-hidden="true" />
+                <span>Note</span>
+              </span>
+            )}
             <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/20">
               Live Draft
             </span>
@@ -204,6 +210,21 @@ export function DailyLogsView({
                 </ul>
               )}
             </div>
+
+            {dailyState.dayNote.trim().length > 0 && (
+              <div className="md:col-span-2 pt-3 border-t border-slate-100 dark:border-[#1A2036] space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  <BookMarked className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Today&apos;s Daily Note / Voice Journal</span>
+                </div>
+                <p
+                  dir="auto"
+                  className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed rounded-lg bg-emerald-500/[0.05] border border-emerald-500/20 px-3 py-2.5"
+                >
+                  {dailyState.dayNote}
+                </p>
+              </div>
+            )}
           </div>
         )}
       </section>

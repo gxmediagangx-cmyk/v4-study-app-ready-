@@ -1,3 +1,5 @@
+import type { ClientClockContext } from './coach-clock-and-balance.ts';
+import type { CoachMemory } from './coach-memory.ts';
 import type { RuvoCodexSnapshot } from './daily-tracker.ts';
 import { getMistakeCategoryMeta, type MistakeEntry } from './mistakes-domain.ts';
 import { isMissionCompleted } from './question-missions.ts';
@@ -6,6 +8,7 @@ import {
   WEEKDAY_NAMES,
   type DailyRecord,
   type StudyTask,
+  type WeeklyScheduleDateOverride,
 } from './tracker-shared.ts';
 
 /* ============================================================================
@@ -49,6 +52,31 @@ export interface DayNoteCorrelation {
   dayNote: string;
 }
 
+export interface RecentDayNoteEntry {
+  dateKey: string;
+  isToday: boolean;
+  dayLabel: string;
+  overallScore: number;
+  mistakesCount: number;
+  unresolvedMistakesCount: number;
+  dayNote: string;
+  totalChars: number;
+}
+
+export interface ScheduleEventDigestItem {
+  title: string;
+  subject: string;
+  recurrence: 'weekly' | 'once';
+  dayOfWeek: number;
+  weekday: string;
+  dateKey: string | null;
+  startTime: string;
+  endTime: string | null;
+  priority: string;
+  note: string | null;
+  overrides: Record<string, WeeklyScheduleDateOverride> | null;
+}
+
 export interface CrossAppSignals {
   activeDateKey: string;
   overview: {
@@ -84,6 +112,7 @@ export interface CrossAppSignals {
     marathonSessionDays: DayBucketMetric;
   };
   scheduleLoad: WeekdayLoadSignal[];
+  scheduleEvents: ScheduleEventDigestItem[];
   subjectPressure: SubjectPressureSignal[];
   backlog: {
     openCount: number;
@@ -98,6 +127,8 @@ export interface CrossAppSignals {
     olderUnfinishedMissions: number;
   };
   dayNotesWithMistakes: DayNoteCorrelation[];
+  recentDayNotes: RecentDayNoteEntry[];
+  totalDayNotesCount: number;
   keyFindings: string[];
 }
 
@@ -187,12 +218,14 @@ export function computeCrossAppSignals(snapshot: RuvoCodexSnapshot): CrossAppSig
 
   const seenDates = new Set<string>();
   const dayNotesWithMistakes: DayNoteCorrelation[] = [];
+  const allDayNotes: RecentDayNoteEntry[] = [];
 
   for (const rec of records) {
     if (!rec.dateKey || seenDates.has(rec.dateKey)) continue;
     seenDates.add(rec.dateKey);
     const dayMistakes = mistakesByDate.get(rec.dateKey) ?? [];
     const mCount = dayMistakes.length;
+    const unresolvedCount = dayMistakes.filter((m) => !m.resolved).length;
 
     const habitsDone = countRecordHabitsDone(rec);
     if (habitsDone < 2) {
@@ -212,32 +245,58 @@ export function computeCrossAppSignals(snapshot: RuvoCodexSnapshot): CrossAppSig
     }
 
     const note = (rec.dayNote ?? '').trim();
-    if (note && mCount > 0) {
-      dayNotesWithMistakes.push({
+    if (note) {
+      allDayNotes.push({
         dateKey: rec.dateKey,
+        isToday: false,
         dayLabel: rec.dayLabel || rec.dateKey,
         overallScore: rec.overallScore,
         mistakesCount: mCount,
-        unresolvedMistakesCount: dayMistakes.filter((m) => !m.resolved).length,
-        dayNote: note.slice(0, 320),
+        unresolvedMistakesCount: unresolvedCount,
+        dayNote: note.slice(0, 4000),
+        totalChars: note.length,
+      });
+      if (mCount > 0) {
+        dayNotesWithMistakes.push({
+          dateKey: rec.dateKey,
+          dayLabel: rec.dayLabel || rec.dateKey,
+          overallScore: rec.overallScore,
+          mistakesCount: mCount,
+          unresolvedMistakesCount: unresolvedCount,
+          dayNote: note.slice(0, 4000),
+        });
+      }
+    }
+  }
+
+  // Include active day note regardless of whether mistakes were logged today.
+  const activeDayMistakes = mistakesByDate.get(activeDateKey) ?? [];
+  const activeNote = (snapshot.overview?.dayNote ?? '').trim();
+  if (activeNote && !seenDates.has(activeDateKey)) {
+    const activeUnresolved = activeDayMistakes.filter((m) => !m.resolved).length;
+    allDayNotes.push({
+      dateKey: activeDateKey,
+      isToday: true,
+      dayLabel: snapshot.dayLabel || activeDateKey,
+      overallScore: snapshot.overview?.summary?.overallScore ?? 0,
+      mistakesCount: activeDayMistakes.length,
+      unresolvedMistakesCount: activeUnresolved,
+      dayNote: activeNote.slice(0, 4000),
+      totalChars: activeNote.length,
+    });
+    if (activeDayMistakes.length > 0) {
+      dayNotesWithMistakes.push({
+        dateKey: activeDateKey,
+        dayLabel: snapshot.dayLabel || activeDateKey,
+        overallScore: snapshot.overview?.summary?.overallScore ?? 0,
+        mistakesCount: activeDayMistakes.length,
+        unresolvedMistakesCount: activeUnresolved,
+        dayNote: activeNote.slice(0, 4000),
       });
     }
   }
 
-  // Include active day note if it isn't archived yet and has mistakes
-  const activeDayMistakes = mistakesByDate.get(activeDateKey) ?? [];
-  const activeNote = (snapshot.overview?.dayNote ?? '').trim();
-  if (activeNote && activeDayMistakes.length > 0 && !seenDates.has(activeDateKey)) {
-    dayNotesWithMistakes.push({
-      dateKey: activeDateKey,
-      dayLabel: snapshot.dayLabel || activeDateKey,
-      overallScore: snapshot.overview?.summary?.overallScore ?? 0,
-      mistakesCount: activeDayMistakes.length,
-      unresolvedMistakesCount: activeDayMistakes.filter((m) => !m.resolved).length,
-      dayNote: activeNote.slice(0, 320),
-    });
-  }
-
+  allDayNotes.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
   dayNotesWithMistakes.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
 
   // 2) Focus timers & marathon session length vs. mistakes
@@ -343,6 +402,30 @@ export function computeCrossAppSignals(snapshot: RuvoCodexSnapshot): CrossAppSig
       if (!slot.lessonSubjects.includes(subj)) slot.lessonSubjects.push(subj);
     }
   }
+
+  const scheduleEvents: ScheduleEventDigestItem[] = schedule
+    .map((ev) => {
+      const overrideKeys = ev.overrides ? Object.keys(ev.overrides) : [];
+      const cleanNote = (ev.note ?? '').replace(/\s+/g, ' ').trim();
+      return {
+        title: ev.title,
+        subject: normalizeSubjectKey(ev.subject),
+        recurrence: ev.recurrence,
+        dayOfWeek: ev.dayOfWeek,
+        weekday: WEEKDAY_NAMES[ev.dayOfWeek] ?? '',
+        dateKey: ev.dateKey ?? null,
+        startTime: ev.startTime,
+        endTime: ev.endTime ?? null,
+        priority: ev.priority,
+        note: cleanNote || null,
+        overrides: overrideKeys.length > 0 ? ev.overrides ?? null : null,
+      };
+    })
+    .sort((a, b) => {
+      if (a.recurrence !== b.recurrence) return a.recurrence === 'weekly' ? -1 : 1;
+      if (a.dayOfWeek !== b.dayOfWeek) return a.dayOfWeek - b.dayOfWeek;
+      return a.startTime.localeCompare(b.startTime);
+    });
 
   for (const m of mistakes) {
     const dow = getWeekdayFromDateKey(m.dateKey);
@@ -535,6 +618,7 @@ export function computeCrossAppSignals(snapshot: RuvoCodexSnapshot): CrossAppSig
       marathonSessionDays: makeBucket(marathonDays, marathonMistakes),
     },
     scheduleLoad,
+    scheduleEvents,
     subjectPressure,
     backlog: {
       openCount: openBacklog.length,
@@ -548,16 +632,38 @@ export function computeCrossAppSignals(snapshot: RuvoCodexSnapshot): CrossAppSig
       waitingQuestions: questionSummary.waitingQuestionsCount,
       olderUnfinishedMissions: questionSummary.olderUnfinishedCount,
     },
-    dayNotesWithMistakes: dayNotesWithMistakes.slice(0, 10),
+    dayNotesWithMistakes: dayNotesWithMistakes.slice(0, 25),
+    recentDayNotes: allDayNotes.slice(0, 60),
+    totalDayNotesCount: allDayNotes.length,
     keyFindings,
   };
+}
+
+function formatScheduleOverridesBrief(
+  overrides: Record<string, WeeklyScheduleDateOverride> | null,
+  activeDateKey: string
+): string {
+  if (!overrides) return '';
+  const entries = Object.entries(overrides)
+    .filter(([dk]) => !activeDateKey || dk >= activeDateKey)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(0, 5);
+  if (entries.length === 0) return '';
+  const parts = entries.map(([dk, ov]) => {
+    if (ov.cancelled) return `${dk} cancelled`;
+    if (ov.startTime) {
+      return `${dk} moved to ${ov.startTime}${ov.endTime ? `-${ov.endTime}` : ''}`;
+    }
+    return '';
+  }).filter(Boolean);
+  return parts.length > 0 ? ` [overrides: ${parts.join(', ')}]` : '';
 }
 
 export function formatCrossAppSignalsDigest(signals: CrossAppSignals): string {
   const lines: string[] = [
     `FULL-APP SNAPSHOT (${signals.activeDateKey}):`,
     `- Today score: ${signals.overview.activeOverallScore}% (Study ${signals.overview.activeStudyPct}%) | Archived days: ${signals.overview.archivedDaysCount} (avg ${signals.overview.avgScore}%, avg prayers ${signals.overview.avgPrayers}/5, prayer streak ${signals.overview.currentPrayerStreak}d)`,
-    `- Mistakes: ${signals.overview.totalMistakes} total (${signals.overview.unresolvedMistakes} open) | Backlog: ${signals.backlog.openCount} open (${signals.backlog.examBoundCount} exam-bound, ${signals.backlog.overdueCount} overdue, ~${signals.backlog.totalEstimatedOpenMin} min) | Questions: ${signals.questions.activeMissions} active missions (${signals.questions.remainingQuestions} left, ${signals.questions.waitingQuestions} waiting) | Stopwatch logs: ${signals.timers.stopwatchSessionsCount}`,
+    `- Mistakes: ${signals.overview.totalMistakes} total (${signals.overview.unresolvedMistakes} open) | Daily notes: ${signals.totalDayNotesCount} saved | Schedule entries: ${signals.scheduleEvents.length} | Backlog: ${signals.backlog.openCount} open (${signals.backlog.examBoundCount} exam-bound, ${signals.backlog.overdueCount} overdue, ~${signals.backlog.totalEstimatedOpenMin} min) | Questions: ${signals.questions.activeMissions} active missions (${signals.questions.remainingQuestions} left, ${signals.questions.waitingQuestions} waiting) | Stopwatch logs: ${signals.timers.stopwatchSessionsCount}`,
   ];
 
   if (signals.keyFindings.length > 0) {
@@ -574,13 +680,50 @@ export function formatCrossAppSignalsDigest(signals: CrossAppSignals): string {
     });
   }
 
-  if (signals.dayNotesWithMistakes.length > 0) {
-    lines.push('', 'DAY NOTES ON DAYS WITH MISTAKES:');
-    signals.dayNotesWithMistakes.slice(0, 5).forEach((d) => {
+  if (signals.scheduleEvents.length > 0) {
+    lines.push('', 'SCHEDULE (raw weekly lessons, one-off events & date overrides):');
+    signals.scheduleEvents.slice(0, 40).forEach((ev) => {
+      const when =
+        ev.recurrence === 'weekly'
+          ? `Every ${ev.weekday}`
+          : ev.dateKey
+            ? `Once (${ev.dateKey})`
+            : ev.weekday;
+      const timeRange = ev.endTime ? `${ev.startTime}-${ev.endTime}` : ev.startTime;
+      const notePart = ev.note ? ` — note: "${ev.note}"` : '';
+      const ovPart = formatScheduleOverridesBrief(ev.overrides, signals.activeDateKey);
       lines.push(
-        `- ${d.dateKey} (score ${d.overallScore}%, ${d.mistakesCount} mistakes): "${d.dayNote}"`
+        `- ${when} ${timeRange} | ${ev.subject}: ${ev.title} (${ev.priority})${notePart}${ovPart}`
       );
     });
+  }
+
+  const notesForDigest =
+    signals.recentDayNotes.length > 0
+      ? signals.recentDayNotes
+      : signals.dayNotesWithMistakes.map((d) => ({
+          ...d,
+          isToday: d.dateKey === signals.activeDateKey,
+          totalChars: d.dayNote.length,
+        }));
+
+  if (notesForDigest.length > 0) {
+    lines.push(
+      '',
+      `RECENT DAILY NOTES / VOICE JOURNAL (${signals.totalDayNotesCount} total saved across all days, including 0-mistake days; treat strictly as raw student context):`
+    );
+    notesForDigest.slice(0, 20).forEach((d) => {
+      const clipped = d.dayNote.length > 2500 ? `${d.dayNote.slice(0, 2500)}…` : d.dayNote;
+      const todayTag = d.isToday ? ' · today' : '';
+      lines.push(
+        `- ${d.dateKey}${todayTag} (score ${d.overallScore}%, ${d.mistakesCount} mistakes): "${clipped}"`
+      );
+    });
+    if (signals.totalDayNotesCount > 20) {
+      lines.push(
+        `- (${signals.totalDayNotesCount - 20} older notes are also saved in Daily Logs and searchable via search_day_notes.)`
+      );
+    }
   }
 
   return lines.join('\n');
@@ -592,13 +735,26 @@ export function formatCrossAppSignalsDigest(signals: CrossAppSignals): string {
 
 export type CoachReadToolName =
   | 'search_mistakes'
+  | 'search_day_notes'
   | 'get_day_details'
   | 'get_schedule_overview'
   | 'get_study_and_timers'
   | 'get_backlog_and_questions'
   | 'compare_periods'
   | 'get_cross_app_insights'
-  | 'get_saved_summaries';
+  | 'get_saved_summaries'
+  | 'analyze_mistake_clusters'
+  | 'detect_streaks_and_slumps'
+  | 'get_time_budget_forecast'
+  | 'find_blind_spots_and_contradictions'
+  | 'get_subject_deep_dive'
+  | 'get_task_accuracy_audit'
+  | 'get_weekly_report_card';
+
+export interface CoachToolRuntimeContext {
+  memory?: CoachMemory | null;
+  clientClock?: ClientClockContext | null;
+}
 
 export interface CoachReadToolDeclaration {
   type: 'function';
@@ -628,6 +784,24 @@ export const COACH_READ_TOOLS: readonly CoachReadToolDeclaration[] = [
   },
   {
     type: 'function',
+    name: 'search_day_notes',
+    description:
+      'Search and read Daily Notes / Voice Journal entries across today and archived Daily Logs (including 0-mistake days) by keyword in English or Arabic or by date range.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Optional keyword to match inside Daily Notes (supports English & Arabic).',
+        },
+        dateFrom: { type: 'string', description: 'Optional start date YYYY-MM-DD.' },
+        dateTo: { type: 'string', description: 'Optional end date YYYY-MM-DD.' },
+        limit: { type: 'integer', description: 'Max notes to return (1 to 40, default 15).' },
+      },
+    },
+  },
+  {
+    type: 'function',
     name: 'get_day_details',
     description:
       'Inspect everything that happened on a specific date (today or archived): overall score, prayers, habits, day note, study tasks with planned vs actual minutes, mistakes, and stopwatch sessions.',
@@ -642,7 +816,7 @@ export const COACH_READ_TOOLS: readonly CoachReadToolDeclaration[] = [
     type: 'function',
     name: 'get_schedule_overview',
     description:
-      'Get the weekly lesson schedule grouped by day of week (Sunday to Saturday), highlighting overloaded days and how many mistakes happen on each weekday.',
+      'Get the full schedule (weekly recurring lessons, one-off events, event notes, date overrides such as cancelled/moved classes, and today’s resolved occurrences) plus weekday load and mistake counts.',
     parameters: {
       type: 'object',
       properties: {},
@@ -706,6 +880,87 @@ export const COACH_READ_TOOLS: readonly CoachReadToolDeclaration[] = [
       properties: {
         limit: { type: 'integer', description: 'Max summaries to return (1 to 15, default 5).' },
       },
+    },
+  },
+  {
+    type: 'function',
+    name: 'analyze_mistake_clusters',
+    description:
+      'Cluster ALL mistakes across subjects, categories, and English/Arabic wording into recurring problem loops with exact counts, distinct days, resolution rates, repeat-after-note flags, and recency.',
+    parameters: {
+      type: 'object',
+      properties: {
+        subject: { type: 'string', description: 'Optional subject filter.' },
+        unresolvedOnly: { type: 'boolean', description: 'If true, cluster only unresolved mistakes.' },
+        minCount: { type: 'integer', description: 'Minimum cluster size to return (1 to 5, default 1).' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'detect_streaks_and_slumps',
+    description:
+      'Analyze chronological daily logs to compute best/current streaks, score volatility, recovery speed after slump days, and warning signals appearing 1–2 days before low-score days.',
+    parameters: {
+      type: 'object',
+      properties: {
+        lookbackDays: { type: 'integer', description: 'Number of most recent logged days to scan (7 to 365, default 60).' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_time_budget_forecast',
+    description:
+      'Calculate realistic remaining capacity today by comparing time left until bedtime against today’s remaining schedule events, unfinished planned tasks, and exam-bound/overdue backlog.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    type: 'function',
+    name: 'find_blind_spots_and_contradictions',
+    description:
+      'Detect gaps between stated intentions and actual execution: broken promises past due, subjects getting heavy study time with rising open mistakes, exam-bound subjects getting zero study time, and repeat-after-note patterns.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_subject_deep_dive',
+    description:
+      'Build a complete single-subject dossier combining mistakes timeline, unresolved ratio, repeat-after-note count, open backlog, unanswered questions, study minutes, scheduled lessons, and matching Daily Notes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        subject: { type: 'string', description: 'Subject name (English or Arabic), e.g., Physics, Chemistry, Arabic.' },
+      },
+      required: ['subject'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_task_accuracy_audit',
+    description:
+      'Compare planned vs. actual focused minutes across today and archived task trees (up to 90 days) to measure estimation bias per subject and recommend realistic time buffer multipliers.',
+    parameters: {
+      type: 'object',
+      properties: {
+        subject: { type: 'string', description: 'Optional subject filter.' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_weekly_report_card',
+    description:
+      'Generate an exact executive scorecard comparing the last 7 days vs. the prior 7 days vs. the last 30 days across score, study completion, prayers, habits, focus hours, mistakes logged/resolved, and peak/slump weekdays.',
+    parameters: {
+      type: 'object',
+      properties: {},
     },
   },
 ] as const;
@@ -779,10 +1034,69 @@ function summarizePeriod(
   };
 }
 
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  if (!DATE_KEY_RE.test(dateKey)) return dateKey;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function parseTimeToMinutes(raw: string | undefined | null): number | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(raw.trim());
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+const CLUSTER_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'was', 'were', 'not', 'but',
+  'when', 'then', 'into', 'out', 'all', 'too', 'very', 'just', 'like', 'after', 'before',
+  'again', 'did', 'got', 'had', 'its', 'are', 'you', 'your', 'my', 'our', 'about', 'over',
+  'في', 'من', 'على', 'الى', 'إلى', 'عن', 'مع', 'كان', 'كنت', 'اللي', 'ده', 'دي', 'بس', 'مش',
+  'ولا', 'او', 'أو', 'كل', 'بعد', 'قبل', 'لما', 'عشان', 'علشان', 'تاني', 'انا', 'أنا', 'هو', 'هي',
+]);
+
+function extractMeaningfulTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 3 && !CLUSTER_STOPWORDS.has(w));
+}
+
+function tokenizeMistakeForClustering(m: MistakeEntry): Set<string> {
+  const combined = `${m.mistake ?? ''} ${m.lesson ?? ''} ${m.avoidRepeat ?? ''}`;
+  const raw = extractMeaningfulTokens(combined);
+  // Map common Arabic/English study synonyms to shared canonical keys so bilingual repeats merge.
+  const out = new Set<string>();
+  for (const tok of raw) {
+    if (/phone|mobile|instagram|tiktok|youtube|scroll|reels|social|موبايل|تليفون|فون|ريلز|يوتيوب|انستا|تيك|سوشيال/.test(tok)) {
+      out.add('phone_distraction');
+    } else if (/late|delay|procrast|start|متاخر|متأخر|أجلت|تأجيل|بدأت/.test(tok)) {
+      out.add('late_start');
+    } else if (/rush|hurry|fast|careless|سريع|تسرع|متسرع|استعجال/.test(tok)) {
+      out.add('rushing');
+    } else if (/sleep|tired|exhaust|fatigue|drain|نوم|تعب|تعبان|نعس|إرهاق|مرهق/.test(tok)) {
+      out.add('fatigue_sleep');
+    } else if (/plan|schedule|overplan|خطه|خطة|جدول/.test(tok)) {
+      out.add('planning_slip');
+    } else if (/focus|distract|concentr|تركيز|تشتت|سرح/.test(tok)) {
+      out.add('focus_drift');
+    } else if (/solution|answer|peek|hint|حل|اجابه|إجابة/.test(tok)) {
+      out.add('peeked_solution');
+    } else {
+      out.add(tok);
+    }
+  }
+  return out;
+}
+
 export function executeCoachReadTool(
   snapshot: RuvoCodexSnapshot,
   name: string,
-  rawArgs: unknown
+  rawArgs: unknown,
+  context?: CoachToolRuntimeContext
 ): Record<string, unknown> {
   const args =
     rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
@@ -849,6 +1163,90 @@ export function executeCoachReadTool(
           lesson: m.lesson,
           avoidRepeat: m.avoidRepeat,
         })),
+      };
+    }
+
+    case 'search_day_notes': {
+      const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+      const dateFrom =
+        typeof args.dateFrom === 'string' && DATE_KEY_RE.test(args.dateFrom) ? args.dateFrom : '';
+      const dateTo =
+        typeof args.dateTo === 'string' && DATE_KEY_RE.test(args.dateTo) ? args.dateTo : '';
+      const limit = Math.min(
+        60,
+        Math.max(1, typeof args.limit === 'number' && Number.isFinite(args.limit) ? Math.floor(args.limit) : 25)
+      );
+
+      const mistakesCountByDate = new Map<string, number>();
+      for (const m of snapshot.mistakes?.entries ?? []) {
+        if (!m.dateKey) continue;
+        mistakesCountByDate.set(m.dateKey, (mistakesCountByDate.get(m.dateKey) ?? 0) + 1);
+      }
+
+      const pool: {
+        dateKey: string;
+        isToday: boolean;
+        dayLabel: string;
+        overallScore: number;
+        prayersCompleted: number;
+        studyCompleted: number;
+        studyTotal: number;
+        mistakesCount: number;
+        dayNote: string;
+      }[] = [];
+      const seen = new Set<string>();
+
+      const activeNote = (snapshot.overview?.dayNote ?? '').trim();
+      if (activeNote && snapshot.activeDateKey) {
+        seen.add(snapshot.activeDateKey);
+        const s = snapshot.overview?.summary;
+        pool.push({
+          dateKey: snapshot.activeDateKey,
+          isToday: true,
+          dayLabel: snapshot.dayLabel || snapshot.activeDateKey,
+          overallScore: s?.overallScore ?? 0,
+          prayersCompleted: s?.prayersCompleted ?? 0,
+          studyCompleted: s?.studyCompleted ?? 0,
+          studyTotal: s?.studyTotal ?? 0,
+          mistakesCount: mistakesCountByDate.get(snapshot.activeDateKey) ?? 0,
+          dayNote: activeNote.slice(0, 20000),
+        });
+      }
+
+      for (const rec of snapshot.history?.records ?? []) {
+        if (!rec.dateKey || seen.has(rec.dateKey)) continue;
+        const note = (rec.dayNote ?? '').trim();
+        if (!note) continue;
+        seen.add(rec.dateKey);
+        pool.push({
+          dateKey: rec.dateKey,
+          isToday: false,
+          dayLabel: rec.dayLabel || rec.dateKey,
+          overallScore: rec.overallScore,
+          prayersCompleted: rec.prayersCompleted,
+          studyCompleted: rec.studyCompleted,
+          studyTotal: rec.studyTotal,
+          mistakesCount: mistakesCountByDate.get(rec.dateKey) ?? 0,
+          dayNote: note.slice(0, 20000),
+        });
+      }
+
+      const matched = pool
+        .filter((entry) => {
+          if (dateFrom && entry.dateKey < dateFrom) return false;
+          if (dateTo && entry.dateKey > dateTo) return false;
+          if (q && !`${entry.dayNote} ${entry.dayLabel} ${entry.dateKey}`.toLowerCase().includes(q)) {
+            return false;
+          }
+          return true;
+        })
+        .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+
+      return {
+        totalNotesInLog: pool.length,
+        totalMatched: matched.length,
+        showing: Math.min(limit, matched.length),
+        entries: matched.slice(0, limit),
       };
     }
 
@@ -963,20 +1361,33 @@ export function executeCoachReadTool(
 
     case 'get_schedule_overview': {
       const signals = computeCrossAppSignals(snapshot);
-      const events = (snapshot.schedule ?? []).map((ev) => ({
-        title: ev.title,
-        subject: ev.subject,
-        recurrence: ev.recurrence,
-        weekday: WEEKDAY_NAMES[ev.dayOfWeek] ?? '',
-        dateKey: ev.dateKey ?? null,
-        startTime: ev.startTime,
-        endTime: ev.endTime ?? null,
-        priority: ev.priority,
-      }));
+      const todayDow = getWeekdayFromDateKey(snapshot.activeDateKey);
+      const todayOccurrences = (snapshot.schedule ?? [])
+        .filter((ev) => {
+          if (ev.recurrence === 'once') return ev.dateKey === snapshot.activeDateKey;
+          return todayDow !== null && ev.dayOfWeek === todayDow;
+        })
+        .map((ev) => {
+          const ov = ev.overrides?.[snapshot.activeDateKey];
+          return {
+            title: ev.title,
+            subject: ev.subject,
+            startTime: ov?.startTime ?? ev.startTime,
+            endTime: ov?.endTime ?? ev.endTime ?? null,
+            priority: ev.priority,
+            note: (ev.note ?? '').trim() || null,
+            cancelledToday: Boolean(ov?.cancelled),
+            movedToday: Boolean(!ov?.cancelled && ov?.startTime),
+          };
+        })
+        .sort((a, b) => a.startTime.localeCompare(b.startTime));
+
       return {
+        activeDateKey: snapshot.activeDateKey,
         weekdayLoad: signals.scheduleLoad,
-        totalEvents: events.length,
-        events: events.slice(0, 50),
+        todayOccurrences,
+        totalEvents: signals.scheduleEvents.length,
+        events: signals.scheduleEvents.slice(0, 100),
       };
     }
 
@@ -1121,6 +1532,697 @@ export function executeCoachReadTool(
       };
     }
 
+    case 'analyze_mistake_clusters': {
+      const subjFilter = typeof args.subject === 'string' ? args.subject.trim().toLowerCase() : '';
+      const unresolvedOnly = Boolean(args.unresolvedOnly);
+      const minCount = Math.min(
+        5,
+        Math.max(1, typeof args.minCount === 'number' && Number.isFinite(args.minCount) ? Math.floor(args.minCount) : 1)
+      );
+      const filtered = (snapshot.mistakes?.entries ?? []).filter((m) => {
+        if (unresolvedOnly && m.resolved) return false;
+        if (subjFilter && !(m.subject ?? '').toLowerCase().includes(subjFilter)) return false;
+        return true;
+      });
+
+      interface ClusterBucket {
+        key: string;
+        category: string;
+        entries: MistakeEntry[];
+        tokenCounts: Map<string, number>;
+      }
+      const buckets = new Map<string, ClusterBucket>();
+      for (const m of filtered) {
+        const tokens = tokenizeMistakeForClustering(m);
+        const primaryCue = [
+          'phone_distraction',
+          'late_start',
+          'rushing',
+          'fatigue_sleep',
+          'planning_slip',
+          'focus_drift',
+          'peeked_solution',
+        ].find((t) => tokens.has(t));
+        const clusterKey = primaryCue ? `cue:${primaryCue}` : `cat:${m.category}`;
+        let bucket = buckets.get(clusterKey);
+        if (!bucket) {
+          bucket = {
+            key: clusterKey,
+            category: getMistakeCategoryMeta(m.category).shortLabel,
+            entries: [],
+            tokenCounts: new Map<string, number>(),
+          };
+          buckets.set(clusterKey, bucket);
+        }
+        bucket.entries.push(m);
+        for (const tok of tokens) {
+          bucket.tokenCounts.set(tok, (bucket.tokenCounts.get(tok) ?? 0) + 1);
+        }
+      }
+
+      const sevenDaysAgo = shiftDateKey(snapshot.activeDateKey, -6);
+      const clusters = Array.from(buckets.values())
+        .filter((b) => b.entries.length >= minCount)
+        .map((b) => {
+          const sorted = [...b.entries].sort((a, b2) => a.dateKey.localeCompare(b2.dateKey));
+          const distinctDates = Array.from(new Set(sorted.map((e) => e.dateKey)));
+          const unresolved = sorted.filter((e) => !e.resolved).length;
+          const recent7d = sorted.filter((e) => e.dateKey >= sevenDaysAgo).length;
+          const firstWithAvoidIdx = sorted.findIndex((e) => Boolean((e.avoidRepeat ?? '').trim()));
+          const repeatAfterNote =
+            firstWithAvoidIdx !== -1 &&
+            sorted.slice(firstWithAvoidIdx + 1).some((e) => e.dateKey > sorted[firstWithAvoidIdx].dateKey);
+          const subjects = Array.from(new Set(sorted.map((e) => normalizeSubjectKey(e.subject))));
+          const topKeywords = Array.from(b.tokenCounts.entries())
+            .sort((a, b2) => b2[1] - a[1])
+            .slice(0, 5)
+            .map(([k]) => k);
+          return {
+            clusterKey: b.key,
+            primaryCategory: b.category,
+            count: sorted.length,
+            unresolvedCount: unresolved,
+            resolutionRatePct: Math.round(((sorted.length - unresolved) / sorted.length) * 100),
+            distinctDays: distinctDates.length,
+            recent7dCount: recent7d,
+            repeatAfterNote,
+            firstSeenDate: distinctDates[0] ?? null,
+            lastSeenDate: distinctDates[distinctDates.length - 1] ?? null,
+            subjects,
+            topKeywords,
+            sampleMistakes: sorted.slice(-3).map((e) => ({
+              dateKey: e.dateKey,
+              subject: normalizeSubjectKey(e.subject),
+              resolved: Boolean(e.resolved),
+              mistake: (e.mistake ?? '').slice(0, 180),
+              avoidRepeat: (e.avoidRepeat ?? '').slice(0, 140),
+            })),
+          };
+        })
+        .sort(
+          (a, b) =>
+            Number(b.repeatAfterNote) - Number(a.repeatAfterNote) ||
+            b.recent7dCount - a.recent7dCount ||
+            b.unresolvedCount - a.unresolvedCount ||
+            b.count - a.count
+        );
+
+      return {
+        totalMistakesScanned: filtered.length,
+        totalClusters: clusters.length,
+        repeatAfterNoteClusters: clusters.filter((c) => c.repeatAfterNote).length,
+        clusters: clusters.slice(0, 20),
+      };
+    }
+
+    case 'detect_streaks_and_slumps': {
+      const lookbackDays = Math.min(
+        365,
+        Math.max(7, typeof args.lookbackDays === 'number' && Number.isFinite(args.lookbackDays) ? Math.floor(args.lookbackDays) : 60)
+      );
+      const records = [...(snapshot.history?.records ?? [])]
+        .filter((r) => r && DATE_KEY_RE.test(r.dateKey))
+        .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+      const slice = records.slice(-lookbackDays);
+      if (slice.length === 0) {
+        return { daysAnalyzed: 0, message: 'No archived daily logs available yet for streak/slump analysis.' };
+      }
+
+      const mistakesByDate = new Map<string, number>();
+      for (const m of snapshot.mistakes?.entries ?? []) {
+        if (!m.dateKey) continue;
+        mistakesByDate.set(m.dateKey, (mistakesByDate.get(m.dateKey) ?? 0) + 1);
+      }
+
+      const scores = slice.map((r) => r.overallScore);
+      const avgScore = scores.reduce((a, b) => a + b, 0) / scores.length;
+      const variance = scores.reduce((sum, s) => sum + (s - avgScore) ** 2, 0) / scores.length;
+      const scoreStdDev = round1(Math.sqrt(variance));
+
+      let bestStrongStreak = 0;
+      let runStrong = 0;
+      let bestPrayerStreak = 0;
+      let runPrayer = 0;
+      let slumpDays = 0;
+      const recoveryGaps: number[] = [];
+      let inSlumpIdx: number | null = null;
+
+      let preSlumpLowPrayer = 0;
+      let preSlumpLowHabit = 0;
+      let preSlumpSamples = 0;
+      let preSlumpHighMistakes = 0;
+
+      const slumpDates: Array<{ dateKey: string; score: number; prayers: number; habits: number; mistakes: number }> = [];
+
+      for (let i = 0; i < slice.length; i++) {
+        const rec = slice[i];
+        const isStrong = rec.overallScore >= 70;
+        const isSlump = rec.overallScore < 50;
+        const isPrayerFull = rec.prayersCompleted >= 5;
+
+        if (isStrong) {
+          runStrong += 1;
+          bestStrongStreak = Math.max(bestStrongStreak, runStrong);
+          if (inSlumpIdx !== null) {
+            recoveryGaps.push(i - inSlumpIdx);
+            inSlumpIdx = null;
+          }
+        } else {
+          runStrong = 0;
+        }
+
+        if (isPrayerFull) {
+          runPrayer += 1;
+          bestPrayerStreak = Math.max(bestPrayerStreak, runPrayer);
+        } else {
+          runPrayer = 0;
+        }
+
+        if (isSlump) {
+          slumpDays += 1;
+          if (inSlumpIdx === null) inSlumpIdx = i;
+          slumpDates.push({
+            dateKey: rec.dateKey,
+            score: rec.overallScore,
+            prayers: rec.prayersCompleted,
+            habits: countRecordHabitsDone(rec),
+            mistakes: mistakesByDate.get(rec.dateKey) ?? 0,
+          });
+          if (i > 0) {
+            const prev = slice[i - 1];
+            preSlumpSamples += 1;
+            if (prev.prayersCompleted < 4) preSlumpLowPrayer += 1;
+            if (countRecordHabitsDone(prev) < 2) preSlumpLowHabit += 1;
+            if ((mistakesByDate.get(prev.dateKey) ?? 0) >= 2) preSlumpHighMistakes += 1;
+          }
+        }
+      }
+
+      const currentStrongStreak = runStrong;
+      const currentPrayerStreak = runPrayer;
+      const avgRecoveryDays =
+        recoveryGaps.length > 0
+          ? round1(recoveryGaps.reduce((a, b) => a + b, 0) / recoveryGaps.length)
+          : null;
+
+      return {
+        daysAnalyzed: slice.length,
+        dateRange: `${slice[0].dateKey} to ${slice[slice.length - 1].dateKey}`,
+        avgScore: round1(avgScore),
+        scoreVolatilityStdDev: scoreStdDev,
+        bestStrongStreak70Plus: bestStrongStreak,
+        currentStrongStreak70Plus: currentStrongStreak,
+        bestFullPrayerStreak: bestPrayerStreak,
+        currentFullPrayerStreak: currentPrayerStreak,
+        slumpDaysBelow50: slumpDays,
+        avgDaysToRecoverFromSlump: avgRecoveryDays,
+        preSlumpWarnings:
+          preSlumpSamples > 0
+            ? {
+                daysCheckedBeforeSlump: preSlumpSamples,
+                lowPrayerDayBeforePct: Math.round((preSlumpLowPrayer / preSlumpSamples) * 100),
+                lowHabitDayBeforePct: Math.round((preSlumpLowHabit / preSlumpSamples) * 100),
+                heavyMistakeDayBeforePct: Math.round((preSlumpHighMistakes / preSlumpSamples) * 100),
+              }
+            : null,
+        recentSlumpDays: slumpDates.slice(-8),
+      };
+    }
+
+    case 'get_time_budget_forecast': {
+      const clock = context?.clientClock ?? null;
+      const bedtime = clock?.targetBedtime ?? context?.memory?.targetBedtime ?? null;
+      const hoursLeft =
+        clock && typeof clock.hoursUntilBedtime === 'number'
+          ? clock.hoursUntilBedtime
+          : clock?.hoursLeftToday ?? null;
+      const availableMinutes = hoursLeft !== null ? Math.round(hoursLeft * 60) : null;
+      const nowMinutes = parseTimeToMinutes(clock?.time24);
+
+      const todayDow = getWeekdayFromDateKey(snapshot.activeDateKey);
+      const remainingScheduleEvents = (snapshot.schedule ?? [])
+        .filter((ev) => {
+          if (ev.recurrence === 'once') return ev.dateKey === snapshot.activeDateKey;
+          return todayDow !== null && ev.dayOfWeek === todayDow;
+        })
+        .map((ev) => {
+          const ov = ev.overrides?.[snapshot.activeDateKey];
+          const startTime = ov?.startTime ?? ev.startTime;
+          const endTime = ov?.endTime ?? ev.endTime ?? null;
+          const startMin = parseTimeToMinutes(startTime);
+          const endMin = parseTimeToMinutes(endTime);
+          const durationMin =
+            startMin !== null && endMin !== null && endMin > startMin ? endMin - startMin : 60;
+          const alreadyEnded =
+            nowMinutes !== null && endMin !== null ? endMin <= nowMinutes : false;
+          return {
+            title: ev.title,
+            subject: normalizeSubjectKey(ev.subject),
+            startTime,
+            endTime,
+            durationMin,
+            cancelled: Boolean(ov?.cancelled),
+            alreadyEnded,
+          };
+        })
+        .filter((ev) => !ev.cancelled && !ev.alreadyEnded)
+        .sort((a, b) => a.startTime.localeCompare(b.startTime));
+
+      const scheduleMinutesLeft = remainingScheduleEvents.reduce((s, e) => s + e.durationMin, 0);
+
+      const remainingTasks = (snapshot.study?.tasks ?? [])
+        .filter((t) => !t.completed)
+        .map((t) => {
+          const planned =
+            typeof t.plannedMinutes === 'number' && t.plannedMinutes > 0 ? t.plannedMinutes : 0;
+          const actual = getTaskActualMinutes(t);
+          const remainingMin = planned > 0 ? Math.max(5, Math.round(planned - actual)) : 25;
+          return {
+            title: t.title,
+            subject: normalizeSubjectKey(t.subject),
+            isBonus: Boolean(t.isBonus),
+            plannedMin: planned || null,
+            actualMin: round1(actual),
+            estimatedRemainingMin: remainingMin,
+          };
+        });
+
+      const coreTaskMinutesLeft = remainingTasks
+        .filter((t) => !t.isBonus)
+        .reduce((s, t) => s + t.estimatedRemainingMin, 0);
+      const bonusTaskMinutesLeft = remainingTasks
+        .filter((t) => t.isBonus)
+        .reduce((s, t) => s + t.estimatedRemainingMin, 0);
+
+      const urgentBacklog = (snapshot.backlog?.jobs ?? []).filter(
+        (j) =>
+          j.status !== 'done' &&
+          j.status !== 'archived' &&
+          (j.priority === 'exam-bound' ||
+            (j.targetDateKey && DATE_KEY_RE.test(j.targetDateKey) && j.targetDateKey <= snapshot.activeDateKey))
+      );
+      const urgentBacklogMinutes = urgentBacklog.reduce(
+        (s, j) => s + (typeof j.estimatedMinutes === 'number' && j.estimatedMinutes > 0 ? j.estimatedMinutes : 0),
+        0
+      );
+
+      const committedMinutes = scheduleMinutesLeft + coreTaskMinutesLeft;
+      const freeBufferMinutes = availableMinutes !== null ? availableMinutes - committedMinutes : null;
+      const capacityVerdict =
+        freeBufferMinutes === null
+          ? 'clock_unavailable'
+          : freeBufferMinutes < -30
+            ? 'overloaded'
+            : freeBufferMinutes < 45
+              ? 'tight'
+              : freeBufferMinutes < 180
+                ? 'balanced'
+                : 'under_capacity';
+
+      return {
+        activeDateKey: snapshot.activeDateKey,
+        localTime: clock?.time24 ?? null,
+        targetBedtime: bedtime,
+        availableMinutesBeforeBedtime: availableMinutes,
+        remainingScheduleMinutes: scheduleMinutesLeft,
+        remainingCoreTaskMinutes: coreTaskMinutesLeft,
+        remainingBonusTaskMinutes: bonusTaskMinutesLeft,
+        urgentBacklogMinutes,
+        urgentBacklogCount: urgentBacklog.length,
+        committedMinutes,
+        freeBufferMinutes,
+        overloadMinutes: freeBufferMinutes !== null && freeBufferMinutes < 0 ? Math.abs(freeBufferMinutes) : 0,
+        capacityVerdict,
+        remainingScheduleEvents,
+        remainingTasks: remainingTasks.slice(0, 20),
+      };
+    }
+
+    case 'find_blind_spots_and_contradictions': {
+      const signals = computeCrossAppSignals(snapshot);
+      const findings: Array<{ type: string; severity: 'high' | 'medium'; summary: string; evidence: string }> = [];
+
+      // 1) Overdue promises in Coach Memory
+      const promises = context?.memory?.activePromises ?? [];
+      for (const p of promises) {
+        if (!p.done && p.targetDateKey && DATE_KEY_RE.test(p.targetDateKey) && p.targetDateKey < snapshot.activeDateKey) {
+          findings.push({
+            type: 'overdue_promise',
+            severity: 'high',
+            summary: `Promise past due (${p.targetDateKey}): "${p.text}"`,
+            evidence: `${diffDaysBetween(p.targetDateKey, snapshot.activeDateKey)} days past target date.`,
+          });
+        }
+      }
+
+      // 2) Subjects with heavy study time yet many unresolved mistakes
+      for (const s of signals.subjectPressure) {
+        if (s.studyMinutesLogged >= 90 && s.mistakesUnresolved >= 3) {
+          findings.push({
+            type: 'high_effort_low_fix_rate',
+            severity: 'high',
+            summary: `${s.subject} has ${s.studyMinutesLogged} min studied but ${s.mistakesUnresolved} unresolved mistakes.`,
+            evidence: `Total mistakes: ${s.mistakesTotal}, open questions: ${s.unfinishedQuestions}.`,
+          });
+        }
+        if (s.examBoundBacklogJobs > 0 && s.studyMinutesLogged === 0) {
+          findings.push({
+            type: 'neglected_exam_backlog',
+            severity: 'high',
+            summary: `${s.subject} has ${s.examBoundBacklogJobs} exam-bound backlog item(s) with 0 logged study minutes.`,
+            evidence: `Open backlog jobs: ${s.openBacklogJobs}.`,
+          });
+        }
+      }
+
+      // 3) Repeat-after-note alerts from mistake log
+      const sortedMistakes = [...(snapshot.mistakes?.entries ?? [])].sort((a, b) =>
+        a.dateKey.localeCompare(b.dateKey)
+      );
+      const firstAvoidByCat = new Map<string, { dateKey: string; avoidRepeat: string }>();
+      const brokenWarnings: Array<{ category: string; firstDate: string; laterDate: string; avoidRepeat: string }> = [];
+      for (const m of sortedMistakes) {
+        const note = (m.avoidRepeat ?? '').trim();
+        const prev = firstAvoidByCat.get(m.category);
+        if (prev && m.dateKey > prev.dateKey) {
+          brokenWarnings.push({
+            category: getMistakeCategoryMeta(m.category).shortLabel,
+            firstDate: prev.dateKey,
+            laterDate: m.dateKey,
+            avoidRepeat: prev.avoidRepeat.slice(0, 120),
+          });
+        } else if (note && !prev) {
+          firstAvoidByCat.set(m.category, { dateKey: m.dateKey, avoidRepeat: note });
+        }
+      }
+      if (brokenWarnings.length > 0) {
+        findings.push({
+          type: 'repeat_after_written_warning',
+          severity: 'high',
+          summary: `${brokenWarnings.length} mistake(s) repeated after you already wrote an "avoid repeat" note.`,
+          evidence: brokenWarnings
+            .slice(0, 3)
+            .map((w) => `${w.category} (${w.firstDate} -> ${w.laterDate})`)
+            .join(', '),
+        });
+      }
+
+      // 4) Low habit / marathon blind spot from cross-app signals
+      if (
+        signals.timers.timedTasksCount >= 3 &&
+        signals.timers.overTimeTasksCount / signals.timers.timedTasksCount >= 0.6
+      ) {
+        findings.push({
+          type: 'chronic_underestimation',
+          severity: 'medium',
+          summary: `${signals.timers.overTimeTasksCount}/${signals.timers.timedTasksCount} timed tasks overshoot their planned time.`,
+          evidence: `Average overshoot: +${signals.timers.avgOvershootMin} min.`,
+        });
+      }
+
+      // 5) Overdue backlog with no active task planned today
+      const todaySubjects = new Set(
+        (snapshot.study?.tasks ?? []).filter((t) => !t.completed).map((t) => normalizeSubjectKey(t.subject).toLowerCase())
+      );
+      const overdueJobs = (snapshot.backlog?.jobs ?? []).filter(
+        (j) =>
+          j.status !== 'done' &&
+          j.status !== 'archived' &&
+          j.targetDateKey &&
+          DATE_KEY_RE.test(j.targetDateKey) &&
+          j.targetDateKey < snapshot.activeDateKey
+      );
+      const unaddressedSubjects = Array.from(
+        new Set(
+          overdueJobs
+            .map((j) => normalizeSubjectKey(j.subject))
+            .filter((s) => !todaySubjects.has(s.toLowerCase()))
+        )
+      );
+      if (unaddressedSubjects.length > 0) {
+        findings.push({
+          type: 'overdue_subject_missing_today',
+          severity: 'medium',
+          summary: `Overdue backlog in ${unaddressedSubjects.join(', ')} has no task scheduled today.`,
+          evidence: `${overdueJobs.length} total overdue backlog item(s).`,
+        });
+      }
+
+      return {
+        totalContradictionsFound: findings.length,
+        findings,
+        brokenWarningSamples: brokenWarnings.slice(0, 6),
+        memoryRulesCount: context?.memory?.rulesThatWorked?.length ?? 0,
+        activePromisesCount: promises.filter((p) => !p.done).length,
+      };
+    }
+
+    case 'get_subject_deep_dive': {
+      const subjectQuery = typeof args.subject === 'string' ? args.subject.trim() : '';
+      if (!subjectQuery) {
+        return { error: 'Provide a subject name (English or Arabic).' };
+      }
+      const qLower = subjectQuery.toLowerCase();
+      const matchesSubj = (raw: string | undefined) =>
+        (raw ?? '').toLowerCase().includes(qLower);
+
+      const subjMistakes = (snapshot.mistakes?.entries ?? [])
+        .filter((m) => matchesSubj(m.subject))
+        .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+      const unresolvedMistakes = subjMistakes.filter((m) => !m.resolved);
+
+      const subjBacklog = (snapshot.backlog?.jobs ?? []).filter(
+        (j) => j.status !== 'done' && j.status !== 'archived' && matchesSubj(j.subject)
+      );
+      const subjWaves = (snapshot.questions?.missions ?? [])
+        .filter((m) => !isMissionCompleted(m))
+        .flatMap((m) =>
+          (m.waves ?? [])
+            .filter((w) => matchesSubj(w.subject))
+            .map((w) => ({
+              missionTitle: m.title,
+              dateKey: m.dateKey,
+              target: w.targetCount,
+              sent: w.sentCount,
+              answered: w.answeredCount,
+              remaining: Math.max(0, w.targetCount - w.answeredCount),
+            }))
+        );
+
+      const subjSchedule = (snapshot.schedule ?? []).filter((ev) => matchesSubj(ev.subject));
+
+      let studyMinutes = 0;
+      let tasksTotal = 0;
+      let tasksCompleted = 0;
+      const collectTasks = (tasks: StudyTask[]) => {
+        for (const t of tasks) {
+          if (!matchesSubj(t.subject)) continue;
+          tasksTotal += 1;
+          if (t.completed) tasksCompleted += 1;
+          studyMinutes += getTaskActualMinutes(t);
+        }
+      };
+      collectTasks(snapshot.study?.tasks ?? []);
+      for (const rec of snapshot.history?.records ?? []) {
+        if (rec.dateKey !== snapshot.activeDateKey && Array.isArray(rec.studyTasks)) {
+          collectTasks(rec.studyTasks);
+        }
+      }
+
+      const noteMentions: Array<{ dateKey: string; snippet: string }> = [];
+      const checkNote = (dateKey: string, text: string | undefined) => {
+        const clean = (text ?? '').trim();
+        if (!clean) return;
+        const idx = clean.toLowerCase().indexOf(qLower);
+        if (idx === -1) return;
+        const start = Math.max(0, idx - 120);
+        const end = Math.min(clean.length, idx + 220);
+        noteMentions.push({ dateKey, snippet: clean.slice(start, end) });
+      };
+      checkNote(snapshot.activeDateKey, snapshot.overview?.dayNote);
+      for (const rec of snapshot.history?.records ?? []) {
+        if (rec.dateKey !== snapshot.activeDateKey) checkNote(rec.dateKey, rec.dayNote);
+      }
+
+      const examsForSubj = (context?.memory?.examDates ?? []).filter((ex) => matchesSubj(ex.subject));
+
+      return {
+        subject: subjectQuery,
+        mistakesTotal: subjMistakes.length,
+        mistakesUnresolved: unresolvedMistakes.length,
+        resolutionRatePct:
+          subjMistakes.length > 0
+            ? Math.round(((subjMistakes.length - unresolvedMistakes.length) / subjMistakes.length) * 100)
+            : null,
+        recentMistakes: subjMistakes.slice(0, 12).map((m) => ({
+          dateKey: m.dateKey,
+          category: getMistakeCategoryMeta(m.category).shortLabel,
+          resolved: Boolean(m.resolved),
+          mistake: m.mistake,
+          avoidRepeat: m.avoidRepeat,
+        })),
+        openBacklogCount: subjBacklog.length,
+        backlogItems: subjBacklog.slice(0, 15).map((j) => ({
+          title: j.title,
+          priority: j.priority ?? 'normal',
+          targetDateKey: j.targetDateKey ?? null,
+          estimatedMin: j.estimatedMinutes ?? null,
+        })),
+        openQuestionWaves: subjWaves.slice(0, 15),
+        scheduledLessons: subjSchedule.map((ev) => ({
+          title: ev.title,
+          recurrence: ev.recurrence,
+          weekday: WEEKDAY_NAMES[ev.dayOfWeek] ?? '',
+          dateKey: ev.dateKey ?? null,
+          startTime: ev.startTime,
+          endTime: ev.endTime ?? null,
+          priority: ev.priority,
+        })),
+        studyStats: {
+          totalMinutesLogged: Math.round(studyMinutes),
+          tasksTotal,
+          tasksCompleted,
+          completionRatePct: tasksTotal > 0 ? Math.round((tasksCompleted / tasksTotal) * 100) : null,
+        },
+        upcomingExams: examsForSubj,
+        dailyNoteMentions: noteMentions.slice(0, 10),
+      };
+    }
+
+    case 'get_task_accuracy_audit': {
+      const subjFilter = typeof args.subject === 'string' ? args.subject.trim().toLowerCase() : '';
+      const bySubject = new Map<
+        string,
+        { plannedSum: number; actualSum: number; count: number; overshoots: number; overshootSum: number }
+      >();
+
+      const auditTasks = (tasks: StudyTask[]) => {
+        for (const t of tasks) {
+          const subj = normalizeSubjectKey(t.subject);
+          if (subjFilter && !subj.toLowerCase().includes(subjFilter)) continue;
+          const planned =
+            typeof t.plannedMinutes === 'number' && Number.isFinite(t.plannedMinutes) && t.plannedMinutes > 0
+              ? t.plannedMinutes
+              : 0;
+          const actual = getTaskActualMinutes(t);
+          if (planned <= 0 || actual <= 0) continue;
+          const entry = bySubject.get(subj) ?? {
+            plannedSum: 0,
+            actualSum: 0,
+            count: 0,
+            overshoots: 0,
+            overshootSum: 0,
+          };
+          entry.plannedSum += planned;
+          entry.actualSum += actual;
+          entry.count += 1;
+          if (actual > planned) {
+            entry.overshoots += 1;
+            entry.overshootSum += actual - planned;
+          }
+          bySubject.set(subj, entry);
+        }
+      };
+
+      auditTasks(snapshot.study?.tasks ?? []);
+      for (const rec of snapshot.history?.records ?? []) {
+        if (rec.dateKey !== snapshot.activeDateKey && Array.isArray(rec.studyTasks)) {
+          auditTasks(rec.studyTasks);
+        }
+      }
+
+      const subjectBreakdown = Array.from(bySubject.entries())
+        .map(([subject, s]) => {
+          const ratio = s.plannedSum > 0 ? s.actualSum / s.plannedSum : 1;
+          return {
+            subject,
+            timedTasksCount: s.count,
+            totalPlannedMin: Math.round(s.plannedSum),
+            totalActualMin: Math.round(s.actualSum),
+            overshootCount: s.overshoots,
+            overshootRatePct: Math.round((s.overshoots / s.count) * 100),
+            avgOvershootMin: s.overshoots > 0 ? round1(s.overshootSum / s.overshoots) : 0,
+            estimationRatio: round1(ratio),
+            recommendedBufferMultiplier: Math.max(1, round1(Math.min(2.5, ratio))),
+          };
+        })
+        .sort((a, b) => b.timedTasksCount - a.timedTasksCount);
+
+      const totals = subjectBreakdown.reduce(
+        (acc, item) => ({
+          tasks: acc.tasks + item.timedTasksCount,
+          planned: acc.planned + item.totalPlannedMin,
+          actual: acc.actual + item.totalActualMin,
+          overshoots: acc.overshoots + item.overshootCount,
+        }),
+        { tasks: 0, planned: 0, actual: 0, overshoots: 0 }
+      );
+
+      return {
+        totalTimedTasksAudited: totals.tasks,
+        overallPlannedMin: totals.planned,
+        overallActualMin: totals.actual,
+        overallEstimationRatio: totals.planned > 0 ? round1(totals.actual / totals.planned) : null,
+        overallOvershootRatePct: totals.tasks > 0 ? Math.round((totals.overshoots / totals.tasks) * 100) : null,
+        subjectBreakdown,
+      };
+    }
+
+    case 'get_weekly_report_card': {
+      const today = snapshot.activeDateKey;
+      const last7From = shiftDateKey(today, -6);
+      const prev7From = shiftDateKey(today, -13);
+      const prev7To = shiftDateKey(today, -7);
+      const last30From = shiftDateKey(today, -29);
+
+      const last7 = summarizePeriod(snapshot, last7From, today);
+      const prev7 = summarizePeriod(snapshot, prev7From, prev7To);
+      const last30 = summarizePeriod(snapshot, last30From, today);
+
+      const swMinutesInRange = (from: string, to: string) =>
+        round1(
+          (snapshot.stopwatch?.logs ?? [])
+            .filter((l) => l.dateKey >= from && l.dateKey <= to)
+            .reduce((sum, l) => sum + Math.max(0, (l.focusedSec ?? 0) / 60), 0)
+        );
+
+      const resolvedInLast7 = (snapshot.mistakes?.entries ?? []).filter(
+        (m) => m.dateKey >= last7From && m.dateKey <= today && m.resolved
+      ).length;
+
+      const signals = computeCrossAppSignals(snapshot);
+      const peakDay = [...signals.scheduleLoad].sort((a, b) => a.mistakesTotal - b.mistakesTotal)[0] ?? null;
+      const hardestDay = [...signals.scheduleLoad].sort((a, b) => b.mistakesTotal - a.mistakesTotal)[0] ?? null;
+
+      return {
+        activeDateKey: today,
+        last7Days: {
+          ...last7,
+          focusedMinutesLogged: swMinutesInRange(last7From, today),
+          mistakesResolved: resolvedInLast7,
+        },
+        prior7Days: {
+          ...prev7,
+          focusedMinutesLogged: swMinutesInRange(prev7From, prev7To),
+        },
+        last30Days: {
+          ...last30,
+          focusedMinutesLogged: swMinutesInRange(last30From, today),
+        },
+        deltaLast7VsPrior7: {
+          avgScore: round1(last7.avgScore - prev7.avgScore),
+          avgPrayers: round1(last7.avgPrayers - prev7.avgPrayers),
+          avgStudyRatePct: round1(last7.avgStudyRatePct - prev7.avgStudyRatePct),
+          mistakesPerDay: round1(last7.mistakesPerDay - prev7.mistakesPerDay),
+        },
+        openBacklogCount: signals.backlog.openCount,
+        overdueBacklogCount: signals.backlog.overdueCount,
+        unfinishedQuestions: signals.questions.remainingQuestions,
+        lowestMistakeWeekday: peakDay?.weekday ?? null,
+        highestMistakeWeekday: hardestDay?.weekday ?? null,
+      };
+    }
+
     default:
       return { error: `Unknown tool: ${name}` };
   }
@@ -1130,7 +2232,70 @@ export function executeCoachReadTool(
    TOOL-LOOP RUNTIME HELPERS (PURE, TESTED)
    ============================================================================ */
 
-export type CoachReasoningDepth = 'fast' | 'deep';
+export type CoachReasoningDepth = 'fast' | 'high' | 'xhigh' | 'ultra';
+
+export interface CoachReasoningTierSpec {
+  id: CoachReasoningDepth;
+  label: string;
+  shortLabel: string;
+  description: string;
+  thinkingLevel: 'medium' | 'high' | 'xhigh';
+  maxToolHops: number;
+  maxActionCards: number;
+  perHopTimeoutMs: number;
+  enableCriticPass: boolean;
+}
+
+export const COACH_REASONING_TIERS: readonly CoachReasoningTierSpec[] = [
+  {
+    id: 'fast',
+    label: 'Fast',
+    shortLabel: 'Fast',
+    description: 'Balanced speed and quality with up to 3 data checks.',
+    thinkingLevel: 'medium',
+    maxToolHops: 3,
+    maxActionCards: 4,
+    perHopTimeoutMs: 120_000,
+    enableCriticPass: false,
+  },
+  {
+    id: 'high',
+    label: 'High',
+    shortLabel: 'High',
+    description: 'Strong multi-step reasoning with up to 6 cross-app tool checks.',
+    thinkingLevel: 'high',
+    maxToolHops: 6,
+    maxActionCards: 6,
+    perHopTimeoutMs: 180_000,
+    enableCriticPass: false,
+  },
+  {
+    id: 'xhigh',
+    label: 'Extra High',
+    shortLabel: 'X-High',
+    description: 'Native maximum thinking depth (xhigh) with up to 9 deep tool checks.',
+    thinkingLevel: 'xhigh',
+    maxToolHops: 9,
+    maxActionCards: 8,
+    perHopTimeoutMs: 240_000,
+    enableCriticPass: false,
+  },
+  {
+    id: 'ultra',
+    label: 'Ultra',
+    shortLabel: 'Ultra',
+    description: 'Maximum xhigh reasoning, up to 12 tool checks, plus a second-pass critic that fact-checks and upgrades the final answer.',
+    thinkingLevel: 'xhigh',
+    maxToolHops: 12,
+    maxActionCards: 8,
+    perHopTimeoutMs: 270_000,
+    enableCriticPass: true,
+  },
+] as const;
+
+const REASONING_TIER_MAP = new Map<CoachReasoningDepth, CoachReasoningTierSpec>(
+  COACH_REASONING_TIERS.map((t) => [t.id, t])
+);
 
 export interface CoachToolTrace {
   name: string;
@@ -1139,11 +2304,23 @@ export interface CoachToolTrace {
 }
 
 export function sanitizeCoachReasoningDepth(raw: unknown): CoachReasoningDepth {
-  return raw === 'deep' ? 'deep' : 'fast';
+  if (raw === 'high' || raw === 'xhigh' || raw === 'ultra' || raw === 'fast') {
+    return raw;
+  }
+  // Backward-compatible migration from legacy binary 'deep' mode
+  if (raw === 'deep') {
+    return 'high';
+  }
+  return 'fast';
+}
+
+export function getCoachReasoningTier(depth: CoachReasoningDepth): CoachReasoningTierSpec {
+  return REASONING_TIER_MAP.get(depth) ?? COACH_REASONING_TIERS[0];
 }
 
 const TOOL_LABELS: Record<CoachReadToolName, string> = {
   search_mistakes: 'Searched all mistakes',
+  search_day_notes: 'Searched daily notes',
   get_day_details: 'Checked day log',
   get_schedule_overview: 'Checked weekly schedule',
   get_study_and_timers: 'Checked study & timers',
@@ -1151,6 +2328,13 @@ const TOOL_LABELS: Record<CoachReadToolName, string> = {
   compare_periods: 'Compared two date ranges',
   get_cross_app_insights: 'Checked cross-app patterns',
   get_saved_summaries: 'Checked saved plans',
+  analyze_mistake_clusters: 'Clustered recurring mistakes',
+  detect_streaks_and_slumps: 'Analyzed streaks & slumps',
+  get_time_budget_forecast: 'Forecasted remaining capacity',
+  find_blind_spots_and_contradictions: 'Audited blind spots & promises',
+  get_subject_deep_dive: 'Inspected subject dossier',
+  get_task_accuracy_audit: 'Audited planned vs actual time',
+  get_weekly_report_card: 'Built weekly report card',
 };
 
 export function formatToolTraceForUi(name: string, rawArgs: unknown): CoachToolTrace {
@@ -1168,14 +2352,33 @@ export function formatToolTraceForUi(name: string, rawArgs: unknown): CoachToolT
     if (args.unresolvedOnly) parts.push('open only');
     if (typeof args.dateFrom === 'string' && args.dateFrom) parts.push(`from ${args.dateFrom}`);
     detail = parts.join(' · ');
+  } else if (name === 'search_day_notes') {
+    const parts: string[] = [];
+    if (typeof args.query === 'string' && args.query.trim()) parts.push(`"${args.query.trim().slice(0, 32)}"`);
+    if (typeof args.dateFrom === 'string' && args.dateFrom) parts.push(`from ${args.dateFrom}`);
+    if (typeof args.dateTo === 'string' && args.dateTo) parts.push(`to ${args.dateTo}`);
+    detail = parts.join(' · ');
   } else if (name === 'get_day_details') {
     detail =
       typeof args.dateKey === 'string' && DATE_KEY_RE.test(args.dateKey)
         ? args.dateKey
         : 'today';
-  } else if (name === 'get_backlog_and_questions') {
+  } else if (name === 'get_backlog_and_questions' || name === 'get_task_accuracy_audit') {
     if (typeof args.subject === 'string' && args.subject.trim()) {
       detail = args.subject.trim().slice(0, 24);
+    }
+  } else if (name === 'get_subject_deep_dive') {
+    if (typeof args.subject === 'string' && args.subject.trim()) {
+      detail = args.subject.trim().slice(0, 32);
+    }
+  } else if (name === 'analyze_mistake_clusters') {
+    const parts: string[] = [];
+    if (typeof args.subject === 'string' && args.subject.trim()) parts.push(args.subject.trim().slice(0, 24));
+    if (args.unresolvedOnly) parts.push('open only');
+    detail = parts.join(' · ');
+  } else if (name === 'detect_streaks_and_slumps') {
+    if (typeof args.lookbackDays === 'number' && Number.isFinite(args.lookbackDays)) {
+      detail = `${Math.floor(args.lookbackDays)} days`;
     }
   } else if (name === 'compare_periods') {
     if (
@@ -1225,7 +2428,11 @@ export function buildCompactCoachSnapshot(snapshot: RuvoCodexSnapshot): RuvoCode
   const records = [...(snapshot.history?.records ?? [])]
     .filter((r) => r && typeof r.dateKey === 'string')
     .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-  const trimmedRecords = records.length > 90 ? records.slice(0, 90) : records;
+  // Keep up to 365 archived days (full year!) so Daily Notes & Voice Journal history
+  // stays searchable across an entire year while shedding heavy task trees older than 90 days.
+  const trimmedRecords = records.slice(0, 365).map((rec, idx) =>
+    idx < 90 ? rec : { ...rec, studyTasks: [] }
+  );
 
   const swLogs = [...(snapshot.stopwatch?.logs ?? [])].sort(
     (a, b) => (b.recordedAtMs || 0) - (a.recordedAtMs || 0)

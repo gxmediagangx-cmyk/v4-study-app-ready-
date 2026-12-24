@@ -65,13 +65,10 @@ export function parseGeminiApiKeys(
   env: Record<string, string | undefined> = process.env
 ): string[] {
   const candidates: string[] = [];
-  const numberedNames = [
-    'GEMINI_API_KEY',
-    'GEMINI_API_KEY_2',
-    'GEMINI_API_KEY_3',
-    'GEMINI_API_KEY_4',
-    'GEMINI_API_KEY_5',
-  ];
+  const numberedNames = ['GEMINI_API_KEY'];
+  for (let i = 2; i <= 20; i++) {
+    numberedNames.push(`GEMINI_API_KEY_${i}`);
+  }
 
   for (const name of numberedNames) {
     const val = env[name]?.trim();
@@ -244,26 +241,120 @@ function getOrCreateClient(apiKey: string, apiVersion?: string): GoogleGenAI {
   return client;
 }
 
-async function runWithTimeout<T>(promise: Promise<T>, timeoutMs?: number): Promise<T> {
-  if (!timeoutMs || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    return promise;
-  }
+export type GeminiPoolFailureReason =
+  | 'timeout'
+  | 'quota'
+  | 'daily_quota'
+  | 'auth'
+  | 'model_unavailable'
+  | 'server_error'
+  | 'aborted'
+  | 'client_error';
+
+export type GeminiPoolEvent =
+  | {
+      type: 'attempt_start';
+      attempt: number;
+      totalSlots: number;
+      model: string;
+      modelLabel: string;
+      keyIndex: number;
+      coolingDown: boolean;
+      timeoutMs?: number;
+    }
+  | {
+      type: 'attempt_success';
+      attempt: number;
+      model: string;
+      modelLabel: string;
+      keyIndex: number;
+      durationMs: number;
+    }
+  | {
+      type: 'attempt_retry';
+      attempt: number;
+      model: string;
+      modelLabel: string;
+      keyIndex: number;
+      durationMs: number;
+      reason: GeminiPoolFailureReason;
+      statusCode: number | null;
+      message: string;
+    }
+  | {
+      type: 'attempt_error';
+      attempt: number;
+      model: string;
+      modelLabel: string;
+      keyIndex: number;
+      durationMs: number;
+      reason: GeminiPoolFailureReason;
+      statusCode: number | null;
+      message: string;
+    };
+
+async function runWithTimeout<T>(
+  promiseFactory: (attemptSignal: AbortSignal) => Promise<T>,
+  timeoutMs?: number,
+  parentSignal?: AbortSignal
+): Promise<T> {
+  const attemptController = new AbortController();
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let onParentAbort: (() => void) | null = null;
+
   try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
+    return await new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const settleResolve = (val: T) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      const settleReject = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      if (parentSignal) {
+        if (parentSignal.aborted) {
+          const abortErr: GeminiPoolError = new Error('Request canceled.');
+          abortErr.name = 'AbortError';
+          attemptController.abort();
+          settleReject(abortErr);
+          return;
+        }
+        onParentAbort = () => {
+          const abortErr: GeminiPoolError = new Error('Request canceled.');
+          abortErr.name = 'AbortError';
+          attemptController.abort();
+          settleReject(abortErr);
+        };
+        parentSignal.addEventListener('abort', onParentAbort, { once: true });
+      }
+
+      if (timeoutMs && Number.isFinite(timeoutMs) && timeoutMs > 0) {
         timer = setTimeout(() => {
-          const err: GeminiPoolError = new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s.`);
+          const err: GeminiPoolError = new Error(
+            `Gemini request timed out after ${Math.round(timeoutMs / 1000)}s.`
+          );
           err.name = 'TimeoutError';
           err.status = 504;
           err.timedOut = true;
-          reject(err);
+          attemptController.abort(err);
+          settleReject(err);
         }, timeoutMs);
-      }),
-    ]);
+      }
+
+      Promise.resolve()
+        .then(() => promiseFactory(attemptController.signal))
+        .then(settleResolve, settleReject);
+    });
   } finally {
     if (timer) clearTimeout(timer);
+    if (parentSignal && onParentAbort) {
+      parentSignal.removeEventListener('abort', onParentAbort);
+    }
   }
 }
 
@@ -273,13 +364,18 @@ export async function runWithGeminiKeyPool<T>(options: {
   env?: Record<string, string | undefined>;
   nowMs?: () => number;
   timeoutMs?: number;
+  deadlineMs?: number;
+  signal?: AbortSignal;
   maxAttempts?: number;
+  onEvent?: (event: GeminiPoolEvent) => void;
   clientFactory?: (apiKey: string, apiVersion?: string) => GoogleGenAI;
   execute: (ctx: {
     ai: GoogleGenAI;
     model: string;
     modelLabel: string;
     keyIndex: number;
+    signal: AbortSignal;
+    attemptTimeoutMs?: number;
   }) => Promise<T>;
 }): Promise<{ result: T; model: string; modelLabel: string; keyIndex: number }> {
   const keys = parseGeminiApiKeys(options.env);
@@ -305,23 +401,80 @@ export async function runWithGeminiKeyPool<T>(options: {
       : 10;
   const maxAttempts = Math.min(candidates.length, attemptCap);
 
+  const safeMsg = (err: unknown): string =>
+    getErrorMessage(err)
+      .replace(/AIza[0-9A-Za-z_\-]{20,}/g, '[REDACTED_KEY]')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 180);
+
   for (const slot of candidates) {
     if (attempts >= maxAttempts) break;
+    if (options.signal?.aborted) {
+      const abortErr: GeminiPoolError = new Error('Request canceled.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
+    let attemptTimeoutMs = options.timeoutMs;
+    if (typeof options.deadlineMs === 'number' && Number.isFinite(options.deadlineMs)) {
+      const remainingMs = options.deadlineMs - nowFn();
+      if (remainingMs < 2000) {
+        sawTimeout = true;
+        if (!lastError) {
+          const timeoutErr: GeminiPoolError = new Error('Agent time budget reached before starting next attempt.');
+          timeoutErr.name = 'TimeoutError';
+          timeoutErr.status = 504;
+          timeoutErr.timedOut = true;
+          lastError = timeoutErr;
+        }
+        break;
+      }
+      attemptTimeoutMs =
+        typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+          ? Math.min(options.timeoutMs, remainingMs)
+          : remainingMs;
+    }
+
     attempts += 1;
 
     const ai = factory(slot.apiKey, options.apiVersion);
     const modelLabel = getGeminiModelLabel(slot.model);
+    const attemptStartMs = nowFn();
+
+    options.onEvent?.({
+      type: 'attempt_start',
+      attempt: attempts,
+      totalSlots: maxAttempts,
+      model: slot.model,
+      modelLabel,
+      keyIndex: slot.keyIndex,
+      coolingDown: slot.coolingDown,
+      ...(attemptTimeoutMs ? { timeoutMs: attemptTimeoutMs } : {}),
+    });
 
     try {
       const result = await runWithTimeout(
-        options.execute({
-          ai,
-          model: slot.model,
-          modelLabel,
-          keyIndex: slot.keyIndex,
-        }),
-        options.timeoutMs
+        (attemptSignal) =>
+          options.execute({
+            ai,
+            model: slot.model,
+            modelLabel,
+            keyIndex: slot.keyIndex,
+            signal: attemptSignal,
+            attemptTimeoutMs,
+          }),
+        attemptTimeoutMs,
+        options.signal
       );
+      options.onEvent?.({
+        type: 'attempt_success',
+        attempt: attempts,
+        model: slot.model,
+        modelLabel,
+        keyIndex: slot.keyIndex,
+        durationMs: Math.max(0, nowFn() - attemptStartMs),
+      });
       return {
         result,
         model: slot.model,
@@ -331,39 +484,124 @@ export async function runWithGeminiKeyPool<T>(options: {
     } catch (err) {
       lastError = err;
       const typedErr = err as GeminiPoolError;
+      const durationMs = Math.max(0, nowFn() - attemptStartMs);
+      const statusCode = getUpstreamStatus(err);
+
+      if (options.signal?.aborted || typedErr.name === 'AbortError') {
+        options.onEvent?.({
+          type: 'attempt_error',
+          attempt: attempts,
+          model: slot.model,
+          modelLabel,
+          keyIndex: slot.keyIndex,
+          durationMs,
+          reason: 'aborted',
+          statusCode,
+          message: 'Stopped by user.',
+        });
+        throw err;
+      }
+
       if (typedErr.timedOut) {
         sawTimeout = true;
         markSlotCooldown(slot.apiKey, slot.model, 15 * 1000, nowFn());
+        options.onEvent?.({
+          type: 'attempt_retry',
+          attempt: attempts,
+          model: slot.model,
+          modelLabel,
+          keyIndex: slot.keyIndex,
+          durationMs,
+          reason: 'timeout',
+          statusCode: 504,
+          message: safeMsg(err) || 'Timed out waiting for model reply.',
+        });
         continue;
       }
 
       if (isQuotaError(err)) {
         sawQuota = true;
+        const daily = isDailyQuotaError(err);
         markSlotCooldown(
           slot.apiKey,
           slot.model,
-          isDailyQuotaError(err) ? DAILY_QUOTA_COOLDOWN_MS : MINUTE_QUOTA_COOLDOWN_MS,
+          daily ? DAILY_QUOTA_COOLDOWN_MS : MINUTE_QUOTA_COOLDOWN_MS,
           nowFn()
         );
+        options.onEvent?.({
+          type: 'attempt_retry',
+          attempt: attempts,
+          model: slot.model,
+          modelLabel,
+          keyIndex: slot.keyIndex,
+          durationMs,
+          reason: daily ? 'daily_quota' : 'quota',
+          statusCode: statusCode ?? 429,
+          message: safeMsg(err) || 'Rate limit reached.',
+        });
         continue;
       }
 
       if (isKeyAuthError(err)) {
         markKeyInvalidCooldown(slot.apiKey, INVALID_KEY_COOLDOWN_MS, nowFn());
+        options.onEvent?.({
+          type: 'attempt_retry',
+          attempt: attempts,
+          model: slot.model,
+          modelLabel,
+          keyIndex: slot.keyIndex,
+          durationMs,
+          reason: 'auth',
+          statusCode: statusCode ?? 401,
+          message: safeMsg(err) || 'API key rejected.',
+        });
         continue;
       }
 
       if (isModelUnavailableError(err)) {
         markSlotCooldown(slot.apiKey, slot.model, DAILY_QUOTA_COOLDOWN_MS, nowFn());
+        options.onEvent?.({
+          type: 'attempt_retry',
+          attempt: attempts,
+          model: slot.model,
+          modelLabel,
+          keyIndex: slot.keyIndex,
+          durationMs,
+          reason: 'model_unavailable',
+          statusCode: statusCode ?? 404,
+          message: safeMsg(err) || 'Model unavailable on this key.',
+        });
         continue;
       }
 
       if (isRetryableServerError(err)) {
         markSlotCooldown(slot.apiKey, slot.model, 15 * 1000, nowFn());
+        options.onEvent?.({
+          type: 'attempt_retry',
+          attempt: attempts,
+          model: slot.model,
+          modelLabel,
+          keyIndex: slot.keyIndex,
+          durationMs,
+          reason: 'server_error',
+          statusCode: statusCode ?? 503,
+          message: safeMsg(err) || 'Temporary upstream server error.',
+        });
         continue;
       }
 
       // Non-retryable client/prompt error (e.g., malformed request payload): fail fast
+      options.onEvent?.({
+        type: 'attempt_error',
+        attempt: attempts,
+        model: slot.model,
+        modelLabel,
+        keyIndex: slot.keyIndex,
+        durationMs,
+        reason: 'client_error',
+        statusCode,
+        message: safeMsg(err) || 'Request rejected by Gemini.',
+      });
       throw err;
     }
   }

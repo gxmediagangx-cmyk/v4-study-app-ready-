@@ -5,6 +5,7 @@ import {
   mergeRetainedTaskTimers,
   sanitizeDailyState,
   sanitizeFriendCount,
+  sanitizeDayNote,
   sanitizeNote,
   sanitizeStudyTasks,
   sanitizeTimerEpochMs,
@@ -127,10 +128,10 @@ export function mergeDailyStatesForSignIn(params: {
     const mergedDayNote = (() => {
       const a = cleanCloud.dayNote.trim();
       const b = cleanLocal.dayNote.trim();
-      if (!a) return sanitizeNote(cleanLocal.dayNote, LIMITS.MAX_DAY_NOTE_LEN);
-      if (!b || a.includes(b)) return cleanCloud.dayNote;
-      if (b.includes(a)) return cleanLocal.dayNote;
-      return sanitizeNote(`${a}\n\n${b}`, LIMITS.MAX_DAY_NOTE_LEN);
+      if (!a) return sanitizeDayNote(cleanLocal.dayNote);
+      if (!b || a.includes(b)) return sanitizeDayNote(cleanCloud.dayNote);
+      if (b.includes(a)) return sanitizeDayNote(cleanLocal.dayNote);
+      return sanitizeDayNote(`${a}\n\n${b}`);
     })();
 
     const mergedRetainedTimers = mergeRetainedTaskTimers(

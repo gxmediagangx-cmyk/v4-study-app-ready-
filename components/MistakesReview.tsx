@@ -22,6 +22,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+import { DailyVoiceNotesCard } from './DailyVoiceNotesCard';
 import {
   addDaysToDateKey,
   getMistakeCategoryMeta,
@@ -51,6 +52,9 @@ interface MistakesReviewProps {
   ) => void;
   onToggleResolved: (id: string) => void;
   onDeleteMistake: (id: string) => void;
+  dayNote?: string;
+  onChangeDayNote?: (note: string) => void;
+  getAuthToken?: () => Promise<string | null>;
 }
 
 const CATEGORY_ICON_MAP: Record<
@@ -102,6 +106,9 @@ export function MistakesReview({
   onSaveMistake,
   onToggleResolved,
   onDeleteMistake,
+  dayNote,
+  onChangeDayNote,
+  getAuthToken,
 }: MistakesReviewProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [customDateKey, setCustomDateKey] = useState<string | null>(null);
@@ -266,6 +273,16 @@ export function MistakesReview({
           </p>
         </div>
       </section>
+
+      {/* Daily Notes & Voice Journal (EN / AR / Mixed) */}
+      {onChangeDayNote && (
+        <DailyVoiceNotesCard
+          todayDateKey={todayDateKey}
+          dayNote={dayNote ?? ''}
+          onChangeDayNote={onChangeDayNote}
+          getAuthToken={getAuthToken}
+        />
+      )}
 
       {/* End-of-Day Reflection Composer */}
       <section

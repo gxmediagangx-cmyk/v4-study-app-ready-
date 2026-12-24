@@ -277,6 +277,7 @@ export function HabitsChecklist({
         </div>
         <textarea
           id="daily-reflection-note"
+          dir="auto"
           rows={2}
           value={dayNote}
           onChange={(e) => onChangeDayNote(e.target.value)}

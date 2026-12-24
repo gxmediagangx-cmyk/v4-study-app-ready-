@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -13,6 +14,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Cpu,
   Eye,
   FlaskConical,
   Globe,
@@ -28,15 +30,21 @@ import {
   Square,
   TrendingDown,
   TrendingUp,
+  Zap,
 } from 'lucide-react';
 import {
   buildClientClockContext,
   formatRecentAndAllTimeProgress,
 } from '@/lib/coach-clock-and-balance';
 import {
+  COACH_REASONING_TIERS,
   computeCrossAppSignals,
   formatCrossAppSignalsDigest,
+  getCoachReasoningTier,
+  sanitizeCoachReasoningDepth,
+  type CoachReasoningDepth,
 } from '@/lib/coach-intelligence';
+import { MISTAKE_COACH_SKILL_CATEGORIES } from '@/lib/mistake-coach-skills';
 import {
   countCoachMemoryItems,
   createEmptyCoachMemory,
@@ -70,15 +78,49 @@ import {
   type MistakeEntry,
   type RuvoCodexSnapshot,
 } from '@/lib/daily-tracker';
+import {
+  COACH_AGENT_CLIENT_TIMEOUT_MS,
+  consumeCoachResponse,
+  type CoachAgentStep,
+} from '@/lib/coach-agent-stream';
+import { CoachAgentProgress } from './CoachAgentProgress';
 import { CoachMemoryPanel } from './CoachMemoryPanel';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
-import { MistakeCoachChat } from './MistakeCoachChat';
+
+const MistakeCoachChat = dynamic(
+  () => import('./MistakeCoachChat').then((m) => m.MistakeCoachChat),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        role="status"
+        className="flex items-center gap-2 py-8 px-2 text-xs text-slate-500 dark:text-slate-400"
+      >
+        <Loader2 className="w-4 h-4 animate-spin text-violet-500 shrink-0" aria-hidden="true" />
+        <span>Loading coach workspace...</span>
+      </div>
+    ),
+  }
+);
 
 type ResultLens = 'guard' | 'loops' | 'blindspots' | 'recovery' | 'rules';
 type CoachWorkspaceTab = 'summary' | 'problem-solver' | 'chat';
 
 const LANGUAGE_STORAGE_KEY = 'ruvo_mistake_coach_language_v1';
-const SUMMARY_TIMEOUT_MS = 75_000;
+const PLAN_DEPTH_STORAGE_KEY = 'ruvo_mistake_coach_plan_depth_v1';
+
+function getPlanDepthIcon(tierId: CoachReasoningDepth) {
+  switch (tierId) {
+    case 'fast':
+      return Zap;
+    case 'high':
+      return Brain;
+    case 'xhigh':
+      return Cpu;
+    case 'ultra':
+      return Sparkles;
+  }
+}
 
 export interface MistakeCoachViewProps {
   mistakes: MistakeEntry[];
@@ -160,6 +202,7 @@ export function MistakeCoachView({
   const [unresolvedOnly, setUnresolvedOnly] = useState(false);
   const [mode, setMode] = useState<MistakeCoachMode>(DEFAULT_MISTAKE_COACH_MODE);
   const [language, setLanguage] = useState<MistakeCoachLanguage>(DEFAULT_MISTAKE_COACH_LANGUAGE);
+  const [thinkingDepth, setThinkingDepth] = useState<CoachReasoningDepth>('high');
   const [activeSkills, setActiveSkills] = useState<MistakeCoachSkillId[]>(() => [
     ...getMistakeCoachModeSpec(DEFAULT_MISTAKE_COACH_MODE).defaultSkills,
   ]);
@@ -175,6 +218,11 @@ export function MistakeCoachView({
   const [generating, setGenerating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [agentSteps, setAgentSteps] = useState<CoachAgentStep[]>([]);
+  const [runStatus, setRunStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
+  const [runStartedAtMs, setRunStartedAtMs] = useState<number | null>(null);
+  const [runElapsedMs, setRunElapsedMs] = useState(0);
+  const [runModelUsed, setRunModelUsed] = useState<string | undefined>(undefined);
   const generateAbortRef = React.useRef<AbortController | null>(null);
   const generateCanceledByUserRef = React.useRef(false);
 
@@ -199,6 +247,10 @@ export function MistakeCoachView({
         if (stored) {
           setLanguage(sanitizeMistakeCoachLanguage(stored));
         }
+        const storedDepth = window.localStorage.getItem(PLAN_DEPTH_STORAGE_KEY);
+        if (storedDepth) {
+          setThinkingDepth(sanitizeCoachReasoningDepth(storedDepth));
+        }
         if (!externalCoachMemory) {
           setLocalFallbackMemory(loadLocalCoachMemory());
         }
@@ -215,6 +267,15 @@ export function MistakeCoachView({
     setLanguage(nextLang);
     try {
       window.localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLang);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleSelectThinkingDepth = (nextDepth: CoachReasoningDepth) => {
+    setThinkingDepth(nextDepth);
+    try {
+      window.localStorage.setItem(PLAN_DEPTH_STORAGE_KEY, nextDepth);
     } catch {
       // Ignore storage errors
     }
@@ -343,6 +404,10 @@ export function MistakeCoachView({
     setActiveSkills([...getMistakeCoachModeSpec(mode).defaultSkills]);
   };
 
+  const handleSelectAllSkills = () => {
+    setActiveSkills(MISTAKE_COACH_SKILLS.map((s) => s.id));
+  };
+
   useEffect(() => {
     return () => {
       generateAbortRef.current?.abort();
@@ -369,10 +434,16 @@ export function MistakeCoachView({
     }
 
     setGenerating(true);
+    const runStart = Date.now();
+    setAgentSteps([]);
+    setRunStatus('running');
+    setRunStartedAtMs(runStart);
+    setRunElapsedMs(0);
+    setRunModelUsed(undefined);
     generateCanceledByUserRef.current = false;
     const controller = new AbortController();
     generateAbortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), SUMMARY_TIMEOUT_MS);
+    const timeoutId = window.setTimeout(() => controller.abort(), COACH_AGENT_CLIENT_TIMEOUT_MS);
 
     try {
       const token = await getAuthToken();
@@ -397,11 +468,13 @@ export function MistakeCoachView({
         headers,
         signal: controller.signal,
         body: JSON.stringify({
+          stream: true,
           mistakes: matchingMistakes,
           focus,
           mode,
           activeSkills,
           language,
+          thinkingDepth,
           unresolvedOnly,
           todayDateKey,
           memory: effectiveMemory,
@@ -412,13 +485,31 @@ export function MistakeCoachView({
         }),
       });
 
-      const data = (await res.json().catch(() => null)) as
-        | { summary?: Partial<MistakeCoachSummary>; error?: string }
-        | null;
+      const outcome = await consumeCoachResponse<{
+        summary?: Partial<MistakeCoachSummary>;
+        modelUsed?: string;
+        elapsedMs?: number;
+        error?: string;
+      }>(res, {
+        onStep: (_step, allSteps) => {
+          setAgentSteps(allSteps);
+        },
+        onHeartbeat: (ms) => {
+          setRunElapsedMs(ms);
+        },
+      });
 
-      if (!res.ok || !data?.summary) {
+      setAgentSteps(outcome.steps);
+      setRunElapsedMs(outcome.elapsedMs || Date.now() - runStart);
+      const data = outcome.data;
+      if (data?.modelUsed) {
+        setRunModelUsed(data.modelUsed);
+      }
+
+      if (!outcome.ok || !data?.summary) {
+        setRunStatus('error');
         setErrorMessage(
-          data?.error || 'Could not generate your analysis right now. Please try again.'
+          outcome.error || data?.error || 'Could not generate your analysis right now. Please try again.'
         );
         return;
       }
@@ -438,21 +529,25 @@ export function MistakeCoachView({
       );
 
       if (!clean) {
+        setRunStatus('error');
         setErrorMessage('The analysis came back incomplete. Please try generating again.');
         return;
       }
 
+      setRunStatus('done');
       onSaveSummary(clean);
       setSelectedSummaryId(clean.id);
       setExpandedEvidenceId(null);
       setActiveLens(clean.dailyChecklist && clean.dailyChecklist.length > 0 ? 'guard' : 'rules');
     } catch (err) {
       const isAbort = err instanceof Error && err.name === 'AbortError';
+      setRunElapsedMs(Date.now() - runStart);
+      setRunStatus('error');
       if (isAbort && generateCanceledByUserRef.current) {
         setErrorMessage('Stopped building your plan. Click Build my plan whenever you are ready.');
       } else if (isAbort) {
         setErrorMessage(
-          'Building your plan took too long. Try Quick Read mode, English only, or click retry.'
+          'Building your plan hit the 10-minute client limit. Check the steps above, then try Quick Read mode or retry.'
         );
       } else {
         setErrorMessage('Could not reach the analysis service. Check your connection and try again.');
@@ -642,33 +737,78 @@ export function MistakeCoachView({
         aria-label="Mistake Coach controls"
         className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-5 sm:p-6 space-y-5"
       >
-        {/* Mode Switcher */}
+        {/* Mode Switcher + Thinking Strength */}
         <div className="space-y-2.5">
-          <div
-            role="radiogroup"
-            aria-label="Coaching mode"
-            className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-[#111629] rounded-lg w-fit max-w-full"
-          >
-            {MISTAKE_COACH_MODES.map((m) => {
-              const selected = mode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  disabled={generating}
-                  onClick={() => handleSelectMode(m.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50 ${
-                    selected
-                      ? 'bg-white dark:bg-[#1A2138] text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                  }`}
-                >
-                  {formatModeShortLabel(m.id)}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              role="radiogroup"
+              aria-label="Coaching mode"
+              className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-[#111629] rounded-lg w-fit max-w-full"
+            >
+              {MISTAKE_COACH_MODES.map((m) => {
+                const selected = mode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={generating}
+                    onClick={() => handleSelectMode(m.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50 ${
+                      selected
+                        ? 'bg-white dark:bg-[#1A2138] text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {formatModeShortLabel(m.id)}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hidden sm:inline">
+                Thinking
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Plan thinking strength"
+                className="inline-flex items-center rounded-lg border border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0B0F1A] p-0.5"
+              >
+                {COACH_REASONING_TIERS.map((tier) => {
+                  const Icon = getPlanDepthIcon(tier.id);
+                  const active = thinkingDepth === tier.id;
+                  const activeClass =
+                    tier.id === 'ultra'
+                      ? 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-sm'
+                      : tier.id === 'xhigh'
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : tier.id === 'high'
+                          ? 'bg-violet-600 text-white shadow-sm'
+                          : 'bg-white dark:bg-[#1A2138] text-slate-900 dark:text-white shadow-sm';
+                  return (
+                    <button
+                      key={tier.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={generating}
+                      onClick={() => handleSelectThinkingDepth(tier.id)}
+                      title={tier.description}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap disabled:opacity-50 ${
+                        active
+                          ? activeClass
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span>{tier.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed max-w-[68ch]">
             {selectedModeSpec.shortDescription}
@@ -790,61 +930,96 @@ export function MistakeCoachView({
           </div>
         )}
 
-        {/* Collapsible 8-Skill Composer */}
+        {/* Collapsible 16-Skill Composer */}
         {skillsOpen && (
           <div
             data-testid="coach-skills-drawer"
-            className="pt-4 border-t border-slate-100 dark:border-[#1A2036] space-y-3"
+            className="pt-4 border-t border-slate-100 dark:border-[#1A2036] space-y-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-slate-600 dark:text-slate-300">
                 Pick what the coach should look for (keep at least 1 turned on).
               </p>
-              <button
-                type="button"
-                onClick={handleResetSkillsToMode}
-                className="text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
-              >
-                Reset to {formatModeShortLabel(mode)} defaults
-              </button>
+              <div className="flex items-center gap-3">
+                {activeSkills.length < MISTAKE_COACH_SKILLS.length && (
+                  <button
+                    type="button"
+                    disabled={generating}
+                    onClick={handleSelectAllSkills}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline disabled:opacity-50"
+                  >
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Select all</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={handleResetSkillsToMode}
+                  className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-violet-600 dark:hover:text-violet-400 hover:underline disabled:opacity-50"
+                >
+                  Reset to {formatModeShortLabel(mode)} defaults
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-3">
-              {MISTAKE_COACH_SKILLS.map((skill) => {
-                const isActive = activeSkills.includes(skill.id);
-                const disableUncheck = isActive && activeSkills.length <= 1;
+            <div className="space-y-4">
+              {MISTAKE_COACH_SKILL_CATEGORIES.map((category) => {
+                const items = MISTAKE_COACH_SKILLS.filter((s) => s.category === category.id);
+                if (items.length === 0) return null;
+                const selectedInCat = items.filter((s) => activeSkills.includes(s.id)).length;
                 return (
-                  <button
-                    key={skill.id}
-                    type="button"
-                    role="checkbox"
-                    aria-checked={isActive}
-                    disabled={generating || disableUncheck}
-                    onClick={() => handleToggleSkill(skill.id)}
-                    className={`text-left py-2.5 border-b transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 ${
-                      isActive
-                        ? 'border-violet-500/60'
-                        : 'border-slate-200/80 dark:border-[#1E243B] opacity-70 hover:opacity-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
-                          isActive
-                            ? 'bg-violet-600 border-violet-600 text-white'
-                            : 'border-slate-300 dark:border-[#323C5C]'
-                        }`}
-                      >
-                        {isActive && <Check className="w-3 h-3" strokeWidth={2.75} aria-hidden="true" />}
-                      </span>
-                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {skill.label}
+                  <div key={category.id} className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        {category.label}
+                      </p>
+                      <span className="text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
+                        {selectedInCat}/{items.length}
                       </span>
                     </div>
-                    <p className="mt-1 pl-6 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                      {skill.shortDescription}
-                    </p>
-                  </button>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-3">
+                      {items.map((skill) => {
+                        const isActive = activeSkills.includes(skill.id);
+                        const disableUncheck = isActive && activeSkills.length <= 1;
+                        return (
+                          <button
+                            key={skill.id}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={isActive}
+                            disabled={generating || disableUncheck}
+                            onClick={() => handleToggleSkill(skill.id)}
+                            className={`text-left py-2.5 border-b transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 ${
+                              isActive
+                                ? 'border-violet-500/60'
+                                : 'border-slate-200/80 dark:border-[#1E243B] opacity-70 hover:opacity-100'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                                  isActive
+                                    ? 'bg-violet-600 border-violet-600 text-white'
+                                    : 'border-slate-300 dark:border-[#323C5C]'
+                                }`}
+                              >
+                                {isActive && (
+                                  <Check className="w-3 h-3" strokeWidth={2.75} aria-hidden="true" />
+                                )}
+                              </span>
+                              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {skill.label}
+                              </span>
+                            </div>
+                            <p className="mt-1 pl-6 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                              {skill.shortDescription}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -968,6 +1143,17 @@ export function MistakeCoachView({
           )}
         </div>
 
+        {runStatus !== 'idle' && (
+          <CoachAgentProgress
+            steps={agentSteps}
+            status={runStatus}
+            startedAtMs={runStartedAtMs}
+            elapsedMs={runElapsedMs}
+            modelUsed={runModelUsed}
+            onStop={generating ? handleCancelGenerate : undefined}
+          />
+        )}
+
         {errorMessage && (
           <div
             role="alert"
@@ -997,6 +1183,22 @@ export function MistakeCoachView({
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums leading-relaxed">
                 <span>{formatModeShortLabel(activeSummary.mode)}</span>
+                {activeSummary.thinkingDepth && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span
+                      className={
+                        activeSummary.thinkingDepth === 'ultra'
+                          ? 'font-medium text-fuchsia-600 dark:text-fuchsia-400'
+                          : activeSummary.thinkingDepth === 'xhigh'
+                            ? 'font-medium text-indigo-600 dark:text-indigo-400'
+                            : undefined
+                      }
+                    >
+                      {getCoachReasoningTier(sanitizeCoachReasoningDepth(activeSummary.thinkingDepth)).label} thinking
+                    </span>
+                  </>
+                )}
                 <span aria-hidden="true"> · </span>
                 <span>{getMistakeCoachFocusLabel(activeSummary.focus)}</span>
                 <span aria-hidden="true"> · </span>

@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Cpu,
   Layers,
   ListPlus,
   Loader2,
@@ -18,6 +19,8 @@ import {
   SearchCheck,
   Send,
   ShieldAlert,
+  SlidersHorizontal,
+  Sparkles,
   Square,
   Target,
   Trash2,
@@ -28,8 +31,15 @@ import {
 import { buildClientClockContext } from '@/lib/coach-clock-and-balance';
 import {
   buildCompactCoachSnapshot,
+  COACH_REASONING_TIERS,
+  getCoachReasoningTier,
+  sanitizeCoachReasoningDepth,
   type CoachReasoningDepth,
 } from '@/lib/coach-intelligence';
+import {
+  MISTAKE_COACH_SKILL_CATEGORIES,
+  MISTAKE_COACH_SKILLS,
+} from '@/lib/mistake-coach-skills';
 import {
   countCoachMemoryItems,
   createEmptyCoachMemory,
@@ -71,6 +81,12 @@ import {
   useFarFieldDictation,
   type MicDistanceMode,
 } from '@/hooks/useFarFieldDictation';
+import {
+  COACH_AGENT_CLIENT_TIMEOUT_MS,
+  consumeCoachResponse,
+  type CoachAgentStep,
+} from '@/lib/coach-agent-stream';
+import { CoachAgentProgress } from './CoachAgentProgress';
 import { ProblemSolverControls } from './ProblemSolverControls';
 
 const CHAT_STORAGE_KEY = 'ruvo_mistake_coach_chat_v1';
@@ -80,7 +96,20 @@ const DEPTH_STORAGE_KEY = 'ruvo_mistake_coach_depth_v1';
 const SOLVER_DEPTH_STORAGE_KEY = 'ruvo_mistake_coach_solver_depth_v1';
 const SOLVER_PERSPECTIVE_STORAGE_KEY = 'ruvo_mistake_coach_solver_perspective_v1';
 const SOLVER_SKILLS_STORAGE_KEY = 'ruvo_mistake_coach_solver_skills_v1';
-const REQUEST_TIMEOUT_MS = 85_000;
+const CHAT_SKILLS_STORAGE_KEY = 'ruvo_mistake_coach_chat_skills_v1';
+
+function getDepthIcon(tierId: CoachReasoningDepth) {
+  switch (tierId) {
+    case 'fast':
+      return Zap;
+    case 'high':
+      return Brain;
+    case 'xhigh':
+      return Cpu;
+    case 'ultra':
+      return Sparkles;
+  }
+}
 
 export interface MistakeCoachChatProps {
   workspace?: MistakeCoachWorkspace;
@@ -142,6 +171,10 @@ function getActionMeta(kind: CoachActionKind): {
   }
 }
 
+function getNowMs(): number {
+  return Date.now();
+}
+
 function createChatMessage(
   role: 'user' | 'assistant',
   text: string,
@@ -152,6 +185,8 @@ function createChatMessage(
     modelUsed?: string;
     toolsUsed?: MistakeCoachChatToolTrace[];
     actions?: CoachActionProposal[];
+    agentSteps?: CoachAgentStep[];
+    elapsedMs?: number;
   }
 ): MistakeCoachChatMessage {
   const now = Date.now();
@@ -167,6 +202,10 @@ function createChatMessage(
     ...(extras?.modelUsed ? { modelUsed: extras.modelUsed } : {}),
     ...(extras?.toolsUsed && extras.toolsUsed.length > 0 ? { toolsUsed: extras.toolsUsed } : {}),
     ...(extras?.actions && extras.actions.length > 0 ? { actions: extras.actions } : {}),
+    ...(extras?.agentSteps && extras.agentSteps.length > 0 ? { agentSteps: extras.agentSteps } : {}),
+    ...(typeof extras?.elapsedMs === 'number' && extras.elapsedMs >= 0
+      ? { elapsedMs: extras.elapsedMs }
+      : {}),
   };
 }
 
@@ -246,9 +285,14 @@ export function MistakeCoachChat({
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [liveSteps, setLiveSteps] = useState<CoachAgentStep[]>([]);
+  const [liveStartedAtMs, setLiveStartedAtMs] = useState<number | null>(null);
+  const [liveElapsedMs, setLiveElapsedMs] = useState(0);
+  const [failedRunSteps, setFailedRunSteps] = useState<CoachAgentStep[]>([]);
+  const [failedRunElapsedMs, setFailedRunElapsedMs] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedTracesId, setExpandedTracesId] = useState<string | null>(null);
-  const [depth, setDepth] = useState<CoachReasoningDepth>(isProblemSolver ? 'deep' : 'fast');
+  const [depth, setDepth] = useState<CoachReasoningDepth>(isProblemSolver ? 'high' : 'fast');
   const [perspective, setPerspective] = useState<MistakePerspectiveMode>(
     DEFAULT_MISTAKE_PERSPECTIVE
   );
@@ -256,6 +300,8 @@ export function MistakeCoachChat({
     ...DEFAULT_PROBLEM_SOLVER_SKILLS,
   ]);
   const [solverSkillsOpen, setSolverSkillsOpen] = useState(false);
+  const [chatSkills, setChatSkills] = useState<MistakeCoachSkillId[]>([]);
+  const [chatSkillsOpen, setChatSkillsOpen] = useState(false);
   const [localFallbackMemory, setLocalFallbackMemory] = useState<CoachMemory>(() =>
     createEmptyCoachMemory()
   );
@@ -311,8 +357,8 @@ export function MistakeCoachChat({
           setDistanceMode(rawDist);
         }
         const rawDepth = window.localStorage.getItem(depthStorageKey);
-        if (rawDepth === 'fast' || rawDepth === 'deep') {
-          setDepth(rawDepth);
+        if (rawDepth) {
+          setDepth(sanitizeCoachReasoningDepth(rawDepth));
         }
         if (isProblemSolver) {
           const rawPerspective = window.localStorage.getItem(SOLVER_PERSPECTIVE_STORAGE_KEY);
@@ -324,6 +370,14 @@ export function MistakeCoachChat({
             const parsedSkills = JSON.parse(rawSkills);
             if (Array.isArray(parsedSkills) && parsedSkills.length > 0) {
               setSolverSkills(sanitizeMistakeCoachSkills(parsedSkills));
+            }
+          }
+        } else {
+          const rawChatSkills = window.localStorage.getItem(CHAT_SKILLS_STORAGE_KEY);
+          if (rawChatSkills) {
+            const parsedSkills = JSON.parse(rawChatSkills);
+            if (Array.isArray(parsedSkills) && parsedSkills.length > 0) {
+              setChatSkills(sanitizeMistakeCoachSkills(parsedSkills));
             }
           }
         }
@@ -509,6 +563,8 @@ export function MistakeCoachChat({
     if (!clean || sending) return;
 
     setChatError(null);
+    setFailedRunSteps([]);
+    setFailedRunElapsedMs(0);
     const userMsg = createChatMessage('user', clean, language, viaVoice);
 
     const nextHistory = [...messages, userMsg];
@@ -517,11 +573,17 @@ export function MistakeCoachChat({
     setDraft('');
     lastInputWasVoiceRef.current = false;
     setSending(true);
+    const runStart = userMsg.createdAtMs;
+    setLiveSteps([]);
+    setLiveStartedAtMs(runStart);
+    setLiveElapsedMs(0);
     abortedByUserRef.current = false;
 
     const controller = new AbortController();
     abortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timeoutId = window.setTimeout(() => controller.abort(), COACH_AGENT_CLIENT_TIMEOUT_MS);
+
+    let lastSeenSteps: CoachAgentStep[] = [];
 
     try {
       const token = await getAuthToken();
@@ -537,6 +599,7 @@ export function MistakeCoachChat({
         headers,
         signal: controller.signal,
         body: JSON.stringify({
+          stream: true,
           workspace,
           messages: nextHistory,
           mistakes,
@@ -550,7 +613,9 @@ export function MistakeCoachChat({
                 perspective,
                 activeSkills: solverSkills,
               }
-            : {}),
+            : chatSkills.length > 0
+              ? { activeSkills: chatSkills }
+              : {}),
           memory,
           clientClock: buildClientClockContext(new Date(), memory.targetBedtime),
           ...(intent ? { intent } : {}),
@@ -558,20 +623,36 @@ export function MistakeCoachChat({
         }),
       });
 
-      const data = (await res.json().catch(() => ({}))) as {
+      const outcome = await consumeCoachResponse<{
         reply?: string;
         actions?: CoachActionProposal[];
         error?: string;
         depth?: CoachReasoningDepth;
         modelUsed?: string;
         toolsUsed?: MistakeCoachChatToolTrace[];
-      };
+        elapsedMs?: number;
+        agentSteps?: CoachAgentStep[];
+      }>(res, {
+        onStep: (_step, allSteps) => {
+          lastSeenSteps = allSteps;
+          setLiveSteps(allSteps);
+        },
+        onHeartbeat: (ms) => {
+          setLiveElapsedMs(ms);
+        },
+      });
 
-      if (!res.ok || !data.reply) {
-        setChatError(data.error || 'Could not get a reply right now. Please try again.');
+      const finalSteps = outcome.steps.length > 0 ? outcome.steps : lastSeenSteps;
+      const finalElapsed = outcome.elapsedMs || getNowMs() - runStart;
+      const data = outcome.data;
+
+      if (!outcome.ok || !data?.reply) {
+        setFailedRunSteps(finalSteps);
+        setFailedRunElapsedMs(finalElapsed);
+        setChatError(outcome.error || data?.error || 'Could not get a reply right now. Please try again.');
         draftRef.current = clean;
         setDraft(clean);
-        setMessages(messages);
+        setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
         return;
       }
 
@@ -580,20 +661,24 @@ export function MistakeCoachChat({
         modelUsed: typeof data.modelUsed === 'string' ? data.modelUsed : undefined,
         toolsUsed: Array.isArray(data.toolsUsed) ? data.toolsUsed : [],
         actions: Array.isArray(data.actions) ? data.actions : [],
+        agentSteps: finalSteps.length > 0 ? finalSteps : data.agentSteps,
+        elapsedMs: finalElapsed,
       });
       setMessages((prev) => sanitizeMistakeCoachChatMessages([...prev, assistantMsg]));
     } catch (err) {
       const isAbort = err instanceof Error && err.name === 'AbortError';
+      setFailedRunSteps(lastSeenSteps);
+      setFailedRunElapsedMs(getNowMs() - runStart);
       if (isAbort && abortedByUserRef.current) {
         setChatError('Stopped waiting. Your message is back in the box whenever you want to send it.');
       } else if (isAbort) {
-        setChatError('The coach took too long to answer. Try Fast mode or send your message again.');
+        setChatError('The coach hit the 10-minute client limit. Check the steps above, then try Fast mode or resend.');
       } else {
         setChatError('Could not connect right now. Check your internet and try again.');
       }
       draftRef.current = clean;
       setDraft(clean);
-      setMessages(messages);
+      setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
     } finally {
       window.clearTimeout(timeoutId);
       if (abortRef.current === controller) abortRef.current = null;
@@ -700,6 +785,53 @@ export function MistakeCoachChat({
     }
   };
 
+  const handleSelectAllSolverSkills = () => {
+    const next = MISTAKE_COACH_SKILLS.map((s) => s.id);
+    setSolverSkills(next);
+    try {
+      window.localStorage.setItem(SOLVER_SKILLS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleChatSkill = (skillId: MistakeCoachSkillId) => {
+    setChatSkills((prev) => {
+      const next = prev.includes(skillId)
+        ? prev.filter((id) => id !== skillId)
+        : [...prev, skillId];
+      try {
+        if (next.length === 0) {
+          window.localStorage.removeItem(CHAT_SKILLS_STORAGE_KEY);
+        } else {
+          window.localStorage.setItem(CHAT_SKILLS_STORAGE_KEY, JSON.stringify(next));
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllChatSkills = () => {
+    const next = MISTAKE_COACH_SKILLS.map((s) => s.id);
+    setChatSkills(next);
+    try {
+      window.localStorage.setItem(CHAT_SKILLS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleClearChatSkills = () => {
+    setChatSkills([]);
+    try {
+      window.localStorage.removeItem(CHAT_SKILLS_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   const handleCopy = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -745,41 +877,40 @@ export function MistakeCoachChat({
         <div className="flex flex-wrap items-center gap-2">
           <div
             role="radiogroup"
-            aria-label="Thinking depth"
+            aria-label="Thinking strength"
             className="inline-flex items-center rounded-lg border border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0B0F1A] p-0.5"
           >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={depth === 'fast'}
-              disabled={sending}
-              onClick={() => handleSelectDepth('fast')}
-              title="Quick reply with up to 3 data checks."
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
-                depth === 'fast'
-                  ? 'bg-white dark:bg-[#1A2138] text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              } disabled:opacity-50`}
-            >
-              <Zap className="w-3 h-3" aria-hidden="true" />
-              <span>Fast</span>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={depth === 'deep'}
-              disabled={sending}
-              onClick={() => handleSelectDepth('deep')}
-              title="Thinks harder and runs up to 5 cross-app data checks."
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
-                depth === 'deep'
-                  ? 'bg-violet-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              } disabled:opacity-50`}
-            >
-              <Brain className="w-3 h-3" aria-hidden="true" />
-              <span>Deep Think</span>
-            </button>
+            {COACH_REASONING_TIERS.map((tier) => {
+              const Icon = getDepthIcon(tier.id);
+              const active = depth === tier.id;
+              const activeClass =
+                tier.id === 'ultra'
+                  ? 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-sm'
+                  : tier.id === 'xhigh'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : tier.id === 'high'
+                      ? 'bg-violet-600 text-white shadow-sm'
+                      : 'bg-white dark:bg-[#1A2138] text-slate-900 dark:text-white shadow-sm';
+              return (
+                <button
+                  key={tier.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={sending}
+                  onClick={() => handleSelectDepth(tier.id)}
+                  title={tier.description}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? activeClass
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  } disabled:opacity-50`}
+                >
+                  <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{tier.shortLabel}</span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0B0F1A] p-0.5">
@@ -800,6 +931,24 @@ export function MistakeCoachChat({
               </button>
             ))}
           </div>
+
+          {!isProblemSolver && (
+            <button
+              type="button"
+              onClick={() => setChatSkillsOpen((prev) => !prev)}
+              aria-expanded={chatSkillsOpen}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                chatSkillsOpen || chatSkills.length > 0
+                  ? 'border-violet-500/50 bg-violet-500/10 text-violet-700 dark:text-violet-300'
+                  : 'border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0B0F1A] text-slate-600 dark:text-slate-300 hover:border-violet-400/50'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="tabular-nums">
+                Skills{chatSkills.length > 0 ? ` (${chatSkills.length}/${MISTAKE_COACH_SKILLS.length})` : ''}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -827,12 +976,88 @@ export function MistakeCoachChat({
         </div>
       </div>
 
+      {!isProblemSolver && chatSkillsOpen && (
+        <div className="pb-3 border-b border-slate-100 dark:border-[#1A2036] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+              {chatSkills.length === 0
+                ? 'Auto mode — select specific skills below to steer the coach.'
+                : `${chatSkills.length}/${MISTAKE_COACH_SKILLS.length} thinking skills active in Chat & Voice`}
+            </span>
+            <div className="flex items-center gap-3">
+              {chatSkills.length < MISTAKE_COACH_SKILLS.length && (
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={handleSelectAllChatSkills}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-violet-600 dark:text-violet-400 hover:underline disabled:opacity-50"
+                >
+                  <Check className="w-3 h-3" aria-hidden="true" />
+                  <span>Select all</span>
+                </button>
+              )}
+              {chatSkills.length > 0 && (
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={handleClearChatSkills}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-violet-600 dark:hover:text-violet-400 hover:underline disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  <span>Auto (mode default)</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {MISTAKE_COACH_SKILL_CATEGORIES.map((category) => {
+              const items = MISTAKE_COACH_SKILLS.filter((s) => s.category === category.id);
+              if (items.length === 0) return null;
+              return (
+                <div key={category.id} className="space-y-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {category.label}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    {items.map((skill) => {
+                      const checked = chatSkills.includes(skill.id);
+                      return (
+                        <button
+                          key={skill.id}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={checked}
+                          disabled={sending}
+                          onClick={() => handleToggleChatSkill(skill.id)}
+                          className={`text-left px-3 py-2 rounded-lg border transition-colors disabled:opacity-50 ${
+                            checked
+                              ? 'border-violet-500/60 bg-violet-500/[0.08] dark:bg-violet-500/[0.12] text-slate-900 dark:text-white'
+                              : 'border-slate-200 dark:border-[#242B45] bg-slate-50/70 dark:bg-[#0B0F1A] text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-[#323C5C]'
+                          }`}
+                        >
+                          <p className="text-[11px] font-semibold leading-snug">{skill.label}</p>
+                          <p className="mt-0.5 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                            {skill.shortDescription}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {isProblemSolver && (
         <ProblemSolverControls
           perspective={perspective}
           onChangePerspective={handleSelectPerspective}
           activeSkills={solverSkills}
           onToggleSkill={handleToggleSolverSkill}
+          onSelectAllSkills={handleSelectAllSolverSkills}
           onResetSkills={handleResetSolverSkills}
           skillsOpen={solverSkillsOpen}
           onToggleSkillsOpen={() => setSolverSkillsOpen((prev) => !prev)}
@@ -894,6 +1119,16 @@ export function MistakeCoachChat({
                   }`}
                   dir="auto"
                 >
+                  {!isUser && msg.agentSteps && msg.agentSteps.length > 0 && (
+                    <CoachAgentProgress
+                      steps={msg.agentSteps}
+                      status="done"
+                      elapsedMs={msg.elapsedMs}
+                      modelUsed={msg.modelUsed}
+                      compact
+                      className="mb-2 pb-1.5 border-b border-slate-200/70 dark:border-[#242B45]"
+                    />
+                  )}
                   <p>{msg.text}</p>
                   <div
                     className={`mt-1.5 flex items-center gap-2 text-[10px] ${
@@ -923,12 +1158,23 @@ export function MistakeCoachChat({
                         )}
                       </button>
                     )}
-                    {!isUser && msg.depth === 'deep' && (
-                      <span className="inline-flex items-center gap-0.5 text-slate-400 dark:text-slate-500">
-                        <Brain className="w-2.5 h-2.5" aria-hidden="true" />
-                        <span>Deep</span>
-                      </span>
-                    )}
+                    {!isUser && msg.depth && msg.depth !== 'fast' && (() => {
+                      const normalized = sanitizeCoachReasoningDepth(msg.depth);
+                      const tier = getCoachReasoningTier(normalized);
+                      const TierIcon = getDepthIcon(normalized);
+                      const badgeTone =
+                        normalized === 'ultra'
+                          ? 'text-fuchsia-600 dark:text-fuchsia-400 font-medium'
+                          : normalized === 'xhigh'
+                            ? 'text-indigo-600 dark:text-indigo-400 font-medium'
+                            : 'text-slate-400 dark:text-slate-500';
+                      return (
+                        <span className={`inline-flex items-center gap-0.5 ${badgeTone}`}>
+                          <TierIcon className="w-2.5 h-2.5" aria-hidden="true" />
+                          <span>{tier.shortLabel}</span>
+                        </span>
+                      );
+                    })()}
                     {!isUser && msg.modelUsed && (
                       <span className="text-slate-400 dark:text-slate-500">
                         {msg.modelUsed}
@@ -1226,27 +1472,27 @@ export function MistakeCoachChat({
 
         {sending && (
           <div className="flex justify-start">
-            <div className="inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-[#12172A] border border-slate-200/80 dark:border-[#222943] text-xs text-slate-600 dark:text-slate-300">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500" aria-hidden="true" />
-              <span>
-                {isProblemSolver
-                  ? depth === 'deep'
-                    ? 'Weighing options, trade-offs & your data...'
-                    : 'Thinking through your problem...'
-                  : getCoachSnapshot
-                    ? depth === 'deep'
-                      ? 'Checking your data & thinking deeply...'
-                      : 'Checking your data...'
-                    : 'Thinking...'}
-              </span>
-              <button
-                type="button"
-                onClick={handleStopSending}
-                className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-300 dark:border-[#323C5C] bg-white dark:bg-[#0B0F1A] text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
-              >
-                <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
-                <span>Stop</span>
-              </button>
+            <div className="w-full max-w-[92%] sm:max-w-[82%] rounded-xl px-3.5 py-2.5 bg-slate-100 dark:bg-[#12172A] border border-slate-200/80 dark:border-[#222943]">
+              <CoachAgentProgress
+                steps={liveSteps}
+                status="running"
+                startedAtMs={liveStartedAtMs}
+                elapsedMs={liveElapsedMs}
+                onStop={handleStopSending}
+                compact
+              />
+            </div>
+          </div>
+        )}
+        {!sending && chatError && failedRunSteps.length > 0 && (
+          <div className="flex justify-start">
+            <div className="w-full max-w-[92%] sm:max-w-[82%] rounded-xl px-3.5 py-2.5 bg-rose-500/5 border border-rose-500/25">
+              <CoachAgentProgress
+                steps={failedRunSteps}
+                status="error"
+                elapsedMs={failedRunElapsedMs}
+                compact
+              />
             </div>
           </div>
         )}

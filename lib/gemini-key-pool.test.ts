@@ -16,14 +16,16 @@ function fakeClientFactory(apiKey: string): GoogleGenAI {
   return { __fakeKey: apiKey } as unknown as GoogleGenAI;
 }
 
-test('parseGeminiApiKeys reads numbered and comma-separated keys in order and deduplicates', () => {
+test('parseGeminiApiKeys reads numbered (up to 20) and comma-separated keys in order and deduplicates', () => {
   const keys = parseGeminiApiKeys({
     GEMINI_API_KEY: ' key_one ',
     GEMINI_API_KEY_2: 'key_two',
     GEMINI_API_KEY_3: 'key_one', // duplicate
+    GEMINI_API_KEY_6: 'key_six',
+    GEMINI_API_KEY_20: 'key_twenty',
     GEMINI_API_KEYS: 'key_three, key_two\nkey_four',
   });
-  assert.deepEqual(keys, ['key_one', 'key_two', 'key_three', 'key_four']);
+  assert.deepEqual(keys, ['key_one', 'key_two', 'key_six', 'key_twenty', 'key_three', 'key_four']);
 });
 
 test('strongest-model-first loop tries Helium across ALL keys before Hydrogen', async () => {

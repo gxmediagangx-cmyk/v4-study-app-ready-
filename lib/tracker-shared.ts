@@ -351,7 +351,8 @@ export const LIMITS = {
   MAX_TASK_TITLE_LEN: 200,
   MAX_SUBJECT_LEN: 48,
   MAX_NOTE_LEN: 200,
-  MAX_DAY_NOTE_LEN: 1500,
+  MAX_DAY_NOTE_LEN: 20000,
+  MAX_DAY_NOTE_BYTES: 39000,
   MAX_DAY_LABEL_LEN: 64,
   MAX_MINUTES: 1440,
   MAX_SUMMED_MINUTES: 144000,
@@ -470,6 +471,67 @@ export function sanitizeMultilineTitle(value: string, maxLength: number): string
 
 export function sanitizeNote(value: string, maxLength: number): string {
   return String(value ?? '').slice(0, maxLength);
+}
+
+/**
+ * Returns the exact UTF-8 byte length of a string (pure JS, works in Node & browser).
+ * Firestore rules count string.size() in UTF-8 bytes (Arabic ≈ 2 bytes/char, emoji = 4).
+ */
+export function getUtf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      // Surrogate pair (4 UTF-8 bytes)
+      bytes += 4;
+      i += 1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+/**
+ * Truncates a string cleanly on Unicode code-point boundaries so its UTF-8 byte length
+ * never exceeds maxBytes.
+ */
+export function clampUtf8Bytes(value: string, maxBytes: number): string {
+  if (maxBytes <= 0 || !value) return '';
+  let bytes = 0;
+  let i = 0;
+  while (i < value.length) {
+    const code = value.charCodeAt(i);
+    let charBytes = 3;
+    let step = 1;
+    if (code <= 0x7f) {
+      charBytes = 1;
+    } else if (code <= 0x7ff) {
+      charBytes = 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 >= value.length) break; // Drop lone trailing high surrogate
+      charBytes = 4;
+      step = 2;
+    }
+    if (bytes + charBytes > maxBytes) break;
+    bytes += charBytes;
+    i += step;
+  }
+  return value.slice(0, i);
+}
+
+/**
+ * Sanitizes a daily note / yap journal entry safely for both English and Arabic text,
+ * enforcing both the character cap and the Firestore UTF-8 byte limit.
+ */
+export function sanitizeDayNote(value: unknown): string {
+  const str = String(value ?? '').replace(/\r\n?/g, '\n');
+  const charClamped = str.slice(0, LIMITS.MAX_DAY_NOTE_LEN);
+  return clampUtf8Bytes(charClamped, LIMITS.MAX_DAY_NOTE_BYTES);
 }
 
 export function normalizeSubject(subject?: string): string {

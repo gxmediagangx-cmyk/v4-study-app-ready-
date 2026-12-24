@@ -214,6 +214,10 @@ function makeRichSnapshot() {
         startTime: '14:00',
         endTime: '16:00',
         priority: 'high',
+        note: 'Bring Electrostatics booklet',
+        overrides: {
+          '2026-12-23': { startTime: '15:30', endTime: '17:30' },
+        },
         updatedAtMs: 1000,
       },
       {
@@ -367,11 +371,17 @@ test('computeCrossAppSignals correlates habits, marathon timers, schedule load, 
   // Physics has highest combined pressure (open mistakes + exam-bound backlog + open questions)
   assert.equal(signals.subjectPressure[0].subject, 'Physics');
   assert.ok(signals.dayNotesWithMistakes.length >= 2);
+  // 0-mistake day note (2026-12-15: "Great energy morning") must be included in recentDayNotes!
+  assert.ok(signals.recentDayNotes.some((d) => d.dateKey === '2026-12-15' && d.mistakesCount === 0));
+  assert.equal(signals.scheduleEvents.length, 2);
   assert.ok(signals.keyFindings.length >= 3);
 
   const digest = formatCrossAppSignalsDigest(signals);
   assert.match(digest, /Physics/);
   assert.match(digest, /low-habit days/i);
+  assert.match(digest, /Bring Electrostatics booklet/);
+  assert.match(digest, /2026-12-23 moved to 15:30-17:30/);
+  assert.match(digest, /Great energy morning/);
 });
 
 test('computeCrossAppSignals handles completely empty workspace safely with zero NaN', () => {
@@ -391,15 +401,29 @@ test('computeCrossAppSignals handles completely empty workspace safely with zero
   assert.equal(Number.isNaN(signals.overview.avgScore), false);
 });
 
-test('all 8 read-only coach tools execute accurately including Arabic search and >80-item lookup', () => {
+test('all 16 read-only coach tools execute accurately including Arabic search, day notes, schedule overrides, and >80-item lookup', () => {
   const snapshot = makeRichSnapshot();
-  assert.equal(COACH_READ_TOOLS.length, 8);
+  assert.equal(COACH_READ_TOOLS.length, 16);
   assert.equal(isValidCoachReadToolName('search_mistakes'), true);
+  assert.equal(isValidCoachReadToolName('search_day_notes'), true);
+  assert.equal(isValidCoachReadToolName('analyze_mistake_clusters'), true);
+  assert.equal(isValidCoachReadToolName('get_weekly_report_card'), true);
   assert.equal(isValidCoachReadToolName('delete_everything'), false);
 
   // Arabic search works
   const arRes = executeCoachReadTool(snapshot, 'search_mistakes', { query: 'الموبايل' });
   assert.equal(arRes.totalMatched, 1);
+
+  // search_day_notes finds 0-mistake day notes, today's live note, and supports date range
+  const allNotes = executeCoachReadTool(snapshot, 'search_day_notes', {});
+  assert.equal(allNotes.totalNotesInLog, 4);
+  const zeroMistakeNote = executeCoachReadTool(snapshot, 'search_day_notes', { query: 'Great energy' });
+  assert.equal(zeroMistakeNote.totalMatched, 1);
+  const rangeNotes = executeCoachReadTool(snapshot, 'search_day_notes', {
+    dateFrom: '2026-12-16',
+    dateTo: '2026-12-20',
+  });
+  assert.equal(rangeNotes.totalMatched, 2);
 
   // Searches past the old 80-item limit!
   const needleRes = executeCoachReadTool(snapshot, 'search_mistakes', { query: 'rare needle mistake' });
@@ -415,9 +439,12 @@ test('all 8 read-only coach tools execute accurately including Arabic search and
   const missRes = executeCoachReadTool(snapshot, 'get_day_details', { dateKey: '2025-01-01' });
   assert.equal(missRes.found, false);
 
-  // Schedule overview
+  // Schedule overview includes event note & overrides
   const schedRes = executeCoachReadTool(snapshot, 'get_schedule_overview', {});
   assert.equal(schedRes.totalEvents, 2);
+  const schedEvents = schedRes.events as Array<{ note: string | null; overrides: Record<string, unknown> | null }>;
+  assert.equal(schedEvents[0].note, 'Bring Electrostatics booklet');
+  assert.ok(schedEvents[0].overrides && '2026-12-23' in schedEvents[0].overrides);
 
   // Study and timers
   const studyRes = executeCoachReadTool(snapshot, 'get_study_and_timers', {});
@@ -455,13 +482,23 @@ test('runtime helpers sanitize depth, format plain tool labels, truncate safely,
   const {
     buildCompactCoachSnapshot,
     formatToolTraceForUi,
+    getCoachReasoningTier,
     sanitizeCoachReasoningDepth,
     serializeToolResultSafely,
   } = await import('./coach-intelligence.ts');
 
-  assert.equal(sanitizeCoachReasoningDepth('deep'), 'deep');
+  assert.equal(sanitizeCoachReasoningDepth('deep'), 'high');
+  assert.equal(sanitizeCoachReasoningDepth('high'), 'high');
+  assert.equal(sanitizeCoachReasoningDepth('xhigh'), 'xhigh');
+  assert.equal(sanitizeCoachReasoningDepth('ultra'), 'ultra');
   assert.equal(sanitizeCoachReasoningDepth('fast'), 'fast');
   assert.equal(sanitizeCoachReasoningDepth('invalid'), 'fast');
+
+  assert.equal(getCoachReasoningTier('fast').thinkingLevel, 'medium');
+  assert.equal(getCoachReasoningTier('high').maxToolHops, 6);
+  assert.equal(getCoachReasoningTier('xhigh').thinkingLevel, 'xhigh');
+  assert.equal(getCoachReasoningTier('ultra').enableCriticPass, true);
+  assert.equal(getCoachReasoningTier('ultra').maxToolHops, 12);
 
   const trace1 = formatToolTraceForUi('search_mistakes', { query: 'الموبايل', subject: 'Physics', unresolvedOnly: true });
   assert.equal(trace1.label, 'Searched all mistakes');
@@ -482,18 +519,164 @@ test('runtime helpers sanitize depth, format plain tool labels, truncate safely,
   assert.equal(parsed.truncated, true);
 
   const rich = makeRichSnapshot();
-  rich.history.records = Array.from({ length: 120 }, (_, i) => {
-    const month = Math.floor(i / 30) + 1;
-    const day = (i % 28) + 1;
+  rich.history.records = Array.from({ length: 400 }, (_, i) => {
+    const dt = new Date(Date.UTC(2025, 10, 1 + i));
+    const dateKey = dt.toISOString().slice(0, 10);
     return makeRecord({
       id: `rec_${i}`,
-      dateKey: `2026-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+      dateKey,
+      dayNote: `Day note ${i} عربي`,
+      studyTasks: [{ id: `t_${i}`, title: 'Task', completed: true }],
     });
   });
   const compact = buildCompactCoachSnapshot(rich);
-  assert.equal(compact.history.records.length, 90);
-  assert.equal(compact.history.records[0].dateKey, '2026-04-28');
-  assert.ok(compact.history.records[0].dateKey >= compact.history.records[89].dateKey);
+  assert.equal(compact.history.records.length, 365);
+  assert.ok(compact.history.records[0].dateKey >= compact.history.records[364].dateKey);
+  // Preserves dayNote across all 365 retained records while trimming studyTasks older than 90 days
+  assert.ok(compact.history.records[364].dayNote.includes('عربي'));
+  assert.equal(compact.history.records[89].studyTasks.length, 1);
+  assert.equal(compact.history.records[90].studyTasks.length, 0);
   assert.equal(compact.mistakes.entries.length, 95); // Never drops mistakes!
 });
+
+test('long English/Arabic daily notes past 12k chars are preserved in digest and search_day_notes', () => {
+  const snapshot = makeRichSnapshot();
+  const longNote = 'النهارده ذاكرت فيزياء وكيمياء وكنت مبسوط جدا بالتقدم. '.repeat(280); // ~14,840 chars
+  snapshot.overview.dayNote = longNote;
+  const signals = computeCrossAppSignals(snapshot);
+  const todayEntry = signals.recentDayNotes.find((d) => d.isToday);
+  assert.ok(todayEntry);
+  assert.ok(todayEntry.dayNote.length > 2000, 'Must preserve long note in signals');
+
+  const toolRes = executeCoachReadTool(snapshot, 'search_day_notes', { query: 'فيزياء' });
+  assert.equal(toolRes.totalMatched, 1);
+  const first = (toolRes.entries as Array<{ dayNote: string }>)[0];
+  assert.equal(first.dayNote, longNote.trim());
+  assert.ok(first.dayNote.length > 12000, 'Must not truncate at 12,000 chars');
+});
+
+test('all 7 new analytical coach tools return grounded diagnostic metrics', () => {
+  const snapshot = makeRichSnapshot();
+
+  // 1) analyze_mistake_clusters
+  const clusters = executeCoachReadTool(snapshot, 'analyze_mistake_clusters', {
+    subject: 'Physics',
+    unresolvedOnly: true,
+  });
+  assert.equal(clusters.totalMistakesScanned, 3);
+  assert.ok((clusters.totalClusters as number) >= 1);
+  assert.ok(Array.isArray(clusters.clusters));
+
+  // 2) detect_streaks_and_slumps
+  const streaks = executeCoachReadTool(snapshot, 'detect_streaks_and_slumps', {
+    lookbackDays: 30,
+  });
+  assert.equal(streaks.daysAnalyzed, 4);
+  assert.equal(streaks.slumpDaysBelow50, 1); // Dec 20 (score 48)
+  assert.equal(streaks.bestStrongStreak70Plus, 1);
+  assert.ok(streaks.preSlumpWarnings !== null);
+
+  // 3) get_time_budget_forecast with runtime clock & memory
+  const forecast = executeCoachReadTool(
+    snapshot,
+    'get_time_budget_forecast',
+    {},
+    {
+      clientClock: {
+        dateKey: '2026-12-22',
+        weekday: 'Tuesday',
+        time24: '18:00',
+        time12: '6:00 PM',
+        timezone: 'Africa/Cairo',
+        period: 'evening',
+        hoursLeftToday: 6,
+        targetBedtime: '23:00',
+        hoursUntilBedtime: 5,
+      },
+      memory: {
+        rulesThatWorked: [{ id: 'r1', text: 'Phone in hallway', createdAtMs: 1 }],
+        activePromises: [
+          { id: 'p1', text: 'Finish Gauss sheet', targetDateKey: '2026-12-20', done: false, createdAtMs: 1 },
+        ],
+        examDates: [
+          { id: 'e1', subject: 'Physics', title: 'Electrostatics Quiz', dateKey: '2026-12-25' },
+        ],
+        toughSubjects: ['Physics'],
+        notes: '',
+        targetBedtime: '23:00',
+        updatedAtMs: 1,
+      },
+    }
+  );
+  assert.equal(forecast.availableMinutesBeforeBedtime, 300);
+  assert.equal(forecast.urgentBacklogCount, 1);
+  assert.equal(forecast.capacityVerdict, 'under_capacity');
+
+  // 4) find_blind_spots_and_contradictions detects overdue promise & repeat-after-note
+  const blindSpots = executeCoachReadTool(
+    snapshot,
+    'find_blind_spots_and_contradictions',
+    {},
+    {
+      memory: {
+        rulesThatWorked: [],
+        activePromises: [
+          { id: 'p1', text: 'Finish Gauss sheet', targetDateKey: '2026-12-20', done: false, createdAtMs: 1 },
+        ],
+        examDates: [],
+        toughSubjects: [],
+        notes: '',
+        updatedAtMs: 1,
+      },
+    }
+  );
+  assert.ok((blindSpots.totalContradictionsFound as number) >= 2);
+  const findings = blindSpots.findings as Array<{ type: string }>;
+  assert.ok(findings.some((f) => f.type === 'overdue_promise'));
+  assert.ok(findings.some((f) => f.type === 'repeat_after_written_warning'));
+
+  // 5) get_subject_deep_dive
+  const phys = executeCoachReadTool(
+    snapshot,
+    'get_subject_deep_dive',
+    { subject: 'Physics' },
+    {
+      memory: {
+        rulesThatWorked: [],
+        activePromises: [],
+        examDates: [
+          { id: 'e1', subject: 'Physics', title: 'Electrostatics Quiz', dateKey: '2026-12-25' },
+        ],
+        toughSubjects: [],
+        notes: '',
+        updatedAtMs: 1,
+      },
+    }
+  );
+  assert.equal(phys.mistakesTotal, 3);
+  assert.equal(phys.mistakesUnresolved, 3);
+  assert.equal(phys.openBacklogCount, 1);
+  assert.equal((phys.upcomingExams as unknown[]).length, 1);
+  assert.ok((phys.dailyNoteMentions as unknown[]).length >= 1);
+
+  const missingSubj = executeCoachReadTool(snapshot, 'get_subject_deep_dive', {});
+  assert.ok(typeof missingSubj.error === 'string');
+
+  // 6) get_task_accuracy_audit
+  const audit = executeCoachReadTool(snapshot, 'get_task_accuracy_audit', {});
+  assert.equal(audit.totalTimedTasksAudited, 3);
+  assert.ok((audit.overallEstimationRatio as number) > 1);
+  const physAudit = executeCoachReadTool(snapshot, 'get_task_accuracy_audit', { subject: 'Physics' });
+  assert.equal(physAudit.totalTimedTasksAudited, 1);
+
+  // 7) get_weekly_report_card
+  const card = executeCoachReadTool(snapshot, 'get_weekly_report_card', {});
+  assert.equal(card.activeDateKey, '2026-12-22');
+  assert.equal(card.openBacklogCount, 1);
+  assert.equal(card.overdueBacklogCount, 1);
+  assert.equal(card.unfinishedQuestions, 8);
+  assert.ok(typeof (card.last7Days as { avgScore: number }).avgScore === 'number');
+  assert.ok(typeof (card.deltaLast7VsPrior7 as { avgScore: number }).avgScore === 'number');
+});
+
 

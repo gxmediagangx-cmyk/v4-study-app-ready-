@@ -9,6 +9,7 @@ import {
   sanitizeFriendCount,
   sanitizeMinutes,
   sanitizeMultilineTitle,
+  sanitizeDayNote,
   sanitizeNote,
   sanitizeText,
   SCORE_WEIGHTS,
@@ -1043,7 +1044,7 @@ export function sanitizeDailyState(
       note: sanitizeNote(state.reviewVideo?.note ?? '', LIMITS.MAX_NOTE_LEN),
     },
     socialConnections: sanitizeSocialConnections(state.socialConnections),
-    dayNote: sanitizeNote(state.dayNote ?? '', LIMITS.MAX_DAY_NOTE_LEN),
+    dayNote: sanitizeDayNote(state.dayNote ?? ''),
   };
 
   if (retainedTaskTimers.length > 0) {

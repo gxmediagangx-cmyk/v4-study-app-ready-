@@ -11,6 +11,7 @@ import {
   sanitizeDailyState,
   sanitizeFriendCount,
   sanitizeMistakesList,
+  sanitizeDayNote,
   sanitizeNote,
   sanitizeOtherStuffList,
   sanitizeScheduleEvents,
@@ -801,7 +802,7 @@ export function sanitizeIncomingRecords(raw: unknown, fallbackDateKey: string): 
         cleanState.socialConnections.calledFriend.note,
         LIMITS.MAX_NOTE_LEN
       ),
-      dayNote: sanitizeNote(cleanState.dayNote, LIMITS.MAX_DAY_NOTE_LEN),
+      dayNote: sanitizeDayNote(cleanState.dayNote),
       archivedAtMs:
         typeof rec.archivedAtMs === 'number' && Number.isFinite(rec.archivedAtMs)
           ? Math.max(1, Math.floor(rec.archivedAtMs))
