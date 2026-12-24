@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ruvo-daily-shell-v7';
+const CACHE_NAME = 'ruvo-daily-shell-v8';
 const ICON_ASSETS = [
   '/manifest.webmanifest',
   '/ruvo-icon-192-v5.png',
