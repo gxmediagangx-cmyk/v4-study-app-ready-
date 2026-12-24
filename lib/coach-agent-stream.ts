@@ -38,7 +38,7 @@ export type CoachAgentStreamEvent<TResult = unknown> =
 export const COACH_AGENT_MAX_DURATION_SEC = 300; // 5 minutes (Vercel Hobby max)
 export const COACH_AGENT_SERVER_BUDGET_MS = 280_000; // 4m 40s (leaves 20s to flush error/result cleanly)
 export const COACH_AGENT_CLIENT_TIMEOUT_MS = 310_000; // 5m 10s
-export const COACH_AGENT_HEARTBEAT_MS = 10_000;
+export const COACH_AGENT_HEARTBEAT_MS = 5_000;
 /** Keeps split-step continuation payloads comfortably under Vercel's 4.5 MB body cap. */
 export const COACH_MAX_STEP_TRANSFER_BYTES = 2_400_000;
 
@@ -452,7 +452,6 @@ export function createCoachNdjsonResponse<TResult>(
       'Content-Type': 'application/x-ndjson; charset=utf-8',
       'Cache-Control': 'no-store, no-transform',
       'X-Accel-Buffering': 'no',
-      Connection: 'keep-alive',
     },
   });
 }
@@ -585,21 +584,42 @@ export async function consumeCoachResponse<TResult>(
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nlIdx = buffer.indexOf('\n');
-    while (nlIdx !== -1) {
-      const line = buffer.slice(0, nlIdx);
-      buffer = buffer.slice(nlIdx + 1);
-      processLine(line);
-      nlIdx = buffer.indexOf('\n');
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nlIdx = buffer.indexOf('\n');
+      while (nlIdx !== -1) {
+        const line = buffer.slice(0, nlIdx);
+        buffer = buffer.slice(nlIdx + 1);
+        processLine(line);
+        nlIdx = buffer.indexOf('\n');
+      }
     }
-  }
-  buffer += decoder.decode();
-  if (buffer.trim()) {
-    processLine(buffer);
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      processLine(buffer);
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw err;
+    }
+    if (finalResult) return finalResult;
+    const rawDetail =
+      err instanceof Error
+        ? [err.name, err.message].filter(Boolean).join(': ').trim()
+        : String(err ?? '').trim();
+    const safeDetail = rawDetail.replace(/\s+/g, ' ').slice(0, 220);
+    return {
+      ok: false,
+      status: 0,
+      error: safeDetail
+        ? `The live connection dropped mid-run (${safeDetail}). Check the steps above and retry.`
+        : 'The live connection dropped before the agent finished. Check the steps above and retry.',
+      elapsedMs: 0,
+      steps,
+    };
   }
 
   if (finalResult) return finalResult;

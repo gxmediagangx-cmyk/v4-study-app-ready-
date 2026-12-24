@@ -244,6 +244,7 @@ import { OtherStuffCard } from './OtherStuffCard';
 import { PrayerChecklist } from './PrayerChecklist';
 import { ProgressChart } from './ProgressChart';
 import { OfflineIndicator } from './PWAControls';
+import { CoachBackgroundJobBar } from './CoachBackgroundJobBar';
 import { ScoreStrip } from './ScoreStrip';
 import { SidebarNav, type ActiveTab } from './SidebarNav';
 import { StreakCalendarCard } from './StreakCalendarCard';
@@ -5928,6 +5929,14 @@ function MizanWorkspace() {
         pending={pendingLogTimeConfirm}
         onConfirm={commitConfirmedLogTime}
         onCancel={() => setPendingLogTimeConfirm(null)}
+      />
+
+      <CoachBackgroundJobBar
+        activeTab={activeTab}
+        getAuthToken={handleGetAuthToken}
+        onOpenCoach={() => setActiveTab('mistake-coach')}
+        onCommitPlanSummary={handleSaveMistakeCoachSummary}
+        onNotify={showToast}
       />
 
       <OfflineIndicator />

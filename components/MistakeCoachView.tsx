@@ -78,12 +78,12 @@ import {
   type MistakeEntry,
   type RuvoCodexSnapshot,
 } from '@/lib/daily-tracker';
+import { type CoachAgentStep } from '@/lib/coach-agent-stream';
 import {
-  COACH_AGENT_CLIENT_TIMEOUT_MS,
-  consumeCoachResponse,
-  mergeAgentSteps,
-  type CoachAgentStep,
-} from '@/lib/coach-agent-stream';
+  cancelCoachJob,
+  startCoachPlanJob,
+  subscribeCoachJobs,
+} from '@/lib/coach-background-jobs';
 import { CoachAgentProgress } from './CoachAgentProgress';
 import { CoachMemoryPanel } from './CoachMemoryPanel';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
@@ -224,8 +224,8 @@ export function MistakeCoachView({
   const [runStartedAtMs, setRunStartedAtMs] = useState<number | null>(null);
   const [runElapsedMs, setRunElapsedMs] = useState(0);
   const [runModelUsed, setRunModelUsed] = useState<string | undefined>(undefined);
-  const generateAbortRef = React.useRef<AbortController | null>(null);
-  const generateCanceledByUserRef = React.useRef(false);
+  const lastSelectedPlanJobRef = React.useRef<string>('');
+  const lastSelectedPlanIdRef = React.useRef<string>('');
 
   const effectiveMemory = externalCoachMemory ?? localFallbackMemory;
   const memoryCount = useMemo(() => countCoachMemoryItems(effectiveMemory), [effectiveMemory]);
@@ -409,19 +409,57 @@ export function MistakeCoachView({
     setActiveSkills(MISTAKE_COACH_SKILLS.map((s) => s.id));
   };
 
+  // Subscribe to persistent background Plan Builder job (survives tab switches & refreshes).
   useEffect(() => {
-    return () => {
-      generateAbortRef.current?.abort();
-    };
+    const unsub = subscribeCoachJobs((snapshot) => {
+      const job = snapshot.plan;
+      if (job.status === 'idle') {
+        setGenerating(false);
+        setRunStatus('idle');
+        return;
+      }
+      setAgentSteps(job.steps);
+      setRunStartedAtMs(job.startedAtMs || null);
+      setRunElapsedMs(job.elapsedMs);
+      setRunModelUsed(job.modelUsed);
+
+      if (job.status === 'running') {
+        setGenerating(true);
+        setRunStatus('running');
+        setErrorMessage(null);
+      } else if (job.status === 'done') {
+        setGenerating(false);
+        setRunStatus('done');
+        setErrorMessage(null);
+        const result = job.planResult;
+        if (result && lastSelectedPlanJobRef.current !== job.jobId) {
+          lastSelectedPlanJobRef.current = job.jobId;
+          if (lastSelectedPlanIdRef.current !== result.id) {
+            lastSelectedPlanIdRef.current = result.id;
+            setSelectedSummaryId(result.id);
+            setExpandedEvidenceId(null);
+            setActiveLens(result.dailyChecklist && result.dailyChecklist.length > 0 ? 'guard' : 'rules');
+          }
+        }
+      } else if (job.status === 'error' || job.status === 'canceled') {
+        setGenerating(false);
+        setRunStatus('error');
+        setErrorMessage(
+          job.error ||
+            (job.status === 'canceled'
+              ? 'Stopped and canceled. Click Build my plan whenever you are ready.'
+              : 'Could not generate your analysis right now. Please try again.')
+        );
+      }
+    });
+    return unsub;
   }, []);
 
   const handleCancelGenerate = () => {
-    if (!generateAbortRef.current) return;
-    generateCanceledByUserRef.current = true;
-    generateAbortRef.current.abort();
+    cancelCoachJob('plan');
   };
 
-  const handleGenerate = async () => {
+  const handleGenerate = () => {
     if (generating) return;
     setErrorMessage(null);
 
@@ -434,227 +472,35 @@ export function MistakeCoachView({
       return;
     }
 
-    setGenerating(true);
-    const runStart = Date.now();
-    setAgentSteps([]);
-    setRunStatus('running');
-    setRunStartedAtMs(runStart);
-    setRunElapsedMs(0);
-    setRunModelUsed(undefined);
-    generateCanceledByUserRef.current = false;
-    let activeController = new AbortController();
-    generateAbortRef.current = activeController;
-    let activeTimeoutId: number | null = null;
-    let accumulatedSteps: CoachAgentStep[] = [];
+    const previousSummary = buildPreviousSummaryContext(summaries[0]);
+    const fullSnapshot = getCoachSnapshot ? getCoachSnapshot() : null;
+    const crossAppDigest = fullSnapshot
+      ? formatCrossAppSignalsDigest(computeCrossAppSignals(fullSnapshot))
+      : '';
+    const progressDigest = fullSnapshot
+      ? formatRecentAndAllTimeProgress(fullSnapshot, todayDateKey)
+      : '';
+    const clientClock = buildClientClockContext(new Date(), effectiveMemory.targetBedtime);
 
-    const resetStepAbort = () => {
-      if (activeTimeoutId !== null) window.clearTimeout(activeTimeoutId);
-      activeController = new AbortController();
-      generateAbortRef.current = activeController;
-      activeTimeoutId = window.setTimeout(
-        () => activeController.abort(),
-        COACH_AGENT_CLIENT_TIMEOUT_MS
-      );
-      return activeController.signal;
+    const baseBody = {
+      stream: true,
+      splitStep: true,
+      mistakes: matchingMistakes,
+      focus,
+      mode,
+      activeSkills,
+      language,
+      thinkingDepth,
+      unresolvedOnly,
+      todayDateKey,
+      memory: effectiveMemory,
+      clientClock,
+      ...(progressDigest ? { progressDigest } : {}),
+      ...(previousSummary ? { previousSummary } : {}),
+      ...(crossAppDigest ? { crossAppDigest } : {}),
     };
 
-    try {
-      const token = await getAuthToken();
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-
-      const previousSummary = buildPreviousSummaryContext(summaries[0]);
-      const fullSnapshot = getCoachSnapshot ? getCoachSnapshot() : null;
-      const crossAppDigest = fullSnapshot
-        ? formatCrossAppSignalsDigest(computeCrossAppSignals(fullSnapshot))
-        : '';
-      const progressDigest = fullSnapshot
-        ? formatRecentAndAllTimeProgress(fullSnapshot, todayDateKey)
-        : '';
-      const clientClock = buildClientClockContext(new Date(), effectiveMemory.targetBedtime);
-
-      const baseBody = {
-        stream: true,
-        splitStep: true,
-        mistakes: matchingMistakes,
-        focus,
-        mode,
-        activeSkills,
-        language,
-        thinkingDepth,
-        unresolvedOnly,
-        todayDateKey,
-        memory: effectiveMemory,
-        clientClock,
-        ...(progressDigest ? { progressDigest } : {}),
-        ...(previousSummary ? { previousSummary } : {}),
-        ...(crossAppDigest ? { crossAppDigest } : {}),
-      };
-
-      type CoachPlanResponse = {
-        status?: 'done' | 'needs_critic';
-        summary?: Partial<MistakeCoachSummary>;
-        modelUsed?: string;
-        elapsedMs?: number;
-        error?: string;
-      };
-
-      const callPlanPhase = async (extra: Record<string, unknown>) => {
-        const signal = resetStepAbort();
-        const res = await fetch('/api/mistake-coach', {
-          method: 'POST',
-          headers,
-          signal,
-          body: JSON.stringify({ ...baseBody, ...extra }),
-        });
-        const outcome = await consumeCoachResponse<CoachPlanResponse>(res, {
-          onStep: (_step, batchSteps) => {
-            setAgentSteps(mergeAgentSteps(accumulatedSteps, batchSteps));
-          },
-          onHeartbeat: () => {
-            setRunElapsedMs(Date.now() - runStart);
-          },
-        });
-        accumulatedSteps = mergeAgentSteps(accumulatedSteps, outcome.steps);
-        setAgentSteps(accumulatedSteps);
-        setRunElapsedMs(Date.now() - runStart);
-        return outcome;
-      };
-
-      const draftOutcome = await callPlanPhase({ phase: 'draft' });
-      const draftData = draftOutcome.data;
-      if (draftData?.modelUsed) {
-        setRunModelUsed(draftData.modelUsed);
-      }
-
-      if (!draftOutcome.ok || !draftData?.summary) {
-        setRunStatus('error');
-        setErrorMessage(
-          draftOutcome.error ||
-            draftData?.error ||
-            'Could not generate your analysis right now. Please try again.'
-        );
-        return;
-      }
-
-      let finalSummaryRaw: Partial<MistakeCoachSummary> = draftData.summary;
-      let finalModelUsed = draftData.modelUsed;
-
-      // Split Ultra Critic into its own fresh 5-minute serverless request.
-      if (draftData.status === 'needs_critic') {
-        try {
-          const criticOutcome = await callPlanPhase({
-            phase: 'critic',
-            draftSummary: draftData.summary,
-            ...(draftData.modelUsed ? { draftModelUsed: draftData.modelUsed } : {}),
-          });
-          if (criticOutcome.ok && criticOutcome.data?.summary) {
-            finalSummaryRaw = criticOutcome.data.summary;
-            if (criticOutcome.data.modelUsed) {
-              finalModelUsed = criticOutcome.data.modelUsed;
-            }
-          } else {
-            const failDetail =
-              criticOutcome.error ||
-              criticOutcome.data?.error ||
-              'The critic step did not return an updated plan, so your validated draft was kept.';
-            accumulatedSteps = mergeAgentSteps(accumulatedSteps, [
-              {
-                id: 'ultra_plan_critic',
-                kind: 'error',
-                label: criticOutcome.status && criticOutcome.status >= 400
-                  ? `Ultra Critic failed (HTTP ${criticOutcome.status}) — kept verified draft plan`
-                  : 'Ultra Critic failed — kept verified draft plan',
-                detail: failDetail,
-                status: 'failed',
-                startedAtMs: Date.now(),
-                durationMs: 1,
-                ...(criticOutcome.status && criticOutcome.status >= 400
-                  ? { errorCode: criticOutcome.status }
-                  : {}),
-              },
-            ]);
-            setAgentSteps(accumulatedSteps);
-          }
-        } catch (criticErr) {
-          if (generateCanceledByUserRef.current) throw criticErr;
-          const isTimeout = criticErr instanceof Error && criticErr.name === 'AbortError';
-          const failDetail = isTimeout
-            ? 'Ultra Critic timed out waiting for a response, so your validated draft was kept.'
-            : criticErr instanceof Error && criticErr.message
-              ? criticErr.message
-              : 'Network error during Ultra Critic pass — your validated draft was kept.';
-          // Graceful fallback: never discard a validated primary draft plan, but report the failure honestly.
-          accumulatedSteps = mergeAgentSteps(accumulatedSteps, [
-            {
-              id: 'ultra_plan_critic',
-              kind: 'error',
-              label: isTimeout
-                ? 'Ultra Critic timed out — kept verified draft plan'
-                : 'Ultra Critic failed — kept verified draft plan',
-              detail: failDetail,
-              status: 'failed',
-              startedAtMs: Date.now(),
-              durationMs: 1,
-            },
-          ]);
-          setAgentSteps(accumulatedSteps);
-        }
-      }
-
-      if (finalModelUsed) {
-        setRunModelUsed(finalModelUsed);
-      }
-
-      const now = Date.now();
-      const rand = Math.random().toString(36).slice(2, 8);
-      const id = `mcs_${now}_${rand}`;
-      const clean = sanitizeMistakeCoachSummary(
-        {
-          ...finalSummaryRaw,
-          id,
-          createdAtMs: now,
-          updatedAtMs: now,
-        },
-        id,
-        now
-      );
-
-      if (!clean) {
-        setRunStatus('error');
-        setErrorMessage('The analysis came back incomplete. Please try generating again.');
-        return;
-      }
-
-      setRunElapsedMs(Date.now() - runStart);
-      setRunStatus('done');
-      onSaveSummary(clean);
-      setSelectedSummaryId(clean.id);
-      setExpandedEvidenceId(null);
-      setActiveLens(clean.dailyChecklist && clean.dailyChecklist.length > 0 ? 'guard' : 'rules');
-    } catch (err) {
-      const isAbort = err instanceof Error && err.name === 'AbortError';
-      setRunElapsedMs(Date.now() - runStart);
-      setRunStatus('error');
-      if (isAbort && generateCanceledByUserRef.current) {
-        setErrorMessage('Stopped building your plan. Click Build my plan whenever you are ready.');
-      } else if (isAbort) {
-        setErrorMessage(
-          'A single analysis step hit the 5-minute client limit. Check the steps above, then try Quick Read mode or retry.'
-        );
-      } else {
-        setErrorMessage('Could not reach the analysis service. Check your connection and try again.');
-      }
-    } finally {
-      if (activeTimeoutId !== null) window.clearTimeout(activeTimeoutId);
-      if (generateAbortRef.current === activeController) generateAbortRef.current = null;
-      generateCanceledByUserRef.current = false;
-      setGenerating(false);
-    }
+    startCoachPlanJob(baseBody, getAuthToken);
   };
 
   const handleCopy = async (key: string, text: string) => {

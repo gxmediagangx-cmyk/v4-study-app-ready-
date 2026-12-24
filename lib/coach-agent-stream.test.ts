@@ -4,6 +4,7 @@ import {
   buildAgentFailureSummary,
   compactConversationStepsForBudget,
   consumeCoachResponse,
+  createCoachNdjsonResponse,
   formatElapsedMs,
   formatPoolFailureReason,
   mergeAgentSteps,
@@ -261,3 +262,53 @@ test('buildAgentFailureSummary returns null on clean runs and honest summary on 
   assert.equal(summary.reason, 'Voice clip took too long to transcribe.');
 });
 
+test('createCoachNdjsonResponse omits HTTP/2-forbidden Connection header', async () => {
+  const res = createCoachNdjsonResponse<{ ok: boolean }>(undefined, async (ctx) => {
+    ctx.succeed({ ok: true });
+  });
+  assert.equal(res.headers.get('connection'), null);
+  assert.equal(res.headers.get('x-accel-buffering'), 'no');
+  assert.match(res.headers.get('content-type') ?? '', /application\/x-ndjson/);
+  const consumed = await consumeCoachResponse<{ ok: boolean }>(res);
+  assert.equal(consumed.ok, true);
+  assert.equal(consumed.data?.ok, true);
+});
+
+test('consumeCoachResponse catches mid-stream read errors with real detail and steps', async () => {
+  const encoder = new TextEncoder();
+  let errored = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(
+          JSON.stringify({
+            type: 'step',
+            step: {
+              id: 'm1',
+              kind: 'thinking',
+              label: 'Thinking with Gemini Helium · Key #1',
+              status: 'running',
+              startedAtMs: 10,
+            },
+          }) + '\n'
+        )
+      );
+    },
+    pull(controller) {
+      if (!errored) {
+        errored = true;
+        controller.error(new TypeError('ERR_HTTP2_PROTOCOL_ERROR'));
+      }
+    },
+  });
+  const res = new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8' },
+  });
+  const out = await consumeCoachResponse(res);
+  assert.equal(out.ok, false);
+  assert.equal(out.status, 0);
+  assert.equal(out.steps.length, 1);
+  assert.equal(out.steps[0].id, 'm1');
+  assert.match(out.error ?? '', /ERR_HTTP2_PROTOCOL_ERROR/);
+});
