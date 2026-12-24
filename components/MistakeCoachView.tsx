@@ -81,6 +81,7 @@ import {
 import {
   COACH_AGENT_CLIENT_TIMEOUT_MS,
   consumeCoachResponse,
+  mergeAgentSteps,
   type CoachAgentStep,
 } from '@/lib/coach-agent-stream';
 import { CoachAgentProgress } from './CoachAgentProgress';
@@ -441,9 +442,21 @@ export function MistakeCoachView({
     setRunElapsedMs(0);
     setRunModelUsed(undefined);
     generateCanceledByUserRef.current = false;
-    const controller = new AbortController();
-    generateAbortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), COACH_AGENT_CLIENT_TIMEOUT_MS);
+    let activeController = new AbortController();
+    generateAbortRef.current = activeController;
+    let activeTimeoutId: number | null = null;
+    let accumulatedSteps: CoachAgentStep[] = [];
+
+    const resetStepAbort = () => {
+      if (activeTimeoutId !== null) window.clearTimeout(activeTimeoutId);
+      activeController = new AbortController();
+      generateAbortRef.current = activeController;
+      activeTimeoutId = window.setTimeout(
+        () => activeController.abort(),
+        COACH_AGENT_CLIENT_TIMEOUT_MS
+      );
+      return activeController.signal;
+    };
 
     try {
       const token = await getAuthToken();
@@ -463,55 +476,138 @@ export function MistakeCoachView({
         ? formatRecentAndAllTimeProgress(fullSnapshot, todayDateKey)
         : '';
       const clientClock = buildClientClockContext(new Date(), effectiveMemory.targetBedtime);
-      const res = await fetch('/api/mistake-coach', {
-        method: 'POST',
-        headers,
-        signal: controller.signal,
-        body: JSON.stringify({
-          stream: true,
-          mistakes: matchingMistakes,
-          focus,
-          mode,
-          activeSkills,
-          language,
-          thinkingDepth,
-          unresolvedOnly,
-          todayDateKey,
-          memory: effectiveMemory,
-          clientClock,
-          ...(progressDigest ? { progressDigest } : {}),
-          ...(previousSummary ? { previousSummary } : {}),
-          ...(crossAppDigest ? { crossAppDigest } : {}),
-        }),
-      });
 
-      const outcome = await consumeCoachResponse<{
+      const baseBody = {
+        stream: true,
+        splitStep: true,
+        mistakes: matchingMistakes,
+        focus,
+        mode,
+        activeSkills,
+        language,
+        thinkingDepth,
+        unresolvedOnly,
+        todayDateKey,
+        memory: effectiveMemory,
+        clientClock,
+        ...(progressDigest ? { progressDigest } : {}),
+        ...(previousSummary ? { previousSummary } : {}),
+        ...(crossAppDigest ? { crossAppDigest } : {}),
+      };
+
+      type CoachPlanResponse = {
+        status?: 'done' | 'needs_critic';
         summary?: Partial<MistakeCoachSummary>;
         modelUsed?: string;
         elapsedMs?: number;
         error?: string;
-      }>(res, {
-        onStep: (_step, allSteps) => {
-          setAgentSteps(allSteps);
-        },
-        onHeartbeat: (ms) => {
-          setRunElapsedMs(ms);
-        },
-      });
+      };
 
-      setAgentSteps(outcome.steps);
-      setRunElapsedMs(outcome.elapsedMs || Date.now() - runStart);
-      const data = outcome.data;
-      if (data?.modelUsed) {
-        setRunModelUsed(data.modelUsed);
+      const callPlanPhase = async (extra: Record<string, unknown>) => {
+        const signal = resetStepAbort();
+        const res = await fetch('/api/mistake-coach', {
+          method: 'POST',
+          headers,
+          signal,
+          body: JSON.stringify({ ...baseBody, ...extra }),
+        });
+        const outcome = await consumeCoachResponse<CoachPlanResponse>(res, {
+          onStep: (_step, batchSteps) => {
+            setAgentSteps(mergeAgentSteps(accumulatedSteps, batchSteps));
+          },
+          onHeartbeat: () => {
+            setRunElapsedMs(Date.now() - runStart);
+          },
+        });
+        accumulatedSteps = mergeAgentSteps(accumulatedSteps, outcome.steps);
+        setAgentSteps(accumulatedSteps);
+        setRunElapsedMs(Date.now() - runStart);
+        return outcome;
+      };
+
+      const draftOutcome = await callPlanPhase({ phase: 'draft' });
+      const draftData = draftOutcome.data;
+      if (draftData?.modelUsed) {
+        setRunModelUsed(draftData.modelUsed);
       }
 
-      if (!outcome.ok || !data?.summary) {
+      if (!draftOutcome.ok || !draftData?.summary) {
         setRunStatus('error');
         setErrorMessage(
-          outcome.error || data?.error || 'Could not generate your analysis right now. Please try again.'
+          draftOutcome.error ||
+            draftData?.error ||
+            'Could not generate your analysis right now. Please try again.'
         );
         return;
+      }
+
+      let finalSummaryRaw: Partial<MistakeCoachSummary> = draftData.summary;
+      let finalModelUsed = draftData.modelUsed;
+
+      // Split Ultra Critic into its own fresh 5-minute serverless request.
+      if (draftData.status === 'needs_critic') {
+        try {
+          const criticOutcome = await callPlanPhase({
+            phase: 'critic',
+            draftSummary: draftData.summary,
+            ...(draftData.modelUsed ? { draftModelUsed: draftData.modelUsed } : {}),
+          });
+          if (criticOutcome.ok && criticOutcome.data?.summary) {
+            finalSummaryRaw = criticOutcome.data.summary;
+            if (criticOutcome.data.modelUsed) {
+              finalModelUsed = criticOutcome.data.modelUsed;
+            }
+          } else {
+            const failDetail =
+              criticOutcome.error ||
+              criticOutcome.data?.error ||
+              'The critic step did not return an updated plan, so your validated draft was kept.';
+            accumulatedSteps = mergeAgentSteps(accumulatedSteps, [
+              {
+                id: 'ultra_plan_critic',
+                kind: 'error',
+                label: criticOutcome.status && criticOutcome.status >= 400
+                  ? `Ultra Critic failed (HTTP ${criticOutcome.status}) — kept verified draft plan`
+                  : 'Ultra Critic failed — kept verified draft plan',
+                detail: failDetail,
+                status: 'failed',
+                startedAtMs: Date.now(),
+                durationMs: 1,
+                ...(criticOutcome.status && criticOutcome.status >= 400
+                  ? { errorCode: criticOutcome.status }
+                  : {}),
+              },
+            ]);
+            setAgentSteps(accumulatedSteps);
+          }
+        } catch (criticErr) {
+          if (generateCanceledByUserRef.current) throw criticErr;
+          const isTimeout = criticErr instanceof Error && criticErr.name === 'AbortError';
+          const failDetail = isTimeout
+            ? 'Ultra Critic timed out waiting for a response, so your validated draft was kept.'
+            : criticErr instanceof Error && criticErr.message
+              ? criticErr.message
+              : 'Network error during Ultra Critic pass — your validated draft was kept.';
+          // Graceful fallback: never discard a validated primary draft plan, but report the failure honestly.
+          accumulatedSteps = mergeAgentSteps(accumulatedSteps, [
+            {
+              id: 'ultra_plan_critic',
+              kind: 'error',
+              label: isTimeout
+                ? 'Ultra Critic timed out — kept verified draft plan'
+                : 'Ultra Critic failed — kept verified draft plan',
+              detail: failDetail,
+              status: 'failed',
+              startedAtMs: Date.now(),
+              durationMs: 1,
+            },
+          ]);
+          setAgentSteps(accumulatedSteps);
+        }
+      }
+
+      if (finalModelUsed) {
+        setRunModelUsed(finalModelUsed);
       }
 
       const now = Date.now();
@@ -519,7 +615,7 @@ export function MistakeCoachView({
       const id = `mcs_${now}_${rand}`;
       const clean = sanitizeMistakeCoachSummary(
         {
-          ...data.summary,
+          ...finalSummaryRaw,
           id,
           createdAtMs: now,
           updatedAtMs: now,
@@ -534,6 +630,7 @@ export function MistakeCoachView({
         return;
       }
 
+      setRunElapsedMs(Date.now() - runStart);
       setRunStatus('done');
       onSaveSummary(clean);
       setSelectedSummaryId(clean.id);
@@ -547,14 +644,14 @@ export function MistakeCoachView({
         setErrorMessage('Stopped building your plan. Click Build my plan whenever you are ready.');
       } else if (isAbort) {
         setErrorMessage(
-          'Building your plan hit the 10-minute client limit. Check the steps above, then try Quick Read mode or retry.'
+          'A single analysis step hit the 5-minute client limit. Check the steps above, then try Quick Read mode or retry.'
         );
       } else {
         setErrorMessage('Could not reach the analysis service. Check your connection and try again.');
       }
     } finally {
-      window.clearTimeout(timeoutId);
-      if (generateAbortRef.current === controller) generateAbortRef.current = null;
+      if (activeTimeoutId !== null) window.clearTimeout(activeTimeoutId);
+      if (generateAbortRef.current === activeController) generateAbortRef.current = null;
       generateCanceledByUserRef.current = false;
       setGenerating(false);
     }
@@ -1150,6 +1247,8 @@ export function MistakeCoachView({
             startedAtMs={runStartedAtMs}
             elapsedMs={runElapsedMs}
             modelUsed={runModelUsed}
+            errorSummary={runStatus === 'error' ? errorMessage : null}
+            connectingLabel="Connecting to Mistake Coach..."
             onStop={generating ? handleCancelGenerate : undefined}
           />
         )}

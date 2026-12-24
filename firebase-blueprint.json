@@ -975,6 +975,11 @@
           "description": "Human-readable date range label covering the analyzed mistakes.",
           "maxLength": 120
         },
+        "thinkingDepth": {
+          "type": "string",
+          "enum": ["fast", "high", "xhigh", "ultra"],
+          "description": "Optional reasoning tier used to generate this coaching summary."
+        },
         "createdAtMs": {
           "type": "number",
           "description": "Client creation timestamp in epoch milliseconds."

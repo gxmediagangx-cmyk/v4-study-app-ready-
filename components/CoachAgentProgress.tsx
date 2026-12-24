@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  buildAgentFailureSummary,
   formatElapsedMs,
   type CoachAgentStep,
 } from '@/lib/coach-agent-stream';
@@ -25,6 +26,8 @@ export interface CoachAgentProgressProps {
   elapsedMs?: number;
   startedAtMs?: number | null;
   modelUsed?: string;
+  errorSummary?: string | null;
+  connectingLabel?: string;
   onStop?: () => void;
   defaultOpen?: boolean;
   compact?: boolean;
@@ -108,12 +111,41 @@ export function CoachAgentProgress({
   elapsedMs = 0,
   startedAtMs = null,
   modelUsed,
+  errorSummary = null,
+  connectingLabel = 'Connecting to AI service...',
   onStop,
   defaultOpen,
   compact = false,
   className = '',
 }: CoachAgentProgressProps) {
-  const defaultIsOpen = defaultOpen ?? status !== 'done';
+  const summaryStats = useMemo(() => {
+    let retries = 0;
+    let failures = 0;
+    let lastErrorCode: number | undefined;
+    for (const s of steps) {
+      if (s.status === 'retrying' || s.kind === 'retry') retries += 1;
+      if (s.status === 'failed' || s.kind === 'error') {
+        failures += 1;
+        if (s.errorCode) lastErrorCode = s.errorCode;
+      } else if (s.errorCode && !lastErrorCode) {
+        lastErrorCode = s.errorCode;
+      }
+    }
+    const activeStep = [...steps].reverse().find((s) => s.status === 'running');
+    const resolvedModel =
+      modelUsed ||
+      [...steps].reverse().find((s) => s.modelLabel)?.modelLabel;
+    return { retries, failures, lastErrorCode, activeStep, resolvedModel };
+  }, [steps, modelUsed]);
+
+  const failureSummary = useMemo(() => {
+    if (status === 'running' && summaryStats.failures === 0) return null;
+    if (status === 'done' && summaryStats.failures === 0 && !errorSummary?.trim()) return null;
+    return buildAgentFailureSummary(steps, status === 'error' ? errorSummary : errorSummary);
+  }, [steps, status, errorSummary, summaryStats.failures]);
+
+  const hasFailures = summaryStats.failures > 0 || status === 'error';
+  const defaultIsOpen = defaultOpen ?? (status !== 'done' || summaryStats.failures > 0);
   const [toggleOverride, setToggleOverride] = useState<{
     status: CoachAgentProgressProps['status'];
     open: boolean;
@@ -146,26 +178,6 @@ export function CoachAgentProgress({
     return 0;
   }, [status, startedAtMs, elapsedMs, nowMs, steps]);
 
-  const summaryStats = useMemo(() => {
-    let retries = 0;
-    let failures = 0;
-    let lastErrorCode: number | undefined;
-    for (const s of steps) {
-      if (s.status === 'retrying' || s.kind === 'retry') retries += 1;
-      if (s.status === 'failed' || s.kind === 'error') {
-        failures += 1;
-        if (s.errorCode) lastErrorCode = s.errorCode;
-      } else if (s.errorCode && !lastErrorCode) {
-        lastErrorCode = s.errorCode;
-      }
-    }
-    const activeStep = [...steps].reverse().find((s) => s.status === 'running');
-    const resolvedModel =
-      modelUsed ||
-      [...steps].reverse().find((s) => s.modelLabel)?.modelLabel;
-    return { retries, failures, lastErrorCode, activeStep, resolvedModel };
-  }, [steps, modelUsed]);
-
   const formattedTotal = formatElapsedMs(effectiveElapsedMs);
 
   const headerText =
@@ -173,7 +185,9 @@ export function CoachAgentProgress({
       ? `Working for ${formattedTotal}`
       : status === 'error'
         ? `Failed after ${formattedTotal}`
-        : `Worked for ${formattedTotal}`;
+        : summaryStats.failures > 0
+          ? `Finished with ${summaryStats.failures} ${summaryStats.failures === 1 ? 'issue' : 'issues'} · ${formattedTotal}`
+          : `Worked for ${formattedTotal}`;
 
   return (
     <div
@@ -210,6 +224,11 @@ export function CoachAgentProgress({
               className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0"
               aria-hidden="true"
             />
+          ) : summaryStats.failures > 0 ? (
+            <AlertTriangle
+              className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0"
+              aria-hidden="true"
+            />
           ) : (
             <History
               className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 shrink-0"
@@ -221,9 +240,11 @@ export function CoachAgentProgress({
             className={`font-medium tabular-nums whitespace-nowrap ${
               status === 'error'
                 ? 'text-rose-600 dark:text-rose-300'
-                : status === 'running'
-                  ? 'text-slate-800 dark:text-slate-200'
-                  : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-800 dark:group-hover:text-slate-200'
+                : summaryStats.failures > 0 && status === 'done'
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : status === 'running'
+                    ? 'text-slate-800 dark:text-slate-200'
+                    : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-800 dark:group-hover:text-slate-200'
             }`}
           >
             {headerText}
@@ -236,7 +257,7 @@ export function CoachAgentProgress({
             </span>
           )}
 
-          {status === 'error' && summaryStats.lastErrorCode && (
+          {hasFailures && summaryStats.lastErrorCode && (
             <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-rose-500/10 text-rose-700 dark:text-rose-300 tabular-nums whitespace-nowrap">
               HTTP {summaryStats.lastErrorCode}
             </span>
@@ -273,17 +294,70 @@ export function CoachAgentProgress({
         )}
       </div>
 
-      {/* Expanded step timeline matching reference container */}
+      {/* Expanded step timeline */}
       {open && (
         <div
-          className={`mt-1.5 rounded-xl border border-slate-200/80 dark:border-[#242B45] bg-slate-50/70 dark:bg-[#0A0E19]/80 ${
-            compact ? 'px-2.5 py-2' : 'px-3.5 py-2.5'
-          }`}
+          className={`mt-1.5 rounded-xl border ${
+            status === 'error'
+              ? 'border-rose-500/30 bg-rose-500/5 dark:bg-rose-950/15'
+              : 'border-slate-200/80 dark:border-[#242B45] bg-slate-50/70 dark:bg-[#0A0E19]/80'
+          } ${compact ? 'px-2.5 py-2' : 'px-3.5 py-2.5'} space-y-2.5`}
         >
+          {/* Honest failure / fallback summary strictly from real step & error data */}
+          {failureSummary && (
+            <div
+              role={status === 'error' ? 'alert' : 'status'}
+              className={`rounded-lg border px-2.5 py-2 space-y-1 ${
+                status === 'error'
+                  ? 'border-rose-500/35 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+                  : 'border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                {status === 'error' ? (
+                  <XCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true" />
+                ) : (
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                )}
+                <span className="break-words">{failureSummary.headline}</span>
+                {failureSummary.errorCode && (
+                  <span className="rounded px-1.5 py-0 text-[10px] font-medium bg-black/10 dark:bg-white/10 tabular-nums">
+                    HTTP {failureSummary.errorCode}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] leading-snug opacity-90 break-words" dir="auto">
+                {failureSummary.reason}
+              </p>
+              {(failureSummary.failedCount > 0 || failureSummary.retryCount > 0) && (
+                <p className="text-[10px] opacity-80 tabular-nums">
+                  {[
+                    failureSummary.failedCount > 0
+                      ? `${failureSummary.failedCount} failed ${failureSummary.failedCount === 1 ? 'step' : 'steps'}`
+                      : null,
+                    failureSummary.retryCount > 0
+                      ? `${failureSummary.retryCount} ${failureSummary.retryCount === 1 ? 'retry' : 'retries'}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
+            </div>
+          )}
+
           {steps.length === 0 ? (
             <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 py-0.5">
-              <Loader2 className="w-3 h-3 animate-spin text-violet-500 shrink-0" aria-hidden="true" />
-              <span>Connecting to Mistake Coach...</span>
+              {status === 'error' ? (
+                <XCircle className="w-3 h-3 text-rose-500 shrink-0" aria-hidden="true" />
+              ) : (
+                <Loader2 className="w-3 h-3 animate-spin text-violet-500 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {status === 'error'
+                  ? 'Stopped before any step completed.'
+                  : connectingLabel}
+              </span>
             </div>
           ) : (
             <ul className="space-y-2">

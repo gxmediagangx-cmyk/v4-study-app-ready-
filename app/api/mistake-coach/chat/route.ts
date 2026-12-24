@@ -60,6 +60,7 @@ import {
 } from '@/lib/mistake-coach';
 import {
   COACH_AGENT_SERVER_BUDGET_MS,
+  compactConversationStepsForBudget,
   createCoachNdjsonResponse,
   formatElapsedMs,
   type CoachAgentStep,
@@ -67,9 +68,9 @@ import {
 import { sanitizeMistakesList, type MistakeEntry } from '@/lib/mistakes-domain';
 
 export const runtime = 'nodejs';
-export const maxDuration = 600;
+export const maxDuration = 300;
 
-const MAX_REQUEST_BYTES = 5 * 1024 * 1024;
+const MAX_REQUEST_BYTES = 4_200_000;
 
 function formatPoolFailureReason(reason: string, statusCode: number | null): string {
   const code = statusCode ? `HTTP ${statusCode}` : '';
@@ -192,7 +193,7 @@ export async function POST(req: NextRequest) {
     callerKey = `uid:${verified.uid}`;
   }
 
-  const rate = checkRateLimit(`mistake-coach-chat:${callerKey}`, 25, 60 * 1000);
+  const rate = checkRateLimit(`mistake-coach-chat:${callerKey}`, 60, 60 * 1000);
   if (!rate.allowed) {
     return NextResponse.json(
       { error: 'Please wait a moment before sending another message.' },
@@ -249,6 +250,16 @@ export async function POST(req: NextRequest) {
     perspective?: unknown;
     activeSkills?: unknown;
     stream?: unknown;
+    splitStep?: unknown;
+    phase?: unknown;
+    hopIndex?: unknown;
+    conversationSteps?: unknown;
+    toolsUsed?: unknown;
+    seenTraceKeys?: unknown;
+    evidenceLedger?: unknown;
+    activeThinkingLevel?: unknown;
+    draftReply?: unknown;
+    lastModelLabel?: unknown;
   };
   try {
     body = JSON.parse(rawBody) as typeof body;
@@ -259,6 +270,14 @@ export async function POST(req: NextRequest) {
     );
   }
   const wantsStream = body.stream === true;
+  const splitStep = body.splitStep === true;
+  const phase: 'step' | 'wrap' | 'critic' =
+    body.phase === 'wrap' || body.phase === 'critic' ? body.phase : 'step';
+  const hopIndex =
+    typeof body.hopIndex === 'number' && Number.isFinite(body.hopIndex)
+      ? Math.max(0, Math.min(20, Math.floor(body.hopIndex)))
+      : 0;
+  const isContinuationCall = splitStep && (phase !== 'step' || hopIndex > 0);
 
   const messages = sanitizeMistakeCoachChatMessages(body.messages);
   if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
@@ -472,25 +491,33 @@ export async function POST(req: NextRequest) {
     if (progressDigest) contextExtras.push('progress history');
     if (crossAppDigest) contextExtras.push('cross-app signals');
 
-    ctx.emitStep({
-      id: 'prepare_context',
-      kind: 'prepare',
-      label: snapshot
-        ? `Connected to full Ruvo data (${cleanMistakes.length} mistakes)`
-        : `Loaded ${cleanMistakes.length} ${cleanMistakes.length === 1 ? 'mistake' : 'mistakes'}`,
-      detail: [
-        workspace === 'problem-solver' ? 'Solve a Problem' : 'Chat',
-        `Depth: ${depth}`,
-        `Keys configured: ${configuredKeyCount}`,
-        ...(contextExtras.length > 0 ? [`Context: ${contextExtras.join(', ')}`] : []),
-      ].join(' · '),
-      status: 'done',
-      startedAtMs: ctx.startedAtMs,
-      durationMs: Math.max(1, Date.now() - ctx.startedAtMs),
-    });
+    if (!isContinuationCall) {
+      ctx.emitStep({
+        id: 'prepare_context',
+        kind: 'prepare',
+        label: snapshot
+          ? `Connected to full Ruvo data (${cleanMistakes.length} mistakes)`
+          : `Loaded ${cleanMistakes.length} ${cleanMistakes.length === 1 ? 'mistake' : 'mistakes'}`,
+        detail: [
+          workspace === 'problem-solver' ? 'Solve a Problem' : 'Chat',
+          `Depth: ${depth}`,
+          `Keys configured: ${configuredKeyCount}`,
+          ...(contextExtras.length > 0 ? [`Context: ${contextExtras.join(', ')}`] : []),
+        ].join(' · '),
+        status: 'done',
+        startedAtMs: ctx.startedAtMs,
+        durationMs: Math.max(1, Date.now() - ctx.startedAtMs),
+      });
+    }
 
     try {
-      let activeThinkingLevel: 'medium' | 'high' | 'xhigh' = thinkingLevel;
+      const requestedActiveLevel =
+        body.activeThinkingLevel === 'medium' ||
+        body.activeThinkingLevel === 'high' ||
+        body.activeThinkingLevel === 'xhigh'
+          ? body.activeThinkingLevel
+          : thinkingLevel;
+      let activeThinkingLevel: 'medium' | 'high' | 'xhigh' = requestedActiveLevel;
 
       const runInteractionWithThinkingGuard = async (
         stage: string,
@@ -560,7 +587,18 @@ export async function POST(req: NextRequest) {
       ): Promise<{ text: string; modelLabel?: string }> => {
         if (!tier.enableCriticPass || ctx.signal.aborted) return { text: draftText };
         const remainingMs = deadlineMs - Date.now();
-        if (remainingMs < 35_000) return { text: draftText };
+        if (remainingMs < 35_000) {
+          ctx.emitStep({
+            id: 'ultra_critic',
+            kind: 'retry',
+            label: 'Ultra Critic skipped (low time left) — kept verified draft reply',
+            detail: `Only ${formatElapsedMs(Math.max(0, remainingMs))} remained in the step budget.`,
+            status: 'retrying',
+            startedAtMs: Date.now(),
+            durationMs: 1,
+          });
+          return { text: draftText };
+        }
 
         const criticStart = Date.now();
         ctx.emitStep({
@@ -607,19 +645,194 @@ export async function POST(req: NextRequest) {
             });
             return { text: refined, modelLabel: criticPooled.modelLabel };
           }
-        } catch {
-          // Keep verified draft if critic pass fails or times out.
+          ctx.emitStep({
+            id: 'ultra_critic',
+            kind: 'retry',
+            label: 'Ultra Critic returned empty output — kept verified draft reply',
+            detail: 'The critic response had no text, so your verified primary reply was preserved.',
+            status: 'retrying',
+            startedAtMs: criticStart,
+            durationMs: Math.max(1, Date.now() - criticStart),
+            modelLabel: criticPooled.modelLabel,
+          });
+          return { text: draftText };
+        } catch (criticErr) {
+          const statusCode = getUpstreamStatus(criticErr);
+          const detail = formatSafeUpstreamError(criticErr);
+          ctx.emitStep({
+            id: 'ultra_critic',
+            kind: 'error',
+            label: statusCode
+              ? `Ultra Critic failed (HTTP ${statusCode}) — kept verified draft reply`
+              : 'Ultra Critic failed — kept verified draft reply',
+            detail: detail || 'The critic pass could not finish, so your verified primary reply was preserved.',
+            status: 'failed',
+            startedAtMs: criticStart,
+            durationMs: Math.max(1, Date.now() - criticStart),
+            ...(statusCode ? { errorCode: statusCode } : {}),
+          });
+          return { text: draftText };
+        }
+      };
+
+      const sanitizeIncomingToolsUsed = (raw: unknown): CoachToolTrace[] => {
+        if (!Array.isArray(raw)) return [];
+        const out: CoachToolTrace[] = [];
+        for (const item of raw) {
+          if (!item || typeof item !== 'object') continue;
+          const t = item as Partial<CoachToolTrace>;
+          if (typeof t.name !== 'string' || typeof t.label !== 'string') continue;
+          out.push({
+            name: t.name.slice(0, 80),
+            label: t.label.slice(0, 140),
+            ...(typeof t.detail === 'string' ? { detail: t.detail.slice(0, 200) } : {}),
+          });
+          if (out.length >= 16) break;
+        }
+        return out;
+      };
+
+      const sanitizeIncomingStringList = (raw: unknown, maxItems: number, maxLen: number): string[] => {
+        if (!Array.isArray(raw)) return [];
+        const out: string[] = [];
+        for (const item of raw) {
+          if (typeof item !== 'string') continue;
+          out.push(item.slice(0, maxLen));
+          if (out.length >= maxItems) break;
+        }
+        return out;
+      };
+
+      const finalizeReplyPayload = (
+        replyRaw: string,
+        finalModel: string,
+        finalTools: CoachToolTrace[]
+      ) => {
+        const { cleanText, actions } = extractCoachActionProposals(replyRaw);
+        if (actions.length > 0) {
+          ctx.emitStep({
+            id: 'extract_actions',
+            kind: 'validate',
+            label: `Prepared ${actions.length} suggested ${actions.length === 1 ? 'action' : 'actions'}`,
+            status: 'done',
+            startedAtMs: Date.now(),
+            durationMs: 1,
+          });
+        }
+        ctx.succeed({
+          ...(splitStep ? { nextAction: 'done' as const } : {}),
+          reply: cleanText,
+          actions,
+          language,
+          depth,
+          workspace,
+          ...(workspace === 'problem-solver' ? { perspective } : {}),
+          toolsUsed: finalTools,
+          modelUsed: finalModel,
+          elapsedMs: Date.now() - ctx.startedAtMs,
+          agentSteps: ctx.getSteps(),
+        });
+      };
+
+      const buildCriticHandoffPayload = (
+        rawDraft: string,
+        evidence: string[],
+        finalTools: CoachToolTrace[],
+        modelLabel: string
+      ) => {
+        const extracted = extractCoachActionProposals(rawDraft);
+        return {
+          nextAction: 'critic' as const,
+          draftReply: rawDraft,
+          draftCleanReply: extracted.cleanText,
+          draftActions: extracted.actions,
+          evidenceLedger: evidence,
+          toolsUsed: finalTools,
+          activeThinkingLevel,
+          modelUsed: modelLabel,
+          elapsedMs: Date.now() - ctx.startedAtMs,
+        };
+      };
+
+      const incomingToolsUsed = sanitizeIncomingToolsUsed(body.toolsUsed);
+      const incomingSeenKeys = sanitizeIncomingStringList(body.seenTraceKeys, 48, 280);
+      const incomingEvidence = sanitizeIncomingStringList(body.evidenceLedger, 16, 4800);
+      const incomingModelLabel =
+        typeof body.lastModelLabel === 'string' ? body.lastModelLabel.slice(0, 80) : '';
+
+      // Split-step Critic phase: gets its own fresh 5-minute request budget.
+      if (splitStep && phase === 'critic') {
+        const draftReply = typeof body.draftReply === 'string' ? body.draftReply : '';
+        if (!draftReply.trim()) {
+          ctx.fail(400, 'Missing draft reply for the critic pass.');
+          return;
+        }
+        const criticized = await runUltraCriticPass(draftReply, incomingEvidence);
+        finalizeReplyPayload(
+          criticized.text,
+          criticized.modelLabel || incomingModelLabel,
+          incomingToolsUsed
+        );
+        return;
+      }
+
+      // Split-step Wrap phase: runs no-tools final writeup with its own fresh budget.
+      if (splitStep && phase === 'wrap') {
+        const incomingSteps = Array.isArray(body.conversationSteps)
+          ? (body.conversationSteps.filter(
+              (s): s is Record<string, unknown> => Boolean(s && typeof s === 'object' && !Array.isArray(s))
+            ) as Array<Record<string, unknown>>)
+          : [];
+        if (incomingSteps.length === 0) {
+          ctx.fail(400, 'Missing conversation state for final reply step.');
+          return;
         }
         ctx.emitStep({
-          id: 'ultra_critic',
+          id: 'wrap_notice',
           kind: 'validate',
-          label: 'Ultra Critic · Kept primary verified reply',
+          label: 'Finished reading data — writing final reply',
           status: 'done',
-          startedAtMs: criticStart,
-          durationMs: Math.max(1, Date.now() - criticStart),
+          startedAtMs: Date.now(),
+          durationMs: 1,
         });
-        return { text: draftText };
-      };
+        const wrapSteps = [
+          ...incomingSteps,
+          {
+            type: 'user_input',
+            content: [
+              {
+                type: 'text',
+                text: 'You have finished checking the student’s data. Now give a clear, helpful, well-grounded final reply in the requested language using the facts you already gathered.',
+              },
+            ],
+          },
+        ];
+        const wrapPooled = await runInteractionWithThinkingGuard(
+          'wrap',
+          'Final reply',
+          200_000,
+          wrapSteps,
+          false
+        );
+        const wrappedReply = extractInteractionText(wrapPooled.result);
+        if (!wrappedReply) {
+          ctx.fail(502, 'The coach returned an empty reply. Please try asking again.');
+          return;
+        }
+        if (tier.enableCriticPass) {
+          ctx.succeed(
+            buildCriticHandoffPayload(
+              wrappedReply,
+              incomingEvidence,
+              incomingToolsUsed,
+              wrapPooled.modelLabel
+            )
+          );
+          return;
+        }
+        finalizeReplyPayload(wrappedReply, wrapPooled.modelLabel, incomingToolsUsed);
+        return;
+      }
 
       if (!snapshot) {
         const pooled = await runInteractionWithThinkingGuard(
@@ -632,65 +845,55 @@ export async function POST(req: NextRequest) {
 
         let rawReply = extractInteractionText(pooled.result);
         let usedModel = pooled.modelLabel;
-        if (rawReply && tier.enableCriticPass) {
-          const criticized = await runUltraCriticPass(rawReply, []);
-          rawReply = criticized.text;
-          if (criticized.modelLabel) usedModel = criticized.modelLabel;
-        }
         if (!rawReply) {
           ctx.fail(502, 'The coach returned an empty reply. Please try asking again.');
           return;
         }
-        const { cleanText, actions } = extractCoachActionProposals(rawReply);
-
-        if (actions.length > 0) {
-          ctx.emitStep({
-            id: 'extract_actions',
-            kind: 'validate',
-            label: `Prepared ${actions.length} suggested ${actions.length === 1 ? 'action' : 'actions'}`,
-            status: 'done',
-            startedAtMs: Date.now(),
-            durationMs: 1,
-          });
+        if (splitStep && tier.enableCriticPass) {
+          ctx.succeed(buildCriticHandoffPayload(rawReply, [], [], usedModel));
+          return;
         }
-
-        const elapsedMs = Date.now() - ctx.startedAtMs;
-        ctx.succeed({
-          reply: cleanText,
-          actions,
-          language,
-          depth,
-          workspace,
-          ...(workspace === 'problem-solver' ? { perspective } : {}),
-          toolsUsed: [],
-          modelUsed: usedModel,
-          elapsedMs,
-          agentSteps: ctx.getSteps(),
-        });
+        if (tier.enableCriticPass) {
+          const criticized = await runUltraCriticPass(rawReply, []);
+          rawReply = criticized.text;
+          if (criticized.modelLabel) usedModel = criticized.modelLabel;
+        }
+        finalizeReplyPayload(rawReply, usedModel, []);
         return;
       }
 
       // Multi-hop stateless function calling (store: false lets any hop rotate keys/models seamlessly!)
-      const toolsUsed: CoachToolTrace[] = [];
-      const seenTraceKeys = new Set<string>();
-      const evidenceLedger: string[] = [];
-      const conversationSteps: Array<Record<string, unknown>> = [
-        {
-          type: 'user_input',
-          content: [{ type: 'text', text: inputPrompt }],
-        },
-      ];
+      const toolsUsed: CoachToolTrace[] = splitStep ? incomingToolsUsed.slice() : [];
+      const seenTraceKeys = new Set<string>(splitStep ? incomingSeenKeys : []);
+      const evidenceLedger: string[] = splitStep ? incomingEvidence.slice() : [];
+      const initialConversationSteps: Array<Record<string, unknown>> =
+        splitStep &&
+        hopIndex > 0 &&
+        Array.isArray(body.conversationSteps) &&
+        body.conversationSteps.length > 0
+          ? body.conversationSteps.filter(
+              (s): s is Record<string, unknown> => Boolean(s && typeof s === 'object' && !Array.isArray(s))
+            )
+          : [
+              {
+                type: 'user_input',
+                content: [{ type: 'text', text: inputPrompt }],
+              },
+            ];
+      const conversationSteps = initialConversationSteps;
 
       let finalReply = '';
-      let lastModelLabel = '';
+      let lastModelLabel = incomingModelLabel;
+      const startHop = splitStep ? hopIndex : 0;
+      const endHop = splitStep ? Math.min(maxToolHops, hopIndex + 1) : maxToolHops;
 
-      for (let hop = 0; hop < maxToolHops; hop++) {
+      for (let hop = startHop; hop < endHop; hop++) {
         if (ctx.signal.aborted) return;
         const hopLabel = hop === 0 ? `Thinking (${tier.shortLabel})` : `Step ${hop + 1}`;
         const pooled = await runInteractionWithThinkingGuard(
           `hop${hop}`,
           hopLabel,
-          tier.perHopTimeoutMs,
+          splitStep ? Math.min(240_000, Math.max(tier.perHopTimeoutMs, 180_000)) : tier.perHopTimeoutMs,
           conversationSteps,
           true
         );
@@ -751,7 +954,7 @@ export async function POST(req: NextRequest) {
             toolsUsed.push(trace);
           }
 
-          const serialized = serializeToolResultSafely(output, 40000);
+          const serialized = serializeToolResultSafely(output, splitStep ? 30000 : 40000);
           if (tier.enableCriticPass && evidenceLedger.length < 16) {
             evidenceLedger.push(`[${call.name} ${trace.detail ? `(${trace.detail})` : ''}]\n${serialized.slice(0, 4500)}`);
           }
@@ -766,9 +969,53 @@ export async function POST(req: NextRequest) {
 
         const safeReturnedSteps = sanitizeStepsForNextTurn(steps);
         conversationSteps.push(...safeReturnedSteps, ...resultSteps);
+
+        if (splitStep) {
+          const compacted = compactConversationStepsForBudget(conversationSteps);
+          if (hop + 1 < maxToolHops) {
+            ctx.succeed({
+              nextAction: 'continue_hop' as const,
+              nextHopIndex: hop + 1,
+              conversationSteps: compacted,
+              toolsUsed,
+              seenTraceKeys: Array.from(seenTraceKeys),
+              evidenceLedger,
+              activeThinkingLevel,
+              modelUsed: lastModelLabel,
+              elapsedMs: Date.now() - ctx.startedAtMs,
+            });
+            return;
+          }
+          ctx.succeed({
+            nextAction: 'wrap' as const,
+            conversationSteps: compacted,
+            toolsUsed,
+            seenTraceKeys: Array.from(seenTraceKeys),
+            evidenceLedger,
+            activeThinkingLevel,
+            modelUsed: lastModelLabel,
+            elapsedMs: Date.now() - ctx.startedAtMs,
+          });
+          return;
+        }
       }
 
-      // Wrap-up turn without tools if the model finished its last hop still calling tools
+      if (splitStep) {
+        if (!finalReply) {
+          ctx.fail(502, 'The coach returned an empty reply. Please try asking again.');
+          return;
+        }
+        if (tier.enableCriticPass) {
+          ctx.succeed(
+            buildCriticHandoffPayload(finalReply, evidenceLedger, toolsUsed, lastModelLabel)
+          );
+          return;
+        }
+        finalizeReplyPayload(finalReply, lastModelLabel, toolsUsed);
+        return;
+      }
+
+      // Wrap-up turn without tools if the model finished its last hop still calling tools (single-request mode)
       if (!finalReply) {
         if (ctx.signal.aborted) return;
         ctx.emitStep({
@@ -810,31 +1057,7 @@ export async function POST(req: NextRequest) {
         if (criticized.modelLabel) lastModelLabel = criticized.modelLabel;
       }
 
-      const { cleanText, actions } = extractCoachActionProposals(finalReply);
-      if (actions.length > 0) {
-        ctx.emitStep({
-          id: 'extract_actions',
-          kind: 'validate',
-          label: `Prepared ${actions.length} suggested ${actions.length === 1 ? 'action' : 'actions'}`,
-          status: 'done',
-          startedAtMs: Date.now(),
-          durationMs: 1,
-        });
-      }
-
-      const elapsedMs = Date.now() - ctx.startedAtMs;
-      ctx.succeed({
-        reply: cleanText,
-        actions,
-        language,
-        depth,
-        workspace,
-        ...(workspace === 'problem-solver' ? { perspective } : {}),
-        toolsUsed,
-        modelUsed: lastModelLabel,
-        elapsedMs,
-        agentSteps: ctx.getSteps(),
-      });
+      finalizeReplyPayload(finalReply, lastModelLabel, toolsUsed);
     } catch (err) {
       if (ctx.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
         return;
@@ -852,7 +1075,7 @@ export async function POST(req: NextRequest) {
       if (poolErr.timedOut || isTimeoutError(err) || status === 504) {
         ctx.fail(
           504,
-          'The coach hit the 10-minute timeout limit across the available slots. Check the steps below, then try Fast mode or resend your message.'
+          'The coach hit the 5-minute timeout limit across the available slots. Check the steps below, then try Fast mode or resend your message.'
         );
         return;
       }

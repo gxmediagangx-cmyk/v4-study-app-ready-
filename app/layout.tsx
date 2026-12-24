@@ -28,11 +28,11 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: '/ruvo-icon-192-v2.png', sizes: '192x192', type: 'image/png' },
-      { url: '/ruvo-icon-512-v2.png', sizes: '512x512', type: 'image/png' },
+      { url: '/ruvo-icon-192-v5.png', sizes: '192x192', type: 'image/png' },
+      { url: '/ruvo-icon-512-v5.png', sizes: '512x512', type: 'image/png' },
     ],
-    shortcut: '/ruvo-icon-192-v2.png',
-    apple: '/ruvo-apple-icon-v2.png',
+    shortcut: '/ruvo-icon-192-v5.png',
+    apple: '/ruvo-apple-icon-v5.png',
   },
   openGraph: {
     title: 'Ruvo — Daily Study, Prayers & Progress Tracker',

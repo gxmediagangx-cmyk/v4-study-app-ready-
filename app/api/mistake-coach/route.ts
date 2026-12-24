@@ -50,7 +50,7 @@ import {
 import { sanitizeMistakesList, type MistakeEntry } from '@/lib/mistakes-domain';
 
 export const runtime = 'nodejs';
-export const maxDuration = 600;
+export const maxDuration = 300;
 
 const MAX_REQUEST_BYTES = 3 * 1024 * 1024;
 
@@ -371,7 +371,7 @@ export async function POST(req: NextRequest) {
     callerKey = `uid:${verified.uid}`;
   }
 
-  const rate = checkRateLimit(`mistake-coach:${callerKey}`, 10, 60 * 1000);
+  const rate = checkRateLimit(`mistake-coach:${callerKey}`, 20, 60 * 1000);
   if (!rate.allowed) {
     return NextResponse.json(
       { error: 'Please wait a moment before generating another summary.' },
@@ -444,8 +444,14 @@ export async function POST(req: NextRequest) {
     clientClock?: unknown;
     progressDigest?: unknown;
     stream?: unknown;
+    splitStep?: unknown;
+    phase?: unknown;
+    draftSummary?: unknown;
+    draftModelUsed?: unknown;
   };
   const wantsStream = obj.stream === true;
+  const splitStep = obj.splitStep === true;
+  const phase: 'draft' | 'critic' = obj.phase === 'critic' ? 'critic' : 'draft';
 
   if (!Array.isArray(obj.mistakes)) {
     return NextResponse.json(
@@ -553,20 +559,22 @@ export async function POST(req: NextRequest) {
     if (progressDigest) contextExtras.push('progress history');
     if (previousSummary) contextExtras.push('prior summary');
 
-    ctx.emitStep({
-      id: 'prepare_context',
-      kind: 'prepare',
-      label: `Loaded ${payload.totalCount} ${payload.totalCount === 1 ? 'mistake' : 'mistakes'} (${payload.unresolvedCount} open)`,
-      detail: [
-        `Mode: ${mode}`,
-        `Thinking: ${preferredThinkingLevel}`,
-        `Keys configured: ${configuredKeyCount}`,
-        ...(contextExtras.length > 0 ? [`Context: ${contextExtras.join(', ')}`] : []),
-      ].join(' · '),
-      status: 'done',
-      startedAtMs: ctx.startedAtMs,
-      durationMs: Math.max(1, Date.now() - ctx.startedAtMs),
-    });
+    if (!(splitStep && phase === 'critic')) {
+      ctx.emitStep({
+        id: 'prepare_context',
+        kind: 'prepare',
+        label: `Loaded ${payload.totalCount} ${payload.totalCount === 1 ? 'mistake' : 'mistakes'} (${payload.unresolvedCount} open)`,
+        detail: [
+          `Mode: ${mode}`,
+          `Thinking: ${preferredThinkingLevel}`,
+          `Keys configured: ${configuredKeyCount}`,
+          ...(contextExtras.length > 0 ? [`Context: ${contextExtras.join(', ')}`] : []),
+        ].join(' · '),
+        status: 'done',
+        startedAtMs: ctx.startedAtMs,
+        durationMs: Math.max(1, Date.now() - ctx.startedAtMs),
+      });
+    }
 
     const runSummaryAttempt = async (
       stage: string,
@@ -675,7 +683,141 @@ export async function POST(req: NextRequest) {
     };
 
     let rawText = '';
-    let modelUsed = '';
+    let modelUsed =
+      typeof obj.draftModelUsed === 'string' && obj.draftModelUsed.trim()
+        ? obj.draftModelUsed.trim().slice(0, 80)
+        : '';
+
+    const runUltraCriticPhase = async (
+      draftInput: ReturnType<typeof parseMistakeCoachModelOutput> extends infer T ? NonNullable<T> : never,
+      startingModel: string
+    ) => {
+      let currentParsed = draftInput;
+      let currentModel = startingModel;
+      const criticStart = Date.now();
+      ctx.emitStep({
+        id: 'ultra_plan_critic',
+        kind: 'validate',
+        label: 'Ultra Critic · Auditing & upgrading structured plan',
+        status: 'running',
+        startedAtMs: criticStart,
+      });
+      try {
+        const criticInput = [
+          'ORIGINAL STUDENT DATA:',
+          finalPromptInput,
+          '',
+          'DRAFT JSON PLAN TO AUDIT & UPGRADE:',
+          JSON.stringify(draftInput),
+        ].join('\n');
+        const criticLevel: 'high' | 'xhigh' =
+          deadlineMs - Date.now() > 140_000 ? 'xhigh' : 'high';
+        const refinedRes = await runSummaryAttempt(
+          'ultra_critic',
+          criticLevel,
+          Math.min(200_000, Math.max(30_000, deadlineMs - Date.now() - 10_000)),
+          composeUltraPlanCriticInstruction(language),
+          criticInput
+        );
+        const refinedParsed = parseMistakeCoachModelOutput(refinedRes.text);
+        if (refinedParsed) {
+          currentParsed = refinedParsed;
+          currentModel = refinedRes.modelLabel;
+          ctx.emitStep({
+            id: 'ultra_plan_critic',
+            kind: 'validate',
+            label: `Ultra Critic · Upgraded plan (${formatElapsedMs(Date.now() - criticStart)})`,
+            status: 'done',
+            startedAtMs: criticStart,
+            durationMs: Math.max(1, Date.now() - criticStart),
+            modelLabel: refinedRes.modelLabel,
+          });
+        } else {
+          ctx.emitStep({
+            id: 'ultra_plan_critic',
+            kind: 'retry',
+            label: 'Ultra Critic returned incomplete JSON — kept verified draft plan',
+            detail: 'Validation rejected the critic output, so your validated primary plan was preserved.',
+            status: 'retrying',
+            startedAtMs: criticStart,
+            durationMs: Math.max(1, Date.now() - criticStart),
+            modelLabel: refinedRes.modelLabel,
+          });
+        }
+      } catch (criticErr) {
+        const statusCode = getUpstreamStatus(criticErr);
+        const detail = formatSafeUpstreamError(criticErr);
+        ctx.emitStep({
+          id: 'ultra_plan_critic',
+          kind: 'error',
+          label: statusCode
+            ? `Ultra Critic failed (HTTP ${statusCode}) — kept verified draft plan`
+            : 'Ultra Critic failed — kept verified draft plan',
+          detail: detail || 'The critic pass could not finish, so your validated primary plan was preserved.',
+          status: 'failed',
+          startedAtMs: criticStart,
+          durationMs: Math.max(1, Date.now() - criticStart),
+          ...(statusCode ? { errorCode: statusCode } : {}),
+        });
+      }
+      return { parsed: currentParsed, modelUsed: currentModel };
+    };
+
+    const buildSummaryResponsePayload = (
+      finalParsed: NonNullable<ReturnType<typeof parseMistakeCoachModelOutput>>,
+      finalModel: string,
+      status?: 'done' | 'needs_critic'
+    ) => ({
+      ...(status ? { status } : {}),
+      modelUsed: finalModel,
+      elapsedMs: Date.now() - ctx.startedAtMs,
+      summary: {
+        focus,
+        mode,
+        activeSkills,
+        language,
+        thinkingDepth: requestedDepth,
+        confidenceLevel: finalParsed.confidenceLevel ?? payload.confidenceEstimate,
+        title: finalParsed.title,
+        overview: finalParsed.overview,
+        ...(finalParsed.coreInsight ? { coreInsight: finalParsed.coreInsight } : {}),
+        ...(finalParsed.trendAssessment ? { trendAssessment: finalParsed.trendAssessment } : {}),
+        ...(finalParsed.rootLoops.length > 0 ? { rootLoops: finalParsed.rootLoops } : {}),
+        ...(finalParsed.dailyChecklist.length > 0 ? { dailyChecklist: finalParsed.dailyChecklist } : {}),
+        ...(finalParsed.blindSpots.length > 0 ? { blindSpots: finalParsed.blindSpots } : {}),
+        ...(finalParsed.recoveryScripts.length > 0 ? { recoveryScripts: finalParsed.recoveryScripts } : {}),
+        ...(finalParsed.experiments.length > 0 ? { experiments: finalParsed.experiments } : {}),
+        dos: finalParsed.dos,
+        donts: finalParsed.donts,
+        mistakesAnalyzed: payload.totalCount,
+        unresolvedCount: payload.unresolvedCount,
+        dateRangeLabel: payload.dateRangeLabel,
+      },
+    });
+
+    if (splitStep && phase === 'critic') {
+      const incomingDraft = parseMistakeCoachModelOutput(
+        typeof obj.draftSummary === 'string'
+          ? obj.draftSummary
+          : JSON.stringify(obj.draftSummary ?? {})
+      );
+      if (!incomingDraft) {
+        ctx.fail(400, 'Missing valid draft plan for the critic pass.');
+        return;
+      }
+      const criticOutcome = await runUltraCriticPhase(incomingDraft, modelUsed);
+      ctx.emitStep({
+        id: 'validate_summary',
+        kind: 'validate',
+        label: `Validated plan (${criticOutcome.parsed.dailyChecklist.length} checks · ${criticOutcome.parsed.rootLoops.length} loops · ${criticOutcome.parsed.dos.length + criticOutcome.parsed.donts.length} rules)`,
+        status: 'done',
+        startedAtMs: Date.now(),
+        durationMs: 1,
+        modelLabel: criticOutcome.modelUsed,
+      });
+      ctx.succeed(buildSummaryResponsePayload(criticOutcome.parsed, criticOutcome.modelUsed, 'done'));
+      return;
+    }
 
     try {
       let attemptResult: { text: string; modelLabel: string };
@@ -753,7 +895,7 @@ export async function POST(req: NextRequest) {
       if (poolErr.timedOut || isTimeoutError(err) || status === 504) {
         ctx.fail(
           504,
-          'Building your plan hit the 10-minute timeout limit across the available slots. Check the steps below, then try Quick Read mode or retry.'
+          'Building your plan hit the 5-minute timeout limit across the available slots. Check the steps below, then try Quick Read mode or retry.'
         );
         return;
       }
@@ -809,65 +951,24 @@ export async function POST(req: NextRequest) {
       return;
     }
 
-    if (tier.enableCriticPass && !ctx.signal.aborted && deadlineMs - Date.now() > 35_000) {
-      const criticStart = Date.now();
+    if (splitStep && tier.enableCriticPass) {
       ctx.emitStep({
-        id: 'ultra_plan_critic',
+        id: 'validate_summary',
         kind: 'validate',
-        label: 'Ultra Critic · Auditing & upgrading structured plan',
-        status: 'running',
-        startedAtMs: criticStart,
+        label: `Draft validated (${parsed.dailyChecklist.length} checks · ${parsed.rootLoops.length} loops · ${parsed.dos.length + parsed.donts.length} rules) — starting Ultra Critic`,
+        status: 'done',
+        startedAtMs: validateStart,
+        durationMs: Math.max(1, Date.now() - validateStart),
+        modelLabel: modelUsed,
       });
-      try {
-        const criticInput = [
-          'ORIGINAL STUDENT DATA:',
-          finalPromptInput,
-          '',
-          'DRAFT JSON PLAN TO AUDIT & UPGRADE:',
-          JSON.stringify(parsed),
-        ].join('\n');
-        const criticLevel: 'high' | 'xhigh' =
-          deadlineMs - Date.now() > 140_000 ? 'xhigh' : 'high';
-        const refinedRes = await runSummaryAttempt(
-          'ultra_critic',
-          criticLevel,
-          Math.min(180_000, Math.max(30_000, deadlineMs - Date.now() - 10_000)),
-          composeUltraPlanCriticInstruction(language),
-          criticInput
-        );
-        const refinedParsed = parseMistakeCoachModelOutput(refinedRes.text);
-        if (refinedParsed) {
-          parsed = refinedParsed;
-          modelUsed = refinedRes.modelLabel;
-          ctx.emitStep({
-            id: 'ultra_plan_critic',
-            kind: 'validate',
-            label: `Ultra Critic · Upgraded plan (${formatElapsedMs(Date.now() - criticStart)})`,
-            status: 'done',
-            startedAtMs: criticStart,
-            durationMs: Math.max(1, Date.now() - criticStart),
-            modelLabel: refinedRes.modelLabel,
-          });
-        } else {
-          ctx.emitStep({
-            id: 'ultra_plan_critic',
-            kind: 'validate',
-            label: 'Ultra Critic · Kept primary validated plan',
-            status: 'done',
-            startedAtMs: criticStart,
-            durationMs: Math.max(1, Date.now() - criticStart),
-          });
-        }
-      } catch {
-        ctx.emitStep({
-          id: 'ultra_plan_critic',
-          kind: 'validate',
-          label: 'Ultra Critic · Kept primary validated plan',
-          status: 'done',
-          startedAtMs: criticStart,
-          durationMs: Math.max(1, Date.now() - criticStart),
-        });
-      }
+      ctx.succeed(buildSummaryResponsePayload(parsed, modelUsed, 'needs_critic'));
+      return;
+    }
+
+    if (tier.enableCriticPass && !ctx.signal.aborted && deadlineMs - Date.now() > 35_000) {
+      const criticOutcome = await runUltraCriticPhase(parsed, modelUsed);
+      parsed = criticOutcome.parsed;
+      modelUsed = criticOutcome.modelUsed;
     }
 
     ctx.emitStep({
@@ -880,32 +981,7 @@ export async function POST(req: NextRequest) {
       modelLabel: modelUsed,
     });
 
-    ctx.succeed({
-      modelUsed,
-      elapsedMs: Date.now() - ctx.startedAtMs,
-      summary: {
-        focus,
-        mode,
-        activeSkills,
-        language,
-        thinkingDepth: requestedDepth,
-        confidenceLevel: parsed.confidenceLevel ?? payload.confidenceEstimate,
-        title: parsed.title,
-        overview: parsed.overview,
-        ...(parsed.coreInsight ? { coreInsight: parsed.coreInsight } : {}),
-        ...(parsed.trendAssessment ? { trendAssessment: parsed.trendAssessment } : {}),
-        ...(parsed.rootLoops.length > 0 ? { rootLoops: parsed.rootLoops } : {}),
-        ...(parsed.dailyChecklist.length > 0 ? { dailyChecklist: parsed.dailyChecklist } : {}),
-        ...(parsed.blindSpots.length > 0 ? { blindSpots: parsed.blindSpots } : {}),
-        ...(parsed.recoveryScripts.length > 0 ? { recoveryScripts: parsed.recoveryScripts } : {}),
-        ...(parsed.experiments.length > 0 ? { experiments: parsed.experiments } : {}),
-        dos: parsed.dos,
-        donts: parsed.donts,
-        mistakesAnalyzed: payload.totalCount,
-        unresolvedCount: payload.unresolvedCount,
-        dateRangeLabel: payload.dateRangeLabel,
-      },
-    });
+    ctx.succeed(buildSummaryResponsePayload(parsed, modelUsed, splitStep ? 'done' : undefined));
   };
 
   if (wantsStream) {

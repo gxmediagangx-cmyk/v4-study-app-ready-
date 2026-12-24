@@ -84,6 +84,7 @@ import {
 import {
   COACH_AGENT_CLIENT_TIMEOUT_MS,
   consumeCoachResponse,
+  mergeAgentSteps,
   type CoachAgentStep,
 } from '@/lib/coach-agent-stream';
 import { CoachAgentProgress } from './CoachAgentProgress';
@@ -579,11 +580,22 @@ export function MistakeCoachChat({
     setLiveElapsedMs(0);
     abortedByUserRef.current = false;
 
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), COACH_AGENT_CLIENT_TIMEOUT_MS);
+    let activeController = new AbortController();
+    abortRef.current = activeController;
+    let activeTimeoutId: number | null = null;
 
-    let lastSeenSteps: CoachAgentStep[] = [];
+    const resetStepAbort = () => {
+      if (activeTimeoutId !== null) window.clearTimeout(activeTimeoutId);
+      activeController = new AbortController();
+      abortRef.current = activeController;
+      activeTimeoutId = window.setTimeout(
+        () => activeController.abort(),
+        COACH_AGENT_CLIENT_TIMEOUT_MS
+      );
+      return activeController.signal;
+    };
+
+    let accumulatedSteps: CoachAgentStep[] = [];
 
     try {
       const token = await getAuthToken();
@@ -594,36 +606,41 @@ export function MistakeCoachChat({
         ? buildCompactCoachSnapshot(getCoachSnapshot())
         : undefined;
 
-      const res = await fetch('/api/mistake-coach/chat', {
-        method: 'POST',
-        headers,
-        signal: controller.signal,
-        body: JSON.stringify({
-          stream: true,
-          workspace,
-          messages: nextHistory,
-          mistakes,
-          activeSummary,
-          todayDateKey,
-          language,
-          mode,
-          depth,
-          ...(isProblemSolver
-            ? {
-                perspective,
-                activeSkills: solverSkills,
-              }
-            : chatSkills.length > 0
-              ? { activeSkills: chatSkills }
-              : {}),
-          memory,
-          clientClock: buildClientClockContext(new Date(), memory.targetBedtime),
-          ...(intent ? { intent } : {}),
-          ...(snapshotPayload ? { snapshot: snapshotPayload } : {}),
-        }),
-      });
+      const baseBody = {
+        stream: true,
+        splitStep: true,
+        workspace,
+        messages: nextHistory,
+        mistakes,
+        activeSummary,
+        todayDateKey,
+        language,
+        mode,
+        depth,
+        ...(isProblemSolver
+          ? {
+              perspective,
+              activeSkills: solverSkills,
+            }
+          : chatSkills.length > 0
+            ? { activeSkills: chatSkills }
+            : {}),
+        memory,
+        clientClock: buildClientClockContext(new Date(), memory.targetBedtime),
+        ...(intent ? { intent } : {}),
+        ...(snapshotPayload ? { snapshot: snapshotPayload } : {}),
+      };
 
-      const outcome = await consumeCoachResponse<{
+      type ChatStepResponse = {
+        nextAction?: 'continue_hop' | 'wrap' | 'critic' | 'done';
+        nextHopIndex?: number;
+        conversationSteps?: Array<Record<string, unknown>>;
+        seenTraceKeys?: string[];
+        evidenceLedger?: string[];
+        activeThinkingLevel?: 'medium' | 'high' | 'xhigh';
+        draftReply?: string;
+        draftCleanReply?: string;
+        draftActions?: CoachActionProposal[];
         reply?: string;
         actions?: CoachActionProposal[];
         error?: string;
@@ -632,47 +649,209 @@ export function MistakeCoachChat({
         toolsUsed?: MistakeCoachChatToolTrace[];
         elapsedMs?: number;
         agentSteps?: CoachAgentStep[];
-      }>(res, {
-        onStep: (_step, allSteps) => {
-          lastSeenSteps = allSteps;
-          setLiveSteps(allSteps);
-        },
-        onHeartbeat: (ms) => {
-          setLiveElapsedMs(ms);
-        },
-      });
+      };
 
-      const finalSteps = outcome.steps.length > 0 ? outcome.steps : lastSeenSteps;
-      const finalElapsed = outcome.elapsedMs || getNowMs() - runStart;
-      const data = outcome.data;
+      const maxSplitRequests = 18;
+      let phase: 'step' | 'wrap' | 'critic' = 'step';
+      let hopIndex = 0;
+      let conversationSteps: Array<Record<string, unknown>> | undefined;
+      let toolsUsed: MistakeCoachChatToolTrace[] = [];
+      let seenTraceKeys: string[] = [];
+      let evidenceLedger: string[] = [];
+      let activeThinkingLevel: 'medium' | 'high' | 'xhigh' | undefined;
+      let draftReply = '';
+      let draftCleanReply = '';
+      let draftActions: CoachActionProposal[] = [];
+      let lastModelLabel = '';
+      let finalPayload: ChatStepResponse | null = null;
 
-      if (!outcome.ok || !data?.reply) {
-        setFailedRunSteps(finalSteps);
+      for (let reqCount = 0; reqCount < maxSplitRequests; reqCount++) {
+        const signal = resetStepAbort();
+        const requestBody: Record<string, unknown> = {
+          ...baseBody,
+          phase,
+          hopIndex,
+          ...(activeThinkingLevel ? { activeThinkingLevel } : {}),
+          ...(lastModelLabel ? { lastModelLabel } : {}),
+          ...(toolsUsed.length > 0 ? { toolsUsed } : {}),
+          ...(seenTraceKeys.length > 0 ? { seenTraceKeys } : {}),
+          ...(evidenceLedger.length > 0 ? { evidenceLedger } : {}),
+          ...(phase !== 'step' || hopIndex > 0
+            ? {
+                ...(conversationSteps ? { conversationSteps } : {}),
+                ...(phase === 'critic' ? { draftReply } : {}),
+              }
+            : {}),
+        };
+
+        let outcome;
+        try {
+          const res = await fetch('/api/mistake-coach/chat', {
+            method: 'POST',
+            headers,
+            signal,
+            body: JSON.stringify(requestBody),
+          });
+          outcome = await consumeCoachResponse<ChatStepResponse>(res, {
+            onStep: (_step, batchSteps) => {
+              const merged = mergeAgentSteps(accumulatedSteps, batchSteps);
+              setLiveSteps(merged);
+            },
+            onHeartbeat: () => {
+              setLiveElapsedMs(getNowMs() - runStart);
+            },
+          });
+        } catch (stepErr) {
+          if (phase === 'critic' && !abortedByUserRef.current && draftReply.trim()) {
+            const isTimeout = stepErr instanceof Error && stepErr.name === 'AbortError';
+            const failDetail = isTimeout
+              ? 'Ultra Critic timed out waiting for a response, so your verified draft reply was kept.'
+              : stepErr instanceof Error && stepErr.message
+                ? stepErr.message
+                : 'Network error during Ultra Critic pass — your verified draft reply was kept.';
+            // Preserve the verified primary reply if the separate critic call fails/times out, but report honestly.
+            accumulatedSteps = mergeAgentSteps(accumulatedSteps, [
+              {
+                id: 'ultra_critic',
+                kind: 'error',
+                label: isTimeout
+                  ? 'Ultra Critic timed out — kept verified draft reply'
+                  : 'Ultra Critic failed — kept verified draft reply',
+                detail: failDetail,
+                status: 'failed',
+                startedAtMs: getNowMs(),
+                durationMs: 1,
+              },
+            ]);
+            setLiveSteps(accumulatedSteps);
+            finalPayload = {
+              nextAction: 'done',
+              reply: draftCleanReply || draftReply,
+              actions: draftActions,
+              depth,
+              modelUsed: lastModelLabel,
+              toolsUsed,
+              agentSteps: accumulatedSteps,
+            };
+            break;
+          }
+          throw stepErr;
+        }
+
+        accumulatedSteps = mergeAgentSteps(accumulatedSteps, outcome.steps);
+        setLiveSteps(accumulatedSteps);
+        setLiveElapsedMs(getNowMs() - runStart);
+
+        const data = outcome.data;
+        if (!outcome.ok || !data) {
+          if (phase === 'critic' && draftReply.trim()) {
+            const failDetail =
+              outcome.error ||
+              data?.error ||
+              'The critic step did not return an updated reply, so your verified draft reply was kept.';
+            accumulatedSteps = mergeAgentSteps(accumulatedSteps, [
+              {
+                id: 'ultra_critic',
+                kind: 'error',
+                label: outcome.status && outcome.status >= 400
+                  ? `Ultra Critic failed (HTTP ${outcome.status}) — kept verified draft reply`
+                  : 'Ultra Critic failed — kept verified draft reply',
+                detail: failDetail,
+                status: 'failed',
+                startedAtMs: getNowMs(),
+                durationMs: 1,
+                ...(outcome.status && outcome.status >= 400 ? { errorCode: outcome.status } : {}),
+              },
+            ]);
+            setLiveSteps(accumulatedSteps);
+            finalPayload = {
+              nextAction: 'done',
+              reply: draftCleanReply || draftReply,
+              actions: draftActions,
+              depth,
+              modelUsed: lastModelLabel,
+              toolsUsed,
+              agentSteps: accumulatedSteps,
+            };
+            break;
+          }
+          setFailedRunSteps(accumulatedSteps);
+          setFailedRunElapsedMs(getNowMs() - runStart);
+          setChatError(
+            outcome.error || data?.error || 'Could not get a reply right now. Please try again.'
+          );
+          draftRef.current = clean;
+          setDraft(clean);
+          setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
+          return;
+        }
+
+        if (data.activeThinkingLevel) activeThinkingLevel = data.activeThinkingLevel;
+        if (typeof data.modelUsed === 'string' && data.modelUsed) lastModelLabel = data.modelUsed;
+        if (Array.isArray(data.toolsUsed)) toolsUsed = data.toolsUsed;
+        if (Array.isArray(data.seenTraceKeys)) seenTraceKeys = data.seenTraceKeys;
+        if (Array.isArray(data.evidenceLedger)) evidenceLedger = data.evidenceLedger;
+
+        if (data.nextAction === 'continue_hop' && Array.isArray(data.conversationSteps)) {
+          phase = 'step';
+          hopIndex = typeof data.nextHopIndex === 'number' ? data.nextHopIndex : hopIndex + 1;
+          conversationSteps = data.conversationSteps;
+          continue;
+        }
+
+        if (data.nextAction === 'wrap' && Array.isArray(data.conversationSteps)) {
+          phase = 'wrap';
+          conversationSteps = data.conversationSteps;
+          continue;
+        }
+
+        if (data.nextAction === 'critic' && typeof data.draftReply === 'string' && data.draftReply.trim()) {
+          phase = 'critic';
+          draftReply = data.draftReply;
+          draftCleanReply =
+            typeof data.draftCleanReply === 'string' && data.draftCleanReply.trim()
+              ? data.draftCleanReply
+              : data.draftReply;
+          draftActions = Array.isArray(data.draftActions) ? data.draftActions : [];
+          conversationSteps = undefined;
+          continue;
+        }
+
+        finalPayload = data;
+        break;
+      }
+
+      const finalElapsed = getNowMs() - runStart;
+      if (!finalPayload?.reply) {
+        setFailedRunSteps(accumulatedSteps);
         setFailedRunElapsedMs(finalElapsed);
-        setChatError(outcome.error || data?.error || 'Could not get a reply right now. Please try again.');
+        setChatError('The coach stopped before finishing a reply. Check the steps above and resend.');
         draftRef.current = clean;
         setDraft(clean);
         setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
         return;
       }
 
-      const assistantMsg = createChatMessage('assistant', data.reply, language, false, {
-        depth: data.depth ?? depth,
-        modelUsed: typeof data.modelUsed === 'string' ? data.modelUsed : undefined,
-        toolsUsed: Array.isArray(data.toolsUsed) ? data.toolsUsed : [],
-        actions: Array.isArray(data.actions) ? data.actions : [],
-        agentSteps: finalSteps.length > 0 ? finalSteps : data.agentSteps,
+      const assistantMsg = createChatMessage('assistant', finalPayload.reply, language, false, {
+        depth: finalPayload.depth ?? depth,
+        modelUsed:
+          typeof finalPayload.modelUsed === 'string'
+            ? finalPayload.modelUsed
+            : lastModelLabel || undefined,
+        toolsUsed: Array.isArray(finalPayload.toolsUsed) ? finalPayload.toolsUsed : toolsUsed,
+        actions: Array.isArray(finalPayload.actions) ? finalPayload.actions : [],
+        agentSteps: accumulatedSteps.length > 0 ? accumulatedSteps : finalPayload.agentSteps,
         elapsedMs: finalElapsed,
       });
       setMessages((prev) => sanitizeMistakeCoachChatMessages([...prev, assistantMsg]));
     } catch (err) {
       const isAbort = err instanceof Error && err.name === 'AbortError';
-      setFailedRunSteps(lastSeenSteps);
+      setFailedRunSteps(accumulatedSteps);
       setFailedRunElapsedMs(getNowMs() - runStart);
       if (isAbort && abortedByUserRef.current) {
         setChatError('Stopped waiting. Your message is back in the box whenever you want to send it.');
       } else if (isAbort) {
-        setChatError('The coach hit the 10-minute client limit. Check the steps above, then try Fast mode or resend.');
+        setChatError('A single coach step hit the 5-minute client limit. Check the steps above, then try Fast mode or resend.');
       } else {
         setChatError('Could not connect right now. Check your internet and try again.');
       }
@@ -680,8 +859,8 @@ export function MistakeCoachChat({
       setDraft(clean);
       setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
     } finally {
-      window.clearTimeout(timeoutId);
-      if (abortRef.current === controller) abortRef.current = null;
+      if (activeTimeoutId !== null) window.clearTimeout(activeTimeoutId);
+      if (abortRef.current === activeController) abortRef.current = null;
       abortedByUserRef.current = false;
       setSending(false);
     }
@@ -1478,6 +1657,7 @@ export function MistakeCoachChat({
                 status="running"
                 startedAtMs={liveStartedAtMs}
                 elapsedMs={liveElapsedMs}
+                connectingLabel="Connecting to Mistake Coach..."
                 onStop={handleStopSending}
                 compact
               />
@@ -1491,6 +1671,7 @@ export function MistakeCoachChat({
                 steps={failedRunSteps}
                 status="error"
                 elapsedMs={failedRunElapsedMs}
+                errorSummary={chatError}
                 compact
               />
             </div>
@@ -1582,6 +1763,20 @@ export function MistakeCoachChat({
             <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
+      )}
+
+      {dictation.voiceStepStatus !== 'idle' && dictation.voiceSteps.length > 0 && (
+        <CoachAgentProgress
+          steps={dictation.voiceSteps}
+          status={dictation.voiceStepStatus}
+          startedAtMs={dictation.voiceStepStartedAtMs}
+          elapsedMs={dictation.voiceStepElapsedMs}
+          modelUsed={dictation.voiceStepModelUsed}
+          errorSummary={dictation.voiceStepErrorSummary}
+          connectingLabel="Starting microphone..."
+          defaultOpen={dictation.voiceStepStatus !== 'done'}
+          compact
+        />
       )}
 
       {(dictation.errorMessage || chatError) && (

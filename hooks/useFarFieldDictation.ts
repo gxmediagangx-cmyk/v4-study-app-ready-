@@ -3,6 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MistakeCoachLanguage } from '@/lib/daily-tracker';
 import {
+  consumeCoachResponse,
+  mergeAgentSteps,
+  upsertAgentStep,
+  type CoachAgentStep,
+} from '@/lib/coach-agent-stream';
+import {
   applyFinalTranscript,
   applyInterimTranscript,
   applyUserEditToLiveDictation,
@@ -87,7 +93,7 @@ interface LiveTokenResponse {
 }
 
 const MAX_RECORDING_SECONDS = 240; // 4 minutes max per session
-const LIVE_TOKEN_TIMEOUT_MS = 8_000;
+const LIVE_TOKEN_TIMEOUT_MS = 15_000;
 const LIVE_CONNECT_TIMEOUT_MS = 10_000;
 const LIVE_STOP_FLUSH_MS = 650;
 const LIVE_PCM_SAMPLE_RATE = 16_000;
@@ -168,6 +174,16 @@ export function useFarFieldDictation({
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
 
+  // Real, honest step tracking for voice flows (zero simulated/dummy steps)
+  const [voiceSteps, setVoiceSteps] = useState<CoachAgentStep[]>([]);
+  const [voiceStepStatus, setVoiceStepStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
+  const [voiceStepStartedAtMs, setVoiceStepStartedAtMs] = useState<number | null>(null);
+  const [voiceStepElapsedMs, setVoiceStepElapsedMs] = useState(0);
+  const [voiceStepModelUsed, setVoiceStepModelUsed] = useState<string | undefined>(undefined);
+  const [voiceStepErrorSummary, setVoiceStepErrorSummary] = useState<string | null>(null);
+  const voiceStepsRef = useRef<CoachAgentStep[]>([]);
+  const voiceRunStartRef = useRef<number>(0);
+
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioOutputNodeRef = useRef<AudioNode | null>(null);
@@ -247,6 +263,37 @@ export function useFarFieldDictation({
   const setTrackedMode = useCallback((next: DictationTransportMode) => {
     modeRef.current = next;
     setMode(next);
+  }, []);
+
+  const resetVoiceRun = useCallback((nextStatus: 'idle' | 'running' = 'running') => {
+    const startMs = Date.now();
+    voiceRunStartRef.current = nextStatus === 'running' ? startMs : 0;
+    voiceStepsRef.current = [];
+    setVoiceSteps([]);
+    setVoiceStepStatus(nextStatus);
+    setVoiceStepStartedAtMs(nextStatus === 'running' ? startMs : null);
+    setVoiceStepElapsedMs(0);
+    setVoiceStepModelUsed(undefined);
+    setVoiceStepErrorSummary(null);
+  }, []);
+
+  const pushVoiceStep = useCallback((step: CoachAgentStep) => {
+    const next = upsertAgentStep(voiceStepsRef.current, step);
+    voiceStepsRef.current = next;
+    setVoiceSteps(next);
+    if (voiceRunStartRef.current > 0) {
+      setVoiceStepElapsedMs(Math.max(0, Date.now() - voiceRunStartRef.current));
+    }
+  }, []);
+
+  const mergeVoiceSteps = useCallback((incoming: CoachAgentStep[]) => {
+    if (incoming.length === 0) return;
+    const next = mergeAgentSteps(voiceStepsRef.current, incoming);
+    voiceStepsRef.current = next;
+    setVoiceSteps(next);
+    if (voiceRunStartRef.current > 0) {
+      setVoiceStepElapsedMs(Math.max(0, Date.now() - voiceRunStartRef.current));
+    }
   }, []);
 
   const clearStopFlushWait = useCallback(() => {
@@ -370,6 +417,15 @@ export function useFarFieldDictation({
         if (frozen.draft !== currentState.draft) {
           onLiveDraftChangeRef.current?.(frozen.draft);
         }
+        pushVoiceStep({
+          id: 'live_session_end',
+          kind: 'done',
+          label: 'Live dictation cancelled',
+          status: 'done',
+          startedAtMs: Date.now(),
+          durationMs: 1,
+        });
+        setVoiceStepStatus('done');
         return;
       }
 
@@ -379,37 +435,104 @@ export function useFarFieldDictation({
       }
 
       if (reason === 'drop') {
-        setErrorMessage(
-          hadText
-            ? 'Live voice paused — everything written so far is kept in the box. Tap Talk to continue.'
-            : 'Live voice connection ended unexpectedly. Tap Talk to try again.'
-        );
+        const msg = hadText
+          ? 'Live voice paused — everything written so far is kept in the box. Tap Talk to continue.'
+          : 'Live voice connection ended unexpectedly. Tap Talk to try again.';
+        setErrorMessage(msg);
+        pushVoiceStep({
+          id: 'live_session_end',
+          kind: 'error',
+          label: 'Live voice connection dropped',
+          detail: msg,
+          status: 'failed',
+          startedAtMs: Date.now(),
+        });
+        setVoiceStepErrorSummary(msg);
+        setVoiceStepStatus('error');
         return;
       }
 
       if (reason === 'goaway') {
-        setFallbackNotice('Live session wrapped up cleanly — tap Talk to keep dictating.');
+        const msg = 'Live session wrapped up cleanly — tap Talk to keep dictating.';
+        setFallbackNotice(msg);
+        pushVoiceStep({
+          id: 'live_session_end',
+          kind: 'retry',
+          label: 'Live session limit reached',
+          detail: msg,
+          status: 'retrying',
+          startedAtMs: Date.now(),
+        });
+        setVoiceStepStatus('done');
         return;
       }
 
       if (!hadText && !hadEdit && elapsed >= 1) {
-        setErrorMessage(getLowSpeechHint(languageHintRef.current));
+        const msg = getLowSpeechHint(languageHintRef.current);
+        setErrorMessage(msg);
+        pushVoiceStep({
+          id: 'live_session_end',
+          kind: 'retry',
+          label: 'No clear speech heard',
+          detail: msg,
+          status: 'retrying',
+          startedAtMs: Date.now(),
+        });
+        setVoiceStepErrorSummary(msg);
+        setVoiceStepStatus('error');
         return;
       }
+
+      pushVoiceStep({
+        id: 'live_session_end',
+        kind: 'done',
+        label: hadText
+          ? `Live dictation finished (${elapsed}s)`
+          : 'Live dictation stopped',
+        status: 'done',
+        startedAtMs: Date.now(),
+        durationMs: Math.max(1, elapsed * 1000),
+      });
+      setVoiceStepStatus('done');
 
       if (flushed.draft.trim()) {
         onLiveCompleteRef.current?.(flushed.draft, startedEmpty);
       }
     },
-    [cleanupAudio, clearStopFlushWait, closeLiveSession, setTrackedStatus]
+    [cleanupAudio, clearStopFlushWait, closeLiveSession, pushVoiceStep, setTrackedStatus]
   );
 
   const transcribeClip = useCallback(
     async (blob: Blob, mime: string) => {
       setErrorMessage(null);
+      setVoiceStepErrorSummary(null);
+      if (voiceRunStartRef.current <= 0) {
+        resetVoiceRun('running');
+      } else {
+        setVoiceStepStatus('running');
+      }
       setTrackedStatus('transcribing');
+      const encodeStart = Date.now();
+      const approxKb = Math.max(1, Math.round(blob.size / 1024));
+      pushVoiceStep({
+        id: 'encode_clip',
+        kind: 'prepare',
+        label: `Preparing voice clip (${approxKb} KB)`,
+        detail: mime,
+        status: 'running',
+        startedAtMs: encodeStart,
+      });
       try {
         const audioBase64 = await blobToBase64(blob);
+        pushVoiceStep({
+          id: 'encode_clip',
+          kind: 'prepare',
+          label: `Voice clip encoded (${approxKb} KB)`,
+          detail: mime,
+          status: 'done',
+          startedAtMs: encodeStart,
+          durationMs: Math.max(1, Date.now() - encodeStart),
+        });
         const token = await getAuthTokenRef.current();
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (token) headers.Authorization = `Bearer ${token}`;
@@ -418,6 +541,7 @@ export function useFarFieldDictation({
           method: 'POST',
           headers,
           body: JSON.stringify({
+            stream: true,
             audioBase64,
             mimeType: mime,
             languageHint: languageHintRef.current,
@@ -425,40 +549,86 @@ export function useFarFieldDictation({
           }),
         });
 
-        const data = (await res.json().catch(() => ({}))) as {
+        const outcome = await consumeCoachResponse<{
           text?: string;
+          modelUsed?: string;
           error?: string;
-        };
+        }>(res, {
+          onStep: (_step, batchSteps) => {
+            mergeVoiceSteps(batchSteps);
+          },
+          onHeartbeat: () => {
+            if (voiceRunStartRef.current > 0) {
+              setVoiceStepElapsedMs(Math.max(0, Date.now() - voiceRunStartRef.current));
+            }
+          },
+        });
+        mergeVoiceSteps(outcome.steps);
+        if (outcome.data?.modelUsed) {
+          setVoiceStepModelUsed(outcome.data.modelUsed);
+        }
 
-        if (!res.ok) {
+        if (!outcome.ok) {
+          const msg =
+            outcome.error ||
+            outcome.data?.error ||
+            'Could not turn your voice into text right now. Tap Retry to send it again.';
           lastFailedClipRef.current = { blob, mime };
           setCanRetry(true);
-          setErrorMessage(
-            data.error ||
-              'Could not turn your voice into text right now. Tap Retry to send it again.'
-          );
+          setErrorMessage(msg);
+          setVoiceStepErrorSummary(msg);
+          if (!outcome.steps.some((s) => s.status === 'failed' || s.kind === 'error')) {
+            pushVoiceStep({
+              id: 'transcribe_client_err',
+              kind: 'error',
+              label: `Transcription failed (HTTP ${outcome.status})`,
+              detail: msg,
+              status: 'failed',
+              startedAtMs: Date.now(),
+              errorCode: outcome.status,
+            });
+          }
+          setVoiceStepStatus('error');
           return;
         }
 
-        const transcript = (data.text ?? '').trim();
+        const transcript = (outcome.data?.text ?? '').trim();
         lastFailedClipRef.current = null;
         setCanRetry(false);
         if (!transcript) {
-          setErrorMessage(getLowSpeechHint(languageHintRef.current));
+          const hint = getLowSpeechHint(languageHintRef.current);
+          setErrorMessage(hint);
+          setVoiceStepErrorSummary(hint);
+          setVoiceStepStatus('error');
         } else {
+          setVoiceStepStatus('done');
           onTranscriptRef.current(transcript);
         }
-      } catch {
+      } catch (err) {
+        const msg =
+          'Could not connect for voice dictation. Tap Retry to send your clip again.';
+        const detail = err instanceof Error && err.message ? err.message : msg;
         lastFailedClipRef.current = { blob, mime };
         setCanRetry(true);
-        setErrorMessage(
-          'Could not connect for voice dictation. Tap Retry to send your clip again.'
-        );
+        setErrorMessage(msg);
+        setVoiceStepErrorSummary(msg);
+        pushVoiceStep({
+          id: 'transcribe_network_err',
+          kind: 'error',
+          label: 'Connection failed while transcribing clip',
+          detail,
+          status: 'failed',
+          startedAtMs: Date.now(),
+        });
+        setVoiceStepStatus('error');
       } finally {
+        if (voiceRunStartRef.current > 0) {
+          setVoiceStepElapsedMs(Math.max(0, Date.now() - voiceRunStartRef.current));
+        }
         setTrackedStatus('idle');
       }
     },
-    [setTrackedStatus]
+    [mergeVoiceSteps, pushVoiceStep, resetVoiceRun, setTrackedStatus]
   );
 
   const startClipRecorder = useCallback(
@@ -507,9 +677,31 @@ export function useFarFieldDictation({
         setElapsedSec(0);
 
         if (wasCancelled || blob.size < 256) {
+          pushVoiceStep({
+            id: 'clip_record',
+            kind: wasCancelled ? 'done' : 'retry',
+            label: wasCancelled ? 'Recording cancelled' : 'Clip was too short to transcribe',
+            status: wasCancelled ? 'done' : 'retrying',
+            startedAtMs: Date.now(),
+            durationMs: 1,
+          });
+          setVoiceStepStatus(wasCancelled ? 'done' : 'error');
+          if (!wasCancelled) {
+            setVoiceStepErrorSummary('Clip was too short to transcribe. Try holding longer while speaking.');
+          }
           setTrackedStatus('idle');
           return;
         }
+
+        pushVoiceStep({
+          id: 'clip_record',
+          kind: 'prepare',
+          label: `Clip recorded (${Math.max(1, Math.round(blob.size / 1024))} KB)`,
+          detail: mime,
+          status: 'done',
+          startedAtMs: sessionStartedAtRef.current || Date.now(),
+          durationMs: Math.max(1, Date.now() - (sessionStartedAtRef.current || Date.now())),
+        });
 
         void transcribeClip(blob, mime);
       };
@@ -518,6 +710,14 @@ export function useFarFieldDictation({
       sessionStartedAtRef.current = Date.now();
       setElapsedSec(0);
       setTrackedStatus('recording');
+      pushVoiceStep({
+        id: 'clip_record',
+        kind: 'model',
+        label: 'Recording audio clip (fallback mode)',
+        detail: fallbackReason || 'Tap Stop & Write when finished',
+        status: 'running',
+        startedAtMs: Date.now(),
+      });
 
       if (timerRef.current !== null) clearInterval(timerRef.current);
       timerRef.current = setInterval(() => {
@@ -533,7 +733,7 @@ export function useFarFieldDictation({
         }
       }, 500);
     },
-    [cleanupAudio, setTrackedMode, setTrackedStatus, transcribeClip]
+    [cleanupAudio, pushVoiceStep, setTrackedMode, setTrackedStatus, transcribeClip]
   );
 
   useEffect(() => {
@@ -690,6 +890,16 @@ export function useFarFieldDictation({
 
     setTrackedStatus('connecting');
     setTrackedMode('live');
+    resetVoiceRun('running');
+
+    const micStart = Date.now();
+    pushVoiceStep({
+      id: 'mic_access',
+      kind: 'prepare',
+      label: `Requesting microphone (${spec.label} mode)`,
+      status: 'running',
+      startedAtMs: micStart,
+    });
 
     let rawStream: MediaStream;
     try {
@@ -701,20 +911,37 @@ export function useFarFieldDictation({
           autoGainControl: true,
         },
       });
+      pushVoiceStep({
+        id: 'mic_access',
+        kind: 'prepare',
+        label: `Microphone ready (${spec.label} mode)`,
+        status: 'done',
+        startedAtMs: micStart,
+        durationMs: Math.max(1, Date.now() - micStart),
+      });
     } catch (err) {
       if (seq !== sessionSeqRef.current) return;
       cleanupAudio();
       setTrackedStatus('idle');
       const name = err instanceof Error ? err.name : '';
+      let msg = 'Could not start the microphone. Please check your device settings.';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        setErrorMessage(
-          'Microphone permission is blocked. Allow mic access in your browser and try again.'
-        );
+        msg = 'Microphone permission is blocked. Allow mic access in your browser and try again.';
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        setErrorMessage('No microphone was found on this device.');
-      } else {
-        setErrorMessage('Could not start the microphone. Please check your device settings.');
+        msg = 'No microphone was found on this device.';
       }
+      setErrorMessage(msg);
+      setVoiceStepErrorSummary(msg);
+      pushVoiceStep({
+        id: 'mic_access',
+        kind: 'error',
+        label: `Microphone failed (${name || 'blocked'})`,
+        detail: msg,
+        status: 'failed',
+        startedAtMs: micStart,
+        durationMs: Math.max(1, Date.now() - micStart),
+      });
+      setVoiceStepStatus('error');
       return;
     }
 
@@ -852,6 +1079,7 @@ export function useFarFieldDictation({
 
     const liveAudioCtx = audioCtx;
     const liveTapNode = tapNode;
+    const liveConnectStart = Date.now();
 
     try {
       const tokenController = new AbortController();
@@ -868,13 +1096,39 @@ export function useFarFieldDictation({
           method: 'POST',
           headers,
           signal: tokenController.signal,
-          body: JSON.stringify({ languageHint: languageHintRef.current }),
+          body: JSON.stringify({ stream: true, languageHint: languageHintRef.current }),
         });
 
-        tokenData = (await res.json().catch(() => ({}))) as LiveTokenResponse;
-        if (!res.ok || !tokenData.token) {
-          throw new Error(tokenData.error || `Live token HTTP ${res.status}`);
+        const tokenOutcome = await consumeCoachResponse<LiveTokenResponse>(res, {
+          onStep: (_step, batchSteps) => {
+            mergeVoiceSteps(batchSteps);
+          },
+          onHeartbeat: () => {
+            if (voiceRunStartRef.current > 0) {
+              setVoiceStepElapsedMs(Math.max(0, Date.now() - voiceRunStartRef.current));
+            }
+          },
+        });
+        mergeVoiceSteps(tokenOutcome.steps);
+
+        tokenData = tokenOutcome.data ?? {};
+        if (!tokenOutcome.ok || !tokenData.token) {
+          const tokenErrMsg =
+            tokenOutcome.error || tokenData.error || `Live token HTTP ${tokenOutcome.status}`;
+          if (!tokenOutcome.steps.some((s) => s.status === 'failed' || s.kind === 'error')) {
+            pushVoiceStep({
+              id: 'live_token_failed',
+              kind: 'error',
+              label: `Live voice token failed (HTTP ${tokenOutcome.status})`,
+              detail: tokenErrMsg,
+              status: 'failed',
+              startedAtMs: Date.now(),
+              errorCode: tokenOutcome.status,
+            });
+          }
+          throw new Error(tokenErrMsg);
         }
+        if (tokenData.model) setVoiceStepModelUsed(tokenData.model);
       } finally {
         window.clearTimeout(tokenTimeout);
         if (tokenAbortRef.current === tokenController) tokenAbortRef.current = null;
@@ -885,6 +1139,15 @@ export function useFarFieldDictation({
         setTrackedStatus('idle');
         return;
       }
+
+      pushVoiceStep({
+        id: 'live_connect',
+        kind: 'model',
+        label: 'Opening live voice stream',
+        detail: tokenData.model || 'gemini-3.5-transcribe-live',
+        status: 'running',
+        startedAtMs: liveConnectStart,
+      });
 
       const { GoogleGenAI, Modality } = await import('@google/genai');
       const liveAi = new GoogleGenAI({
@@ -1162,6 +1425,16 @@ export function useFarFieldDictation({
       setElapsedSec(0);
       setTrackedMode('live');
       setTrackedStatus('recording');
+      pushVoiceStep({
+        id: 'live_connect',
+        kind: 'model',
+        label: 'Live voice connected · Listening',
+        detail: `${model} · ${spec.label} mic`,
+        status: 'done',
+        startedAtMs: liveConnectStart,
+        durationMs: Math.max(1, Date.now() - liveConnectStart),
+        modelLabel: model,
+      });
 
       if (timerRef.current !== null) clearInterval(timerRef.current);
       timerRef.current = setInterval(() => {
@@ -1171,19 +1444,32 @@ export function useFarFieldDictation({
           stop();
         }
       }, 500);
-    } catch {
+    } catch (liveErr) {
       if (seq !== sessionSeqRef.current || cancelFlagRef.current) {
         cleanupAudio();
         setTrackedStatus('idle');
         return;
       }
+      const liveReason =
+        liveErr instanceof Error && liveErr.message
+          ? liveErr.message
+          : 'Live voice stream could not connect.';
+      pushVoiceStep({
+        id: 'live_connect',
+        kind: 'error',
+        label: 'Live voice unavailable — switched to clip recording',
+        detail: liveReason,
+        status: 'failed',
+        startedAtMs: liveConnectStart,
+        durationMs: Math.max(1, Date.now() - liveConnectStart),
+      });
       // Cleanly fall back to clip mode using the already-acquired microphone stream!
       closeLiveSession();
       liveStateRef.current = null;
       startClipRecorder(
         recordStream,
         seq,
-        'Live streaming is temporarily unavailable — recording a clip instead.'
+        `Live streaming unavailable (${liveReason}) — recording a clip instead.`
       );
     }
   }, [
@@ -1191,6 +1477,9 @@ export function useFarFieldDictation({
     clearStopFlushWait,
     closeLiveSession,
     finishLiveSession,
+    mergeVoiceSteps,
+    pushVoiceStep,
+    resetVoiceRun,
     setTrackedMode,
     setTrackedStatus,
     startClipRecorder,
@@ -1202,7 +1491,11 @@ export function useFarFieldDictation({
     setFallbackNotice(null);
     lastFailedClipRef.current = null;
     setCanRetry(false);
-  }, []);
+    setVoiceStepErrorSummary(null);
+    if (statusRef.current === 'idle') {
+      resetVoiceRun('idle');
+    }
+  }, [resetVoiceRun]);
 
   return {
     status,
@@ -1212,6 +1505,12 @@ export function useFarFieldDictation({
     errorMessage,
     fallbackNotice,
     canRetry,
+    voiceSteps,
+    voiceStepStatus,
+    voiceStepStartedAtMs,
+    voiceStepElapsedMs,
+    voiceStepModelUsed,
+    voiceStepErrorSummary,
     start,
     stop,
     cancel,

@@ -1,11 +1,10 @@
-const CACHE_NAME = 'ruvo-daily-shell-v6';
+const CACHE_NAME = 'ruvo-daily-shell-v7';
 const ICON_ASSETS = [
   '/manifest.webmanifest',
-  '/ruvo-icon-192-v2.png',
-  '/ruvo-icon-512-v2.png',
-  '/ruvo-icon-maskable-512-v2.png',
-  '/ruvo-apple-icon-v2.png',
-  '/assets/aistudio/image_505dce8c.png',
+  '/ruvo-icon-192-v5.png',
+  '/ruvo-icon-512-v5.png',
+  '/ruvo-icon-maskable-512-v5.png',
+  '/ruvo-apple-icon-v5.png',
 ];
 
 self.addEventListener('install', (event) => {

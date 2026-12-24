@@ -6,13 +6,23 @@ export default function createNextConfig(phase: string): NextConfig {
     distDir: phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next',
     output: 'standalone',
     reactStrictMode: true,
+    // Typecheck (npx tsc --noEmit) and lint (npm run lint) run as separate
+    // sequential steps to avoid peak OOM crashes in the 4 GB container.
     typescript: {
-      ignoreBuildErrors: false,
+      ignoreBuildErrors: true,
+    },
+    eslint: {
+      ignoreDuringBuilds: true,
     },
     experimental: {
       webpackMemoryOptimizations: true,
       webpackBuildWorker: false,
       cpus: 1,
+      optimizePackageImports: ['lucide-react', 'motion'],
+    },
+    onDemandEntries: {
+      maxInactiveAge: 25 * 1000,
+      pagesBufferLength: 1,
     },
     // Allow access to remote image placeholder.
     images: {

@@ -14,6 +14,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import { CoachAgentProgress } from './CoachAgentProgress';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import {
   MIC_DISTANCE_OPTIONS,
@@ -375,6 +376,20 @@ export function DailyVoiceNotesCard({
             <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
+      )}
+
+      {dictation.voiceStepStatus !== 'idle' && dictation.voiceSteps.length > 0 && (
+        <CoachAgentProgress
+          steps={dictation.voiceSteps}
+          status={dictation.voiceStepStatus}
+          startedAtMs={dictation.voiceStepStartedAtMs}
+          elapsedMs={dictation.voiceStepElapsedMs}
+          modelUsed={dictation.voiceStepModelUsed}
+          errorSummary={dictation.voiceStepErrorSummary}
+          connectingLabel="Starting microphone..."
+          defaultOpen={dictation.voiceStepStatus !== 'done'}
+          compact
+        />
       )}
 
       {dictation.errorMessage && (

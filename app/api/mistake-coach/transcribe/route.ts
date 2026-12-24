@@ -1,4 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  createCoachNdjsonResponse,
+  formatElapsedMs,
+  formatPoolFailureReason,
+} from '@/lib/coach-agent-stream';
 import { checkRateLimit, extractBearerToken, getClientIp } from '@/lib/codex-server';
 import { verifyFirebaseIdToken } from '@/lib/firebase-auth-server';
 import {
@@ -63,6 +68,42 @@ function normalizeAudioMime(rawMime: unknown): string {
   return 'audio/webm';
 }
 
+function mapTranscribeError(err: unknown): { status: number; message: string } {
+  const poolErr = err as GeminiPoolError;
+  const status = getUpstreamStatus(err);
+  if (poolErr.noKeysConfigured) {
+    return {
+      status: 503,
+      message:
+        'Voice dictation needs GEMINI_API_KEY in your Vercel Environment Variables (or hosting secrets).',
+    };
+  }
+  if (poolErr.timedOut || isTimeoutError(err) || status === 504) {
+    return {
+      status: 504,
+      message: 'Voice clip took too long to transcribe. Tap Retry or try a shorter clip.',
+    };
+  }
+  if (poolErr.allQuotaExhausted || isQuotaError(err) || status === 429) {
+    return {
+      status: 429,
+      message:
+        'Voice quota limit reached across your configured keys right now. Please try again shortly.',
+    };
+  }
+  if (isKeyAuthError(err) || status === 401 || status === 403 || status === 400) {
+    return {
+      status: 502,
+      message:
+        'Could not transcribe audio right now. Check your GEMINI_API_KEY variables in Vercel.',
+    };
+  }
+  return {
+    status: 502,
+    message: 'Unable to transcribe your voice clip right now. Please try again.',
+  };
+}
+
 export async function POST(req: NextRequest) {
   if (!isSameOriginAllowed(req)) {
     return NextResponse.json(
@@ -125,13 +166,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { audioBase64?: unknown; mimeType?: unknown; languageHint?: unknown; farField?: unknown };
+  let body: {
+    audioBase64?: unknown;
+    mimeType?: unknown;
+    languageHint?: unknown;
+    farField?: unknown;
+    stream?: unknown;
+  };
   try {
     body = JSON.parse(rawBody) as {
       audioBase64?: unknown;
       mimeType?: unknown;
       languageHint?: unknown;
       farField?: unknown;
+      stream?: unknown;
     };
   } catch {
     return NextResponse.json(
@@ -140,6 +188,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const wantsStream = body.stream === true;
   const rawBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
   const cleanedBase64 = rawBase64.replace(/^data:[^;]+;base64,/, '');
   if (!cleanedBase64 || cleanedBase64.length < 32) {
@@ -167,6 +216,7 @@ export async function POST(req: NextRequest) {
       ? body.languageHint
       : 'both';
   const farField = Boolean(body.farField);
+  const approxAudioKb = Math.max(1, Math.round((cleanedBase64.length * 0.75) / 1024));
 
   const hintText =
     languageHint === 'ar'
@@ -189,74 +239,182 @@ export async function POST(req: NextRequest) {
     '- If there is genuinely no clear speech (only silence or noise), return an empty string.',
   ].join('\n');
 
-  try {
-    const deadlineMs = Date.now() + 50_000;
-    const pooled = await runWithGeminiKeyPool({
-      models: GEMINI_TRANSCRIBE_MODELS,
-      apiVersion: 'v1beta',
-      timeoutMs: 30_000,
-      deadlineMs,
-      signal: req.signal,
-      maxAttempts: 4,
-      execute: async ({ ai, model, signal, attemptTimeoutMs }) =>
-        ai.interactions.create(
-          {
-            model,
-            input: [
-              { type: 'audio', data: cleanedBase64, mime_type: mimeType },
-              { type: 'text', text: transcribePrompt },
-            ],
-            store: false,
-          },
-          {
-            signal,
-            ...(attemptTimeoutMs ? { timeout_ms: attemptTimeoutMs } : {}),
-          }
-        ),
+  if (!wantsStream) {
+    try {
+      const deadlineMs = Date.now() + 50_000;
+      const pooled = await runWithGeminiKeyPool({
+        models: GEMINI_TRANSCRIBE_MODELS,
+        apiVersion: 'v1beta',
+        timeoutMs: 30_000,
+        deadlineMs,
+        signal: req.signal,
+        maxAttempts: 4,
+        execute: async ({ ai, model, signal, attemptTimeoutMs }) =>
+          ai.interactions.create(
+            {
+              model,
+              input: [
+                { type: 'audio', data: cleanedBase64, mime_type: mimeType },
+                { type: 'text', text: transcribePrompt },
+              ],
+              store: false,
+            },
+            {
+              signal,
+              ...(attemptTimeoutMs ? { timeout_ms: attemptTimeoutMs } : {}),
+            }
+          ),
+      });
+
+      const transcript = extractInteractionText(pooled.result);
+      return NextResponse.json(
+        { text: transcript },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } }
+      );
+    } catch (err) {
+      console.error('[mistake-coach-transcribe] request failed:', formatSafeUpstreamError(err));
+      const mapped = mapTranscribeError(err);
+      return NextResponse.json(
+        { error: mapped.message },
+        { status: mapped.status, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+  }
+
+  return createCoachNdjsonResponse<{ text: string; modelUsed?: string }>(req.signal, async (ctx) => {
+    const prepStart = Date.now();
+    ctx.emitStep({
+      id: 'prepare_audio',
+      kind: 'prepare',
+      label: `Audio clip ready (${approxAudioKb} KB)`,
+      detail: `${mimeType} · Language: ${languageHint === 'both' ? 'Arabic + English' : languageHint.toUpperCase()}${farField ? ' · Far-field boost' : ''}`,
+      status: 'done',
+      startedAtMs: prepStart,
+      durationMs: 1,
     });
 
-    const transcript = extractInteractionText(pooled.result);
-    return NextResponse.json(
-      { text: transcript },
-      { status: 200, headers: { 'Cache-Control': 'no-store' } }
-    );
-  } catch (err) {
-    const poolErr = err as GeminiPoolError;
-    const status = getUpstreamStatus(err);
-    console.error('[mistake-coach-transcribe] request failed:', formatSafeUpstreamError(err));
-    if (poolErr.noKeysConfigured) {
-      return NextResponse.json(
-        {
-          error:
-            'Voice dictation needs GEMINI_API_KEY in your Vercel Environment Variables (or hosting secrets).',
+    const attemptStartTimes = new Map<string, number>();
+    try {
+      const deadlineMs = Date.now() + 50_000;
+      const pooled = await runWithGeminiKeyPool({
+        models: GEMINI_TRANSCRIBE_MODELS,
+        apiVersion: 'v1beta',
+        timeoutMs: 30_000,
+        deadlineMs,
+        signal: ctx.signal,
+        maxAttempts: 4,
+        onEvent: (event) => {
+          const stepId = `transcribe_att${event.attempt}`;
+          const keySlot = event.keyIndex + 1;
+          if (event.type === 'attempt_start') {
+            const now = Date.now();
+            attemptStartTimes.set(stepId, now);
+            ctx.emitStep({
+              id: stepId,
+              kind: 'model',
+              label: `Transcribing with ${event.modelLabel} · Key #${keySlot}`,
+              detail: [
+                `Attempt ${event.attempt}/${event.totalSlots}`,
+                event.coolingDown ? 'cooling-down slot' : undefined,
+                event.timeoutMs ? `timeout ${formatElapsedMs(event.timeoutMs)}` : undefined,
+              ]
+                .filter(Boolean)
+                .join(' · '),
+              status: 'running',
+              startedAtMs: now,
+              modelLabel: event.modelLabel,
+              keySlot,
+            });
+          } else if (event.type === 'attempt_success') {
+            ctx.emitStep({
+              id: stepId,
+              kind: 'model',
+              label: `Transcribed in ${formatElapsedMs(event.durationMs)} · ${event.modelLabel}`,
+              detail: `Key #${keySlot}`,
+              status: 'done',
+              startedAtMs: attemptStartTimes.get(stepId) ?? Date.now() - event.durationMs,
+              durationMs: event.durationMs,
+              modelLabel: event.modelLabel,
+              keySlot,
+            });
+          } else if (event.type === 'attempt_retry') {
+            ctx.emitStep({
+              id: stepId,
+              kind: 'retry',
+              label: `${event.modelLabel} · Key #${keySlot} ${formatPoolFailureReason(event.reason, event.statusCode)}`,
+              detail: `${event.message} — trying next slot`,
+              status: 'retrying',
+              startedAtMs: attemptStartTimes.get(stepId) ?? Date.now() - event.durationMs,
+              durationMs: event.durationMs,
+              modelLabel: event.modelLabel,
+              keySlot,
+              ...(event.statusCode ? { errorCode: event.statusCode } : {}),
+            });
+          } else if (event.type === 'attempt_error') {
+            ctx.emitStep({
+              id: stepId,
+              kind: 'error',
+              label: `${event.modelLabel} · Key #${keySlot} ${formatPoolFailureReason(event.reason, event.statusCode)}`,
+              detail: event.message,
+              status: 'failed',
+              startedAtMs: attemptStartTimes.get(stepId) ?? Date.now() - event.durationMs,
+              durationMs: event.durationMs,
+              modelLabel: event.modelLabel,
+              keySlot,
+              ...(event.statusCode ? { errorCode: event.statusCode } : {}),
+            });
+          }
         },
-        { status: 503, headers: { 'Cache-Control': 'no-store' } }
-      );
+        execute: async ({ ai, model, signal, attemptTimeoutMs }) =>
+          ai.interactions.create(
+            {
+              model,
+              input: [
+                { type: 'audio', data: cleanedBase64, mime_type: mimeType },
+                { type: 'text', text: transcribePrompt },
+              ],
+              store: false,
+            },
+            {
+              signal,
+              ...(attemptTimeoutMs ? { timeout_ms: attemptTimeoutMs } : {}),
+            }
+          ),
+      });
+
+      const transcript = extractInteractionText(pooled.result);
+      const trimmedLen = transcript.trim().length;
+      const valStart = Date.now();
+      ctx.emitStep({
+        id: 'validate_transcript',
+        kind: trimmedLen > 0 ? 'validate' : 'retry',
+        label:
+          trimmedLen > 0
+            ? `Transcript ready (${trimmedLen} chars)`
+            : 'No clear speech detected in clip',
+        detail:
+          trimmedLen > 0
+            ? 'Verified verbatim transcript text'
+            : 'Audio returned empty text (silence or background noise)',
+        status: trimmedLen > 0 ? 'done' : 'retrying',
+        startedAtMs: valStart,
+        durationMs: 1,
+      });
+
+      ctx.succeed({ text: transcript, modelUsed: pooled.modelLabel });
+    } catch (err) {
+      console.error('[mistake-coach-transcribe] request failed:', formatSafeUpstreamError(err));
+      const mapped = mapTranscribeError(err);
+      ctx.emitStep({
+        id: 'transcribe_failed',
+        kind: 'error',
+        label: `Transcription failed (HTTP ${mapped.status})`,
+        detail: mapped.message,
+        status: 'failed',
+        startedAtMs: Date.now(),
+        errorCode: mapped.status,
+      });
+      ctx.fail(mapped.status, mapped.message);
     }
-    if (poolErr.timedOut || isTimeoutError(err) || status === 504) {
-      return NextResponse.json(
-        { error: 'Voice clip took too long to transcribe. Tap Retry or try a shorter clip.' },
-        { status: 504, headers: { 'Cache-Control': 'no-store' } }
-      );
-    }
-    if (poolErr.allQuotaExhausted || isQuotaError(err) || status === 429) {
-      return NextResponse.json(
-        { error: 'Voice quota limit reached across your configured keys right now. Please try again shortly.' },
-        { status: 429, headers: { 'Cache-Control': 'no-store' } }
-      );
-    }
-    if (isKeyAuthError(err) || status === 401 || status === 403 || status === 400) {
-      return NextResponse.json(
-        {
-          error:
-            'Could not transcribe audio right now. Check your GEMINI_API_KEY variables in Vercel.',
-        },
-        { status: 502, headers: { 'Cache-Control': 'no-store' } }
-      );
-    }
-    return NextResponse.json(
-      { error: 'Unable to transcribe your voice clip right now. Please try again.' },
-      { status: 502, headers: { 'Cache-Control': 'no-store' } }
-    );
-  }
+  });
 }

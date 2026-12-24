@@ -125,15 +125,15 @@ export function SidebarNav({
             aria-label="Ruvo home"
             className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white group shrink-0"
           >
-            <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[#01000C] border border-[#1E243B] group-hover:border-violet-500/60 overflow-hidden p-0.5 transition-colors shrink-0">
+            <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[#000002] border border-[#1E243B] group-hover:border-violet-500/60 overflow-hidden transition-colors shrink-0">
               <Image
-                src="/assets/aistudio/image_505dce8c.png"
+                src="/ruvo-icon-192-v5.png"
                 alt="Ruvo app logo"
-                width={32}
-                height={32}
+                width={36}
+                height={36}
                 referrerPolicy="no-referrer"
                 priority
-                className="w-full h-full object-contain"
+                className="w-full h-full object-cover"
               />
             </span>
             <span className="tracking-widest uppercase text-base font-bold">Ruvo</span>

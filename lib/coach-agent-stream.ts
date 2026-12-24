@@ -35,13 +35,15 @@ export type CoachAgentStreamEvent<TResult = unknown> =
       steps: CoachAgentStep[];
     };
 
-export const COACH_AGENT_MAX_DURATION_SEC = 600; // 10 minutes
-export const COACH_AGENT_SERVER_BUDGET_MS = 580_000; // 9m 40s (leaves 20s to flush error/result cleanly)
-export const COACH_AGENT_CLIENT_TIMEOUT_MS = 610_000; // 10m 10s
+export const COACH_AGENT_MAX_DURATION_SEC = 300; // 5 minutes (Vercel Hobby max)
+export const COACH_AGENT_SERVER_BUDGET_MS = 280_000; // 4m 40s (leaves 20s to flush error/result cleanly)
+export const COACH_AGENT_CLIENT_TIMEOUT_MS = 310_000; // 5m 10s
 export const COACH_AGENT_HEARTBEAT_MS = 10_000;
+/** Keeps split-step continuation payloads comfortably under Vercel's 4.5 MB body cap. */
+export const COACH_MAX_STEP_TRANSFER_BYTES = 2_400_000;
 
 export const COACH_AGENT_STEP_LIMITS = {
-  MAX_STEPS: 60,
+  MAX_STEPS: 120,
   MAX_LABEL_LEN: 180,
   MAX_DETAIL_LEN: 300,
 } as const;
@@ -159,6 +161,170 @@ export function upsertAgentStep(
   const next = list.slice();
   next[idx] = { ...next[idx], ...incoming };
   return next;
+}
+
+/**
+ * Merges a new batch of steps (e.g. from a chained split-step request) into an
+ * accumulated timeline without duplicating step ids.
+ */
+export function mergeAgentSteps(
+  existing: ReadonlyArray<CoachAgentStep>,
+  incoming: ReadonlyArray<CoachAgentStep>
+): CoachAgentStep[] {
+  let out = existing.slice();
+  for (const step of incoming) {
+    out = upsertAgentStep(out, step);
+  }
+  return out;
+}
+
+/**
+ * Formats a Gemini key-pool failure reason and optional HTTP status code into
+ * a short, honest, plain-English label shared across all AI API routes.
+ */
+export function formatPoolFailureReason(reason: string, statusCode: number | null): string {
+  const code = statusCode ? `HTTP ${statusCode}` : '';
+  switch (reason) {
+    case 'timeout':
+      return code ? `timed out (${code})` : 'timed out';
+    case 'daily_quota':
+      return code ? `daily quota reached (${code})` : 'daily quota reached';
+    case 'quota':
+      return code ? `rate limit (${code})` : 'rate limit';
+    case 'auth':
+      return code ? `key rejected (${code})` : 'key rejected';
+    case 'model_unavailable':
+      return code ? `model unavailable (${code})` : 'model unavailable';
+    case 'server_error':
+      return code ? `server error (${code})` : 'server error';
+    case 'aborted':
+      return 'stopped';
+    default:
+      return code ? `rejected (${code})` : 'rejected';
+  }
+}
+
+export interface AgentFailureSummary {
+  headline: string;
+  reason: string;
+  failedCount: number;
+  retryCount: number;
+  errorCode?: number;
+}
+
+/**
+ * Derives an honest, factual failure/issue summary strictly from recorded step
+ * data and an optional real error message. Never fabricates details.
+ */
+export function buildAgentFailureSummary(
+  steps: ReadonlyArray<CoachAgentStep>,
+  explicitError?: string | null
+): AgentFailureSummary | null {
+  const failedSteps = steps.filter((s) => s.status === 'failed' || s.kind === 'error');
+  const retrySteps = steps.filter((s) => s.status === 'retrying' || s.kind === 'retry');
+  const cleanExplicit = typeof explicitError === 'string' ? explicitError.trim() : '';
+
+  if (failedSteps.length === 0 && retrySteps.length === 0 && !cleanExplicit) {
+    return null;
+  }
+
+  const lastFailed = failedSteps[failedSteps.length - 1];
+  const lastRetry = retrySteps[retrySteps.length - 1];
+  const primaryStep = lastFailed ?? lastRetry;
+  const errorCode =
+    lastFailed?.errorCode ??
+    lastRetry?.errorCode ??
+    [...steps].reverse().find((s) => s.errorCode)?.errorCode;
+
+  const failedCount = failedSteps.length;
+  const retryCount = retrySteps.length;
+
+  let headline = 'Run encountered an issue';
+  if (cleanExplicit && failedCount > 0) {
+    headline = `Failed at: ${lastFailed.label}`;
+  } else if (failedCount > 0) {
+    headline =
+      failedCount === 1
+        ? `1 step failed: ${lastFailed.label}`
+        : `${failedCount} steps failed (last: ${lastFailed.label})`;
+  } else if (cleanExplicit) {
+    headline = 'Run did not complete';
+  } else if (retryCount > 0) {
+    headline =
+      retryCount === 1
+        ? `Recovered after 1 retry`
+        : `Recovered after ${retryCount} retries`;
+  }
+
+  const reason =
+    cleanExplicit ||
+    primaryStep?.detail ||
+    primaryStep?.label ||
+    'No further details were returned by the server.';
+
+  return {
+    headline,
+    reason,
+    failedCount,
+    retryCount,
+    ...(errorCode ? { errorCode } : {}),
+  };
+}
+
+/**
+ * Compacts stateless Gemini function-calling history between split-step HTTP
+ * requests so the accumulated payload stays safely under Vercel's 4.5 MB body
+ * limit while always preserving the original user input and latest tool turns.
+ */
+export function compactConversationStepsForBudget(
+  steps: ReadonlyArray<Record<string, unknown>>,
+  maxBytes: number = COACH_MAX_STEP_TRANSFER_BYTES
+): Array<Record<string, unknown>> {
+  const safeSteps = steps.map((s) => ({ ...s }));
+  const byteSize = (arr: ReadonlyArray<Record<string, unknown>>): number => {
+    try {
+      return JSON.stringify(arr).length;
+    } catch {
+      return maxBytes + 1;
+    }
+  };
+  if (byteSize(safeSteps) <= maxBytes) return safeSteps;
+
+  // Phase 1: trim oldest function_result payloads first (keeps call structure intact).
+  const keepRecentCount = 4;
+  for (let i = 1; i < Math.max(1, safeSteps.length - keepRecentCount); i++) {
+    const step = safeSteps[i];
+    if (step.type === 'function_result' && typeof step.result === 'string' && step.result.length > 1500) {
+      safeSteps[i] = {
+        ...step,
+        result: `${step.result.slice(0, 1200)}\n... [truncated older tool output to fit request budget]`,
+      };
+      if (byteSize(safeSteps) <= maxBytes) return safeSteps;
+    }
+  }
+
+  // Phase 2: trim any remaining large older function_result strings even closer to the tail.
+  for (let i = 1; i < safeSteps.length; i++) {
+    const step = safeSteps[i];
+    if (step.type === 'function_result' && typeof step.result === 'string' && step.result.length > 6000) {
+      safeSteps[i] = {
+        ...step,
+        result: `${step.result.slice(0, 5500)}\n... [truncated to fit request budget]`,
+      };
+      if (byteSize(safeSteps) <= maxBytes) return safeSteps;
+    }
+  }
+
+  // Phase 3: drop oversized thought text inside non-latest steps if still over budget.
+  for (let i = 1; i < Math.max(1, safeSteps.length - 2); i++) {
+    const step = safeSteps[i];
+    if (step.type === 'thought' && typeof step.summary === 'string' && step.summary.length > 400) {
+      safeSteps[i] = { ...step, summary: step.summary.slice(0, 400) };
+      if (byteSize(safeSteps) <= maxBytes) return safeSteps;
+    }
+  }
+
+  return safeSteps;
 }
 
 /**

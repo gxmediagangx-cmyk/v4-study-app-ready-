@@ -2255,7 +2255,7 @@ export const COACH_REASONING_TIERS: readonly CoachReasoningTierSpec[] = [
     thinkingLevel: 'medium',
     maxToolHops: 3,
     maxActionCards: 4,
-    perHopTimeoutMs: 120_000,
+    perHopTimeoutMs: 90_000,
     enableCriticPass: false,
   },
   {
@@ -2266,7 +2266,7 @@ export const COACH_REASONING_TIERS: readonly CoachReasoningTierSpec[] = [
     thinkingLevel: 'high',
     maxToolHops: 6,
     maxActionCards: 6,
-    perHopTimeoutMs: 180_000,
+    perHopTimeoutMs: 110_000,
     enableCriticPass: false,
   },
   {
@@ -2277,7 +2277,7 @@ export const COACH_REASONING_TIERS: readonly CoachReasoningTierSpec[] = [
     thinkingLevel: 'xhigh',
     maxToolHops: 9,
     maxActionCards: 8,
-    perHopTimeoutMs: 240_000,
+    perHopTimeoutMs: 140_000,
     enableCriticPass: false,
   },
   {
@@ -2288,7 +2288,7 @@ export const COACH_REASONING_TIERS: readonly CoachReasoningTierSpec[] = [
     thinkingLevel: 'xhigh',
     maxToolHops: 12,
     maxActionCards: 8,
-    perHopTimeoutMs: 270_000,
+    perHopTimeoutMs: 150_000,
     enableCriticPass: true,
   },
 ] as const;
