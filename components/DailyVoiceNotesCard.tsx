@@ -9,7 +9,9 @@ import {
   Copy,
   Globe,
   Loader2,
+  Maximize2,
   Mic,
+  Minimize2,
   RotateCcw,
   Square,
   X,
@@ -73,6 +75,7 @@ export function DailyVoiceNotesCard({
   const [language, setLanguage] = useState<MistakeCoachLanguage>('both');
   const [distanceMode, setDistanceMode] = useState<MicDistanceMode>('far');
   const [copied, setCopied] = useState(false);
+  const [noteExpanded, setNoteExpanded] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const draftRef = useRef(dayNote);
@@ -427,7 +430,7 @@ export function DailyVoiceNotesCard({
         ref={textareaRef}
         id="daily-voice-notes-input"
         dir="auto"
-        rows={6}
+        rows={noteExpanded ? 18 : 6}
         value={dayNote}
         maxLength={LIMITS.MAX_DAY_NOTE_LEN}
         onChange={(e) => {
@@ -438,7 +441,9 @@ export function DailyVoiceNotesCard({
           }
         }}
         placeholder="Talk freely or type everything about your day — wins, distractions, mood, energy, what happened at lessons, or mixed عربي + English thoughts..."
-        className="w-full rounded-xl bg-slate-50 dark:bg-[#101526] border border-slate-200 dark:border-[#242B45] px-3.5 py-3 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-500 resize-y leading-relaxed"
+        className={`w-full rounded-xl bg-slate-50 dark:bg-[#101526] border border-slate-200 dark:border-[#242B45] px-3.5 py-3 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-500 resize-y leading-relaxed ${
+          noteExpanded ? 'min-h-[420px] max-h-[75vh]' : 'min-h-[144px]'
+        }`}
       />
 
       {/* Footer Action Bar */}
@@ -492,6 +497,24 @@ export function DailyVoiceNotesCard({
           >
             <Clock className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
             <span>Add Timestamp</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setNoteExpanded((prev) => !prev);
+              textareaRef.current?.focus();
+            }}
+            aria-expanded={noteExpanded}
+            aria-controls="daily-voice-notes-input"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-[#151B30] hover:bg-slate-200 dark:hover:bg-[#1E2642] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#242B45] transition-colors"
+          >
+            {noteExpanded ? (
+              <Minimize2 className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+            )}
+            <span>{noteExpanded ? 'Collapse' : 'Expand'}</span>
           </button>
 
           {dayNote.trim().length > 0 && (

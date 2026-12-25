@@ -13,7 +13,9 @@ import {
   Layers,
   ListPlus,
   Loader2,
+  Maximize2,
   Mic,
+  Minimize2,
   Pencil,
   RotateCcw,
   SearchCheck,
@@ -314,6 +316,7 @@ export function MistakeCoachChat({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [distanceMode, setDistanceMode] = useState<MicDistanceMode>('far');
   const [autoSendVoice, setAutoSendVoice] = useState(false);
+  const [composerExpanded, setComposerExpanded] = useState(false);
   const [applyingIds, setApplyingIds] = useState<Record<string, boolean>>({});
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
   const [editingActionKey, setEditingActionKey] = useState<string | null>(null);
@@ -1689,11 +1692,18 @@ export function MistakeCoachChat({
             ))}
           </div>
         )}
-        <div className="flex items-end gap-2">
+        <div
+          className={
+            composerExpanded
+              ? 'flex flex-col gap-2'
+              : 'flex items-end gap-2'
+          }
+        >
           <textarea
             ref={textareaRef}
+            id={`coach-composer-${jobKey}`}
             dir="auto"
-            rows={2}
+            rows={composerExpanded ? 11 : 3}
             value={draft}
             onChange={(e) => {
               const nextValue = e.target.value;
@@ -1717,74 +1727,125 @@ export function MistakeCoachChat({
                   ? 'اكتب سؤالك أو اضغط الميكروفون وتكلم...'
                   : 'Ask anything or tap Talk to speak (EN / عربي)...'
             }
-            className="flex-1 resize-none rounded-xl border border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0B0F1A] px-3.5 py-2.5 text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-violet-500/40"
+            className={`resize-y rounded-xl border border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0B0F1A] px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-violet-500/40 ${
+              composerExpanded
+                ? 'w-full min-h-[240px] max-h-[65vh]'
+                : 'flex-1 min-h-[68px] max-h-[240px]'
+            }`}
           />
 
-          <button
-            type="button"
-            onClick={() => {
-              if (dictation.status === 'recording' || dictation.status === 'connecting') {
-                dictation.stop();
-              } else if (dictation.status === 'idle') {
-                void dictation.start();
-              }
-            }}
-            disabled={dictation.status === 'transcribing' || sending}
-            title={selectedDistanceSpec.hint}
-            aria-label={
-              dictation.status === 'recording' || dictation.status === 'connecting'
-                ? 'Stop voice dictation'
-                : 'Start live voice dictation'
+          <div
+            className={
+              composerExpanded
+                ? 'flex flex-wrap items-center justify-between gap-2'
+                : 'flex items-end gap-2 shrink-0'
             }
-            className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap ${
-              dictation.status === 'recording'
-                ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                : dictation.status === 'connecting'
-                  ? 'bg-violet-600 hover:bg-violet-500 text-white'
-                  : 'bg-slate-100 dark:bg-[#151B30] hover:bg-violet-500/15 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#242B45]'
-            }`}
           >
-            {dictation.status === 'recording' ? (
-              <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-            ) : dictation.status === 'connecting' ? (
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <Mic className="w-4 h-4" aria-hidden="true" />
+            {composerExpanded && (
+              <button
+                type="button"
+                onClick={() => {
+                  setComposerExpanded(false);
+                  textareaRef.current?.focus();
+                }}
+                aria-expanded={true}
+                aria-controls={`coach-composer-${jobKey}`}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-[#242B45] bg-slate-100 dark:bg-[#151B30] hover:border-violet-400/60 hover:text-slate-900 dark:hover:text-white text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+              >
+                <Minimize2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Collapse field</span>
+              </button>
             )}
-            <span className="hidden sm:inline">
-              {dictation.status === 'recording'
-                ? 'Stop'
-                : dictation.status === 'connecting'
-                  ? 'Cancel'
-                  : 'Talk'}
-            </span>
-          </button>
 
-          {sending ? (
-            <button
-              type="button"
-              onClick={handleStopSending}
-              aria-label="Cancel and terminate task"
-              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 transition-colors"
-            >
-              <Square className="w-3 h-3 fill-current" aria-hidden="true" />
-              <span className="hidden sm:inline">Cancel</span>
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={!draft.trim() || dictation.status !== 'idle'}
-              aria-label="Send message"
-              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-white bg-violet-600 hover:bg-violet-500 disabled:opacity-50 transition-colors"
-            >
-              <Send className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Send</span>
-            </button>
-          )}
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  if (dictation.status === 'recording' || dictation.status === 'connecting') {
+                    dictation.stop();
+                  } else if (dictation.status === 'idle') {
+                    void dictation.start();
+                  }
+                }}
+                disabled={dictation.status === 'transcribing' || sending}
+                title={selectedDistanceSpec.hint}
+                aria-label={
+                  dictation.status === 'recording' || dictation.status === 'connecting'
+                    ? 'Stop voice dictation'
+                    : 'Start live voice dictation'
+                }
+                className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap ${
+                  dictation.status === 'recording'
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                    : dictation.status === 'connecting'
+                      ? 'bg-violet-600 hover:bg-violet-500 text-white'
+                      : 'bg-slate-100 dark:bg-[#151B30] hover:bg-violet-500/15 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#242B45]'
+                }`}
+              >
+                {dictation.status === 'recording' ? (
+                  <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                ) : dictation.status === 'connecting' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Mic className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span className={composerExpanded ? 'inline' : 'hidden sm:inline'}>
+                  {dictation.status === 'recording'
+                    ? 'Stop'
+                    : dictation.status === 'connecting'
+                      ? 'Cancel'
+                      : 'Talk'}
+                </span>
+              </button>
+
+              {sending ? (
+                <button
+                  type="button"
+                  onClick={handleStopSending}
+                  aria-label="Cancel and terminate task"
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 transition-colors"
+                >
+                  <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                  <span className={composerExpanded ? 'inline' : 'hidden sm:inline'}>Cancel</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!draft.trim() || dictation.status !== 'idle'}
+                  aria-label="Send message"
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-white bg-violet-600 hover:bg-violet-500 disabled:opacity-50 transition-colors"
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className={composerExpanded ? 'inline' : 'hidden sm:inline'}>Send</span>
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-          <span>Mic range: {selectedDistanceSpec.hint}.</span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {!composerExpanded && (
+              <button
+                type="button"
+                onClick={() => {
+                  setComposerExpanded(true);
+                  const el = textareaRef.current;
+                  el?.focus();
+                  window.requestAnimationFrame(() => {
+                    el?.closest('form')?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                  });
+                }}
+                aria-expanded={false}
+                aria-controls={`coach-composer-${jobKey}`}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-[#242B45] bg-slate-100/80 dark:bg-[#151B30] hover:border-violet-400/60 hover:text-slate-800 dark:hover:text-slate-100 text-slate-600 dark:text-slate-300 font-medium transition-colors"
+              >
+                <Maximize2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Expand field</span>
+              </button>
+            )}
+            <span>Mic range: {selectedDistanceSpec.hint}.</span>
+          </div>
           <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
             <input
               type="checkbox"
