@@ -10,6 +10,7 @@ import {
   PinOff,
 } from 'lucide-react';
 import type { MistakeCoachChecklistItem, MistakeCoachSummary } from '@/lib/daily-tracker';
+import { BilingualText } from '@/components/BilingualText';
 
 export interface DashboardCoachChecklistCardProps {
   summary: MistakeCoachSummary;
@@ -56,7 +57,7 @@ export function DashboardCoachChecklistCard({
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
             {completedCount}/{items.length} checked today
             <span aria-hidden="true"> · </span>
-            <span dir="auto">{summary.title}</span>
+            <BilingualText variant="inline" text={summary.title} />
           </p>
         </div>
 
@@ -94,16 +95,15 @@ export function DashboardCoachChecklistCard({
                 </button>
 
                 <div className="min-w-0 flex-1">
-                  <p
-                    dir="auto"
+                  <BilingualText
+                    variant="compact"
+                    text={item.title}
                     className={`text-xs sm:text-[13px] font-medium leading-snug ${
                       isChecked
                         ? 'text-slate-400 dark:text-slate-500 line-through'
                         : 'text-slate-800 dark:text-slate-100'
                     }`}
-                  >
-                    {item.title}
-                  </p>
+                  />
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                     <span
                       className={
@@ -116,7 +116,7 @@ export function DashboardCoachChecklistCard({
                       {item.recurrenceScore !== undefined ? ` · ${item.recurrenceScore}%` : ''}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span>{item.when}</span>
+                    <BilingualText variant="inline" text={item.when} />
                     {hasDetails && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -136,34 +136,33 @@ export function DashboardCoachChecklistCard({
                     )}
                   </div>
                   {showDetails && hasDetails && (
-                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-[#1A2036] space-y-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                      {(item.ifThenCue || item.firstTenSecAction) && (
-                        <p dir="auto">
-                          {item.ifThenCue && (
-                            <>
-                              <span className="font-medium text-slate-800 dark:text-slate-200">
-                                When:{' '}
-                              </span>
-                              <span>{item.ifThenCue}</span>
-                            </>
-                          )}
-                          {item.ifThenCue && item.firstTenSecAction && (
-                            <span aria-hidden="true" className="mx-1 text-slate-400">→</span>
-                          )}
-                          {item.firstTenSecAction && (
-                            <>
-                              <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                                First step:{' '}
-                              </span>
-                              <span>{item.firstTenSecAction}</span>
-                            </>
-                          )}
-                        </p>
+                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-[#1A2036] space-y-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                      {item.ifThenCue && (
+                        <div>
+                          <span className="font-medium text-slate-800 dark:text-slate-200">
+                            When:
+                          </span>
+                          <BilingualText variant="compact" text={item.ifThenCue} className="mt-0.5" />
+                        </div>
+                      )}
+                      {item.firstTenSecAction && (
+                        <div>
+                          <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                            First step:
+                          </span>
+                          <BilingualText
+                            variant="compact"
+                            text={item.firstTenSecAction}
+                            className="mt-0.5"
+                          />
+                        </div>
                       )}
                       {item.evidence && (
-                        <p dir="auto" className="text-slate-500 dark:text-slate-400">
-                          {item.evidence}
-                        </p>
+                        <BilingualText
+                          variant="compact"
+                          text={item.evidence}
+                          className="text-slate-500 dark:text-slate-400"
+                        />
                       )}
                     </div>
                   )}

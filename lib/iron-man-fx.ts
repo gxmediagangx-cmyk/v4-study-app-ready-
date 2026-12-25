@@ -61,6 +61,18 @@ export interface IronManSuitPalette {
   steelLight: string;
   pausedAmber: string;
   doneEmerald: string;
+  ringFocusedRunning: string;
+  ringFocusedRunningCore: string;
+  ringFocusedPaused: string;
+  ringFocusedPausedCore: string;
+  ringFocusedFinished: string;
+  ringFocusedFinishedCore: string;
+  ringFocusedIdle: string;
+  ringFocusedIdleCore: string;
+  ringElapsed: string;
+  ringElapsedCore: string;
+  ringOuterTrack: string;
+  ringInnerTrack: string;
   bezelGradientStops: readonly [string, string, string, string, string];
   reactorSegmentCount: number;
 }
@@ -85,6 +97,18 @@ export const MARK_7_PALETTE: IronManSuitPalette = {
   steelLight: '#CFD5DD',
   pausedAmber: '#F59E0B',
   doneEmerald: '#22C55E',
+  ringFocusedRunning: '#0B6FA2',
+  ringFocusedRunningCore: '#289AD0',
+  ringFocusedPaused: '#B45309',
+  ringFocusedPausedCore: '#D9771E',
+  ringFocusedFinished: '#0F7B50',
+  ringFocusedFinishedCore: '#21A36F',
+  ringFocusedIdle: '#9E6B15',
+  ringFocusedIdleCore: '#C4881F',
+  ringElapsed: '#C41E2B',
+  ringElapsedCore: '#E03E4B',
+  ringOuterTrack: 'rgba(11, 111, 162, 0.22)',
+  ringInnerTrack: 'rgba(196, 30, 43, 0.22)',
   bezelGradientStops: ['#6B5116', '#C8A333', '#F5E09B', '#B89228', '#513D11'],
   reactorSegmentCount: 10,
 };
@@ -109,6 +133,18 @@ export const MARK_85_PALETTE: IronManSuitPalette = {
   steelLight: '#D9DFE6',
   pausedAmber: '#FBBF24',
   doneEmerald: '#34D399',
+  ringFocusedRunning: '#0E78AE',
+  ringFocusedRunningCore: '#2DA4DB',
+  ringFocusedPaused: '#BD590C',
+  ringFocusedPausedCore: '#E08026',
+  ringFocusedFinished: '#128356',
+  ringFocusedFinishedCore: '#25AD77',
+  ringFocusedIdle: '#A87218',
+  ringFocusedIdleCore: '#CE9124',
+  ringElapsed: '#D12230',
+  ringElapsedCore: '#E84654',
+  ringOuterTrack: 'rgba(14, 120, 174, 0.24)',
+  ringInnerTrack: 'rgba(209, 34, 48, 0.24)',
   bezelGradientStops: ['#735314', '#D9A73B', '#FFE8A3', '#C4922B', '#543C0E'],
   reactorSegmentCount: 12,
 };

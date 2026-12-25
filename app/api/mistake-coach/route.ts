@@ -45,6 +45,7 @@ import {
   COACH_AGENT_SERVER_BUDGET_MS,
   createCoachNdjsonResponse,
   formatElapsedMs,
+  formatPoolFailureReason,
   type CoachAgentStep,
 } from '@/lib/coach-agent-stream';
 import { sanitizeMistakesList, type MistakeEntry } from '@/lib/mistakes-domain';
@@ -53,28 +54,6 @@ export const runtime = 'nodejs';
 export const maxDuration = 300;
 
 const MAX_REQUEST_BYTES = 3 * 1024 * 1024;
-
-function formatPoolFailureReason(reason: string, statusCode: number | null): string {
-  const code = statusCode ? `HTTP ${statusCode}` : '';
-  switch (reason) {
-    case 'timeout':
-      return code ? `timed out (${code})` : 'timed out';
-    case 'daily_quota':
-      return code ? `daily quota reached (${code})` : 'daily quota reached';
-    case 'quota':
-      return code ? `rate limit (${code})` : 'rate limit';
-    case 'auth':
-      return code ? `key rejected (${code})` : 'key rejected';
-    case 'model_unavailable':
-      return code ? `model unavailable (${code})` : 'model unavailable';
-    case 'server_error':
-      return code ? `server error (${code})` : 'server error';
-    case 'aborted':
-      return 'stopped';
-    default:
-      return code ? `rejected (${code})` : 'rejected';
-  }
-}
 
 const SUMMARY_SCHEMA = {
   type: 'object',
@@ -889,6 +868,13 @@ export async function POST(req: NextRequest) {
         ctx.fail(
           503,
           'Mistake Coach is not configured yet. Add GEMINI_API_KEY in your Vercel Environment Variables (or hosting secrets) and redeploy.'
+        );
+        return;
+      }
+      if (poolErr.allQuotaExhausted && poolErr.timedOut) {
+        ctx.fail(
+          status === 429 ? 429 : 504,
+          'Some configured Gemini keys hit their limit while remaining slots timed out. Check the steps below, wait a moment, or switch to Quick Read mode.'
         );
         return;
       }

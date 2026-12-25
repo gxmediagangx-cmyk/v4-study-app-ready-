@@ -64,6 +64,7 @@ export interface RecentDayNoteEntry {
 }
 
 export interface ScheduleEventDigestItem {
+  id: string;
   title: string;
   subject: string;
   recurrence: 'weekly' | 'once';
@@ -408,6 +409,7 @@ export function computeCrossAppSignals(snapshot: RuvoCodexSnapshot): CrossAppSig
       const overrideKeys = ev.overrides ? Object.keys(ev.overrides) : [];
       const cleanNote = (ev.note ?? '').replace(/\s+/g, ' ').trim();
       return {
+        id: ev.id,
         title: ev.title,
         subject: normalizeSubjectKey(ev.subject),
         recurrence: ev.recurrence,
@@ -749,11 +751,31 @@ export type CoachReadToolName =
   | 'find_blind_spots_and_contradictions'
   | 'get_subject_deep_dive'
   | 'get_task_accuracy_audit'
-  | 'get_weekly_report_card';
+  | 'get_weekly_report_card'
+  | 'get_personal_routines_and_todos'
+  | 'get_exam_readiness_pace'
+  | 'audit_past_advice'
+  | 'search_past_coach_chats';
+
+export interface CoachPastChatMessageDigest {
+  role: 'user' | 'assistant';
+  text: string;
+  createdAtMs: number;
+}
+
+export interface CoachPastChatThreadDigest {
+  id: string;
+  workspace: 'chat' | 'problem-solver';
+  title: string;
+  messageCount: number;
+  updatedAtMs: number;
+  messages: CoachPastChatMessageDigest[];
+}
 
 export interface CoachToolRuntimeContext {
   memory?: CoachMemory | null;
   clientClock?: ClientClockContext | null;
+  pastThreads?: CoachPastChatThreadDigest[] | null;
 }
 
 export interface CoachReadToolDeclaration {
@@ -961,6 +983,58 @@ export const COACH_READ_TOOLS: readonly CoachReadToolDeclaration[] = [
     parameters: {
       type: 'object',
       properties: {},
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_personal_routines_and_todos',
+    description:
+      'Inspect Personal Routines & To-Do items (daily recurring routines vs. one-off errands, priorities, timed blocks, notes, and completion stats) so plans account for non-study commitments too.',
+    parameters: {
+      type: 'object',
+      properties: {
+        openOnly: { type: 'boolean', description: 'If true, return only unchecked items.' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_exam_readiness_pace',
+    description:
+      'Combine saved upcoming exam dates from Coach Memory with open/exam-bound backlog minutes, unanswered teacher questions, and unresolved mistakes per subject to calculate realistic daily minutes needed before each exam.',
+    parameters: {
+      type: 'object',
+      properties: {
+        subject: { type: 'string', description: 'Optional subject filter (English or Arabic).' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'audit_past_advice',
+    description:
+      'Evaluate what actually worked vs. what stalled: compares Coach Memory rules/promises, saved Mistake Coach plans, and subject-aware avoid-repeat notes against subsequent mistake rates and resolution outcomes.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    type: 'function',
+    name: 'search_past_coach_chats',
+    description:
+      'Search previous saved Coach Chat and Problem Solver conversations (English or Arabic) to recall prior decisions, trade-offs, plans, or advice.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword to match in thread titles or messages (English or Arabic).' },
+        workspace: {
+          type: 'string',
+          enum: ['all', 'chat', 'problem-solver'],
+          description: 'Filter by workspace (default all).',
+        },
+        limit: { type: 'integer', description: 'Max threads to return (1 to 15, default 6).' },
+      },
     },
   },
 ] as const;
@@ -1370,6 +1444,7 @@ export function executeCoachReadTool(
         .map((ev) => {
           const ov = ev.overrides?.[snapshot.activeDateKey];
           return {
+            id: ev.id,
             title: ev.title,
             subject: ev.subject,
             startTime: ov?.startTime ?? ev.startTime,
@@ -1443,6 +1518,12 @@ export function executeCoachReadTool(
 
       return {
         openBacklogTotal: openJobs.length,
+        ...(openJobs.length === 0
+          ? {
+              externalPaperBacklogNote:
+                'No open jobs in the in-app Backlog tab. The student usually tracks real backlog on external paper — do NOT assume nothing is overdue.',
+            }
+          : {}),
         backlogJobs: openJobs.slice(0, 30).map((j) => ({
           title: j.title,
           subject: j.subject,
@@ -1849,6 +1930,12 @@ export function executeCoachReadTool(
         remainingBonusTaskMinutes: bonusTaskMinutesLeft,
         urgentBacklogMinutes,
         urgentBacklogCount: urgentBacklog.length,
+        ...(urgentBacklog.length === 0
+          ? {
+              externalPaperBacklogNote:
+                'In-app urgent backlog is 0, but the student usually tracks real backlog on external paper — ask/assume gently instead of declaring the night completely empty.',
+            }
+          : {}),
         committedMinutes,
         freeBufferMinutes,
         overloadMinutes: freeBufferMinutes !== null && freeBufferMinutes < 0 ? Math.abs(freeBufferMinutes) : 0,
@@ -1895,24 +1982,39 @@ export function executeCoachReadTool(
         }
       }
 
-      // 3) Repeat-after-note alerts from mistake log
+      // 3) Repeat-after-note alerts from mistake log (subject-aware within category)
       const sortedMistakes = [...(snapshot.mistakes?.entries ?? [])].sort((a, b) =>
         a.dateKey.localeCompare(b.dateKey)
       );
-      const firstAvoidByCat = new Map<string, { dateKey: string; avoidRepeat: string }>();
-      const brokenWarnings: Array<{ category: string; firstDate: string; laterDate: string; avoidRepeat: string }> = [];
+      const firstAvoidByCat = new Map<
+        string,
+        Array<{ dateKey: string; subjectNorm: string; avoidRepeat: string }>
+      >();
+      const brokenWarnings: Array<{
+        category: string;
+        subject?: string;
+        firstDate: string;
+        laterDate: string;
+        avoidRepeat: string;
+      }> = [];
       for (const m of sortedMistakes) {
         const note = (m.avoidRepeat ?? '').trim();
-        const prev = firstAvoidByCat.get(m.category);
-        if (prev && m.dateKey > prev.dateKey) {
+        const curSubj = (m.subject ?? '').trim().toLowerCase();
+        const list = firstAvoidByCat.get(m.category) ?? [];
+        const matchedPrev = list.find(
+          (prev) => !prev.subjectNorm || !curSubj || prev.subjectNorm === curSubj
+        );
+        if (matchedPrev && m.dateKey > matchedPrev.dateKey) {
           brokenWarnings.push({
             category: getMistakeCategoryMeta(m.category).shortLabel,
-            firstDate: prev.dateKey,
+            ...(m.subject?.trim() ? { subject: m.subject.trim() } : {}),
+            firstDate: matchedPrev.dateKey,
             laterDate: m.dateKey,
-            avoidRepeat: prev.avoidRepeat.slice(0, 120),
+            avoidRepeat: matchedPrev.avoidRepeat.slice(0, 120),
           });
-        } else if (note && !prev) {
-          firstAvoidByCat.set(m.category, { dateKey: m.dateKey, avoidRepeat: note });
+        } else if (note && !matchedPrev) {
+          list.push({ dateKey: m.dateKey, subjectNorm: curSubj, avoidRepeat: note });
+          firstAvoidByCat.set(m.category, list);
         }
       }
       if (brokenWarnings.length > 0) {
@@ -1922,7 +2024,10 @@ export function executeCoachReadTool(
           summary: `${brokenWarnings.length} mistake(s) repeated after you already wrote an "avoid repeat" note.`,
           evidence: brokenWarnings
             .slice(0, 3)
-            .map((w) => `${w.category} (${w.firstDate} -> ${w.laterDate})`)
+            .map(
+              (w) =>
+                `${w.category}${w.subject ? ` · ${w.subject}` : ''} (${w.firstDate} -> ${w.laterDate})`
+            )
             .join(', '),
         });
       }
@@ -2223,6 +2328,355 @@ export function executeCoachReadTool(
       };
     }
 
+    case 'get_personal_routines_and_todos': {
+      const openOnly = Boolean(args.openOnly);
+      const os = snapshot.otherStuff;
+      const items = Array.isArray(os?.items) ? os.items : [];
+      const filtered = openOnly ? items.filter((item) => !item.completed) : items;
+
+      const routines = filtered.filter((item) => item.isRoutine === true);
+      const oneOffTodos = filtered.filter((item) => item.isRoutine !== true);
+      const openRoutines = items.filter((item) => item.isRoutine === true && !item.completed);
+      const openTodos = items.filter((item) => item.isRoutine !== true && !item.completed);
+      const timedOpenItems = items
+        .filter((item) => !item.completed && (item.startTime || item.endTime))
+        .map((item) => ({
+          title: item.title,
+          type: item.isRoutine ? 'routine' : 'todo',
+          priority: item.priority,
+          startTime: item.startTime ?? null,
+          endTime: item.endTime ?? null,
+        }));
+
+      const formatItem = (item: typeof items[number]) => ({
+        id: item.id,
+        title: item.title,
+        completed: Boolean(item.completed),
+        priority: item.priority,
+        section: item.subject || null,
+        dateKey: item.dateKey,
+        startTime: item.startTime ?? null,
+        endTime: item.endTime ?? null,
+        description: item.description ? item.description.slice(0, 220) : null,
+      });
+
+      const recentHistory = [...(os?.missionHistory ?? [])]
+        .sort((a, b) => b.dateKey.localeCompare(a.dateKey))
+        .slice(0, 7)
+        .map((h) => ({
+          dateKey: h.dateKey,
+          done: h.done,
+          total: h.total,
+          pct: h.pct,
+        }));
+
+      return {
+        totalItems: items.length,
+        completedCount: os?.stats?.done ?? items.filter((i) => i.completed).length,
+        completionPct: os?.stats?.pct ?? 0,
+        openRoutinesCount: openRoutines.length,
+        openTodosCount: openTodos.length,
+        highPriorityOpenCount: items.filter((i) => !i.completed && i.priority === 'high').length,
+        note: os?.note ? os.note.slice(0, 400) : null,
+        timedOpenItems: timedOpenItems.slice(0, 15),
+        routines: routines.slice(0, 25).map(formatItem),
+        oneOffTodos: oneOffTodos.slice(0, 25).map(formatItem),
+        recentRoutineHistory: recentHistory,
+      };
+    }
+
+    case 'get_exam_readiness_pace': {
+      const subjectFilter =
+        typeof args.subject === 'string' ? args.subject.trim().toLowerCase() : '';
+      const todayKey = snapshot.activeDateKey;
+      const exams = (context?.memory?.examDates ?? [])
+        .filter((e) => e.dateKey >= todayKey)
+        .filter((e) =>
+          subjectFilter
+            ? e.subject.toLowerCase().includes(subjectFilter) ||
+              e.title.toLowerCase().includes(subjectFilter)
+            : true
+        )
+        .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+
+      if (exams.length === 0) {
+        return {
+          activeDateKey: todayKey,
+          upcomingExamsCount: 0,
+          message: subjectFilter
+            ? `No upcoming saved exams match "${subjectFilter}". Add exam dates in Coach Memory for pace calculations.`
+            : 'No upcoming exam dates are saved in Coach Memory yet.',
+          exams: [],
+        };
+      }
+
+      // Compute recent 14-day study minutes average so pace compares against real capacity
+      const cutoff14 = shiftDateKey(todayKey, -13);
+      const recentRecords = (snapshot.history?.records ?? []).filter(
+        (r) => r.dateKey >= cutoff14 && r.dateKey <= todayKey
+      );
+      let recentMinutes = 0;
+      for (const rec of recentRecords) {
+        for (const t of rec.studyTasks ?? []) {
+          recentMinutes += getTaskActualMinutes(t);
+        }
+      }
+      const avgDailyStudyMinLogged =
+        recentRecords.length > 0 ? round1(recentMinutes / recentRecords.length) : 0;
+
+      const openBacklogJobs = (snapshot.backlog?.jobs ?? []).filter(
+        (j) => j.status !== 'done' && j.status !== 'archived'
+      );
+      const activeMissions = (snapshot.questions?.missions ?? []).filter(
+        (m) => !isMissionCompleted(m)
+      );
+      const allMistakes = snapshot.mistakes?.entries ?? [];
+
+      const examRows = exams.map((exam) => {
+        const subjLower = exam.subject.trim().toLowerCase();
+        const matchesSubj = (raw: string | undefined) => {
+          const val = (raw ?? '').trim().toLowerCase();
+          if (!val || !subjLower || subjLower === 'general') return false;
+          return val.includes(subjLower) || subjLower.includes(val);
+        };
+
+        const rawDaysLeft = diffDaysBetween(todayKey, exam.dateKey);
+        const daysLeft = Math.max(0, rawDaysLeft);
+        const studyDaysLeft = Math.max(1, daysLeft);
+
+        const matchedBacklog = openBacklogJobs.filter((j) => matchesSubj(j.subject));
+        const openBacklogMinutes = matchedBacklog.reduce(
+          (sum, j) =>
+            sum +
+            (typeof j.estimatedMinutes === 'number' && j.estimatedMinutes > 0
+              ? j.estimatedMinutes
+              : 0),
+          0
+        );
+        const examBoundJobs = matchedBacklog.filter((j) => j.priority === 'exam-bound').length;
+
+        let unansweredQuestions = 0;
+        let waitingQuestions = 0;
+        for (const mission of activeMissions) {
+          for (const wave of mission.waves ?? []) {
+            if (!matchesSubj(wave.subject)) continue;
+            unansweredQuestions += Math.max(0, wave.targetCount - wave.answeredCount);
+            waitingQuestions += Math.max(0, wave.sentCount - wave.answeredCount);
+          }
+        }
+
+        const subjMistakes = allMistakes.filter((m) => matchesSubj(m.subject));
+        const unresolvedMistakes = subjMistakes.filter((m) => !m.resolved).length;
+        const requiredBacklogMinPerDay =
+          openBacklogMinutes > 0 ? Math.ceil(openBacklogMinutes / studyDaysLeft) : 0;
+
+        let readinessStatus: 'critical' | 'tight' | 'on_track' | 'no_in_app_backlog' = 'on_track';
+        if (openBacklogMinutes === 0 && unansweredQuestions === 0 && unresolvedMistakes === 0) {
+          readinessStatus = 'no_in_app_backlog';
+        } else if (
+          (daysLeft <= 2 && (openBacklogMinutes >= 60 || unresolvedMistakes >= 3)) ||
+          requiredBacklogMinPerDay >= 120
+        ) {
+          readinessStatus = 'critical';
+        } else if (
+          requiredBacklogMinPerDay >= 60 ||
+          (daysLeft <= 5 && (examBoundJobs > 0 || unresolvedMistakes >= 2))
+        ) {
+          readinessStatus = 'tight';
+        }
+
+        return {
+          title: exam.title,
+          subject: exam.subject,
+          dateKey: exam.dateKey,
+          daysLeft,
+          urgency: daysLeft === 0 ? 'today' : daysLeft <= 3 ? 'soon' : 'upcoming',
+          openBacklogJobs: matchedBacklog.length,
+          examBoundJobs,
+          openBacklogMinutes,
+          unansweredQuestions,
+          waitingQuestions,
+          unresolvedMistakes,
+          requiredBacklogMinPerDay,
+          readinessStatus,
+          ...(matchedBacklog.length === 0
+            ? {
+                backlogNote:
+                  'No in-app backlog logged for this subject; the student tracks backlog on external paper, so confirm workload before claiming all clear.',
+              }
+            : {}),
+        };
+      });
+
+      return {
+        activeDateKey: todayKey,
+        upcomingExamsCount: examRows.length,
+        avgDailyStudyMinLoggedLast14d: avgDailyStudyMinLogged,
+        criticalCount: examRows.filter((r) => r.readinessStatus === 'critical').length,
+        exams: examRows,
+      };
+    }
+
+    case 'audit_past_advice': {
+      const todayKey = snapshot.activeDateKey;
+      const mistakes = snapshot.mistakes?.entries ?? [];
+      const sortedMistakes = [...mistakes].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+
+      // 1) Avoid-repeat notes: classify each category+subject as improved vs repeating
+      const firstNoteMap = new Map<
+        string,
+        { category: string; subject: string; firstDate: string; avoidRepeat: string; repeatsAfter: number; lastRepeatDate: string | null }
+      >();
+      for (const m of sortedMistakes) {
+        const note = (m.avoidRepeat ?? '').trim();
+        const subj = (m.subject ?? '').trim() || 'General';
+        const key = `${m.category}::${subj.toLowerCase()}`;
+        const existing = firstNoteMap.get(key);
+        if (existing && m.dateKey > existing.firstDate) {
+          existing.repeatsAfter += 1;
+          existing.lastRepeatDate = m.dateKey;
+        } else if (!existing && note) {
+          firstNoteMap.set(key, {
+            category: getMistakeCategoryMeta(m.category).shortLabel,
+            subject: subj,
+            firstDate: m.dateKey,
+            avoidRepeat: note.slice(0, 140),
+            repeatsAfter: 0,
+            lastRepeatDate: null,
+          });
+        }
+      }
+      const noteAudits = Array.from(firstNoteMap.values());
+      const stuckWarnings = noteAudits
+        .filter((n) => n.repeatsAfter > 0)
+        .sort((a, b) => b.repeatsAfter - a.repeatsAfter);
+      const heldWarnings = noteAudits.filter((n) => n.repeatsAfter === 0);
+
+      // 2) Coach Memory promises scorecard
+      const promises = context?.memory?.activePromises ?? [];
+      const completedPromises = promises.filter((p) => p.done);
+      const overduePromises = promises.filter(
+        (p) => !p.done && p.targetDateKey && DATE_KEY_RE.test(p.targetDateKey) && p.targetDateKey < todayKey
+      );
+      const activeOpenPromises = promises.filter((p) => !p.done);
+
+      // 3) Rules that worked age & post-creation mistake trend
+      const rules = (context?.memory?.rulesThatWorked ?? []).slice(0, 15).map((r) => {
+        const createdDate =
+          r.createdAtMs > 10_000 ? new Date(r.createdAtMs).toISOString().slice(0, 10) : null;
+        const mistakesAfterRule = createdDate
+          ? mistakes.filter((m) => m.dateKey > createdDate).length
+          : null;
+        return {
+          text: r.text,
+          savedDateKey: createdDate,
+          mistakesLoggedAfterDate: mistakesAfterRule,
+        };
+      });
+
+      // 4) Saved Mistake Coach plans comparison
+      const summaries = [...(snapshot.mistakeCoach?.summaries ?? [])].sort(
+        (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
+      );
+      const planOutcomes = summaries.slice(0, 6).map((s) => {
+        const createdDate =
+          s.createdAtMs > 10_000 ? new Date(s.createdAtMs).toISOString().slice(0, 10) : null;
+        const laterMistakes = createdDate
+          ? mistakes.filter((m) => m.dateKey > createdDate).length
+          : null;
+        return {
+          title: s.title,
+          dateKey: createdDate,
+          mistakesAtSave: s.mistakesAnalyzed,
+          unresolvedAtSave: s.unresolvedCount,
+          newMistakesSinceSave: laterMistakes,
+          experimentsCount: Array.isArray(s.experiments) ? s.experiments.length : 0,
+        };
+      });
+
+      return {
+        activeDateKey: todayKey,
+        promisesScorecard: {
+          total: promises.length,
+          completed: completedPromises.length,
+          open: activeOpenPromises.length,
+          overdue: overduePromises.length,
+          completionRatePct:
+            promises.length > 0
+              ? Math.round((completedPromises.length / promises.length) * 100)
+              : null,
+        },
+        rulesCount: rules.length,
+        rules,
+        avoidNotesTotal: noteAudits.length,
+        avoidNotesThatHeld: heldWarnings.length,
+        avoidNotesThatRepeated: stuckWarnings.length,
+        heldNoteSamples: heldWarnings.slice(0, 8),
+        repeatedNoteSamples: stuckWarnings.slice(0, 8),
+        savedPlansCount: summaries.length,
+        planOutcomes,
+      };
+    }
+
+    case 'search_past_coach_chats': {
+      const threads = Array.isArray(context?.pastThreads) ? context!.pastThreads! : [];
+      const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+      const wsFilter =
+        args.workspace === 'chat' || args.workspace === 'problem-solver'
+          ? args.workspace
+          : 'all';
+      const limit = Math.min(
+        15,
+        Math.max(1, typeof args.limit === 'number' && Number.isFinite(args.limit) ? Math.floor(args.limit) : 6)
+      );
+
+      if (threads.length === 0) {
+        return {
+          totalThreadsAvailable: 0,
+          totalMatched: 0,
+          threads: [],
+          message: 'No other saved Coach Chat or Problem Solver threads are available yet.',
+        };
+      }
+
+      const filtered = threads
+        .filter((t) => (wsFilter === 'all' ? true : t.workspace === wsFilter))
+        .map((t) => {
+          const titleMatches = !q || t.title.toLowerCase().includes(q);
+          const matchedMessages = q
+            ? t.messages.filter((m) => m.text.toLowerCase().includes(q))
+            : t.messages.slice(-4);
+          const matches = !q || titleMatches || matchedMessages.length > 0;
+          if (!matches) return null;
+          const snippets = (matchedMessages.length > 0 ? matchedMessages : t.messages.slice(-2))
+            .slice(-4)
+            .map((m) => ({
+              role: m.role,
+              excerpt: m.text.slice(0, 360),
+              dateKey: m.createdAtMs > 10_000 ? new Date(m.createdAtMs).toISOString().slice(0, 10) : null,
+            }));
+          return {
+            id: t.id,
+            workspace: t.workspace,
+            title: t.title,
+            messageCount: t.messageCount,
+            updatedAtMs: t.updatedAtMs,
+            dateKey:
+              t.updatedAtMs > 10_000 ? new Date(t.updatedAtMs).toISOString().slice(0, 10) : null,
+            snippets,
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+        .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+
+      return {
+        totalThreadsAvailable: threads.length,
+        totalMatched: filtered.length,
+        showing: Math.min(limit, filtered.length),
+        threads: filtered.slice(0, limit),
+      };
+    }
+
     default:
       return { error: `Unknown tool: ${name}` };
   }
@@ -2335,6 +2789,10 @@ const TOOL_LABELS: Record<CoachReadToolName, string> = {
   get_subject_deep_dive: 'Inspected subject dossier',
   get_task_accuracy_audit: 'Audited planned vs actual time',
   get_weekly_report_card: 'Built weekly report card',
+  get_personal_routines_and_todos: 'Checked routines & to-dos',
+  get_exam_readiness_pace: 'Calculated exam readiness pace',
+  audit_past_advice: 'Audited past advice & rules',
+  search_past_coach_chats: 'Searched past coach chats',
 };
 
 export function formatToolTraceForUi(name: string, rawArgs: unknown): CoachToolTrace {
@@ -2380,6 +2838,19 @@ export function formatToolTraceForUi(name: string, rawArgs: unknown): CoachToolT
     if (typeof args.lookbackDays === 'number' && Number.isFinite(args.lookbackDays)) {
       detail = `${Math.floor(args.lookbackDays)} days`;
     }
+  } else if (name === 'get_exam_readiness_pace') {
+    if (typeof args.subject === 'string' && args.subject.trim()) {
+      detail = args.subject.trim().slice(0, 24);
+    }
+  } else if (name === 'get_personal_routines_and_todos') {
+    if (args.openOnly) {
+      detail = 'open only';
+    }
+  } else if (name === 'search_past_coach_chats') {
+    const parts: string[] = [];
+    if (typeof args.query === 'string' && args.query.trim()) parts.push(`"${args.query.trim().slice(0, 32)}"`);
+    if (args.workspace === 'chat' || args.workspace === 'problem-solver') parts.push(args.workspace);
+    detail = parts.join(' · ');
   } else if (name === 'compare_periods') {
     if (
       typeof args.fromA === 'string' &&

@@ -11,6 +11,7 @@ import {
   deleteArchivedRecord,
   deleteBacklogJobFromCloud,
   deleteMistakeCoachSummaryFromCloud,
+  deleteMistakeCoachThreadFromCloud,
   deleteMistakeFromCloud,
   deleteOtherStuffFromCloud,
   deleteQuestionMissionFromCloud,
@@ -21,6 +22,7 @@ import {
   saveBacklogJobToCloud,
   saveDailyState,
   saveMistakeCoachSummaryToCloud,
+  saveMistakeCoachThreadToCloud,
   saveMistakeToCloud,
   saveOtherStuffToCloud,
   saveQuestionMissionToCloud,
@@ -211,6 +213,13 @@ import {
   type CoachActionProposal,
   type CoachMemory,
 } from '@/lib/coach-memory';
+import {
+  clearLocalCoachChatThreadsCopy,
+  removeCoachChatThread,
+  saveLocalCoachChatThreads,
+  upsertCoachChatThread,
+  type MistakeCoachChatThread,
+} from '@/lib/coach-chat-history';
 import { useCodexBridge } from '@/hooks/useCodexBridge';
 import { formatCloudErrorMessage, useRuvoAuthAndSync } from '@/hooks/useRuvoAuthAndSync';
 import { AchievementsPanel } from './AchievementsPanel';
@@ -409,6 +418,8 @@ function MizanWorkspace() {
     setQuestionTemplates,
     mistakeCoachSummaries,
     setMistakeCoachSummaries,
+    mistakeCoachThreads,
+    setMistakeCoachThreads,
     stopwatchLogs,
     setStopwatchLogs,
     selectedAvatarId,
@@ -463,6 +474,10 @@ function MizanWorkspace() {
   useEffect(() => {
     mistakeCoachSummariesRef.current = mistakeCoachSummaries;
   }, [mistakeCoachSummaries]);
+  const mistakeCoachThreadsRef = useRef<MistakeCoachChatThread[]>(mistakeCoachThreads);
+  useEffect(() => {
+    mistakeCoachThreadsRef.current = mistakeCoachThreads;
+  }, [mistakeCoachThreads]);
   const otherStuffRef = useRef<OtherStuffItem[]>(otherStuff);
   useEffect(() => {
     otherStuffRef.current = otherStuff;
@@ -5031,6 +5046,37 @@ function MizanWorkspace() {
     showToast('Deleted Mistake Coach summary.');
   };
 
+  const handleSaveMistakeCoachThread = useCallback(
+    (thread: MistakeCoachChatThread) => {
+      const existed = mistakeCoachThreadsRef.current.some((item) => item.id === thread.id);
+      const nextList = upsertCoachChatThread(mistakeCoachThreadsRef.current, thread);
+      mistakeCoachThreadsRef.current = nextList;
+      setMistakeCoachThreads(nextList);
+      saveLocalCoachChatThreads(nextList);
+      if (canCloudSync && user) {
+        void saveMistakeCoachThreadToCloud(user.uid, thread, existed)
+          .then(() => clearLocalCoachChatThreadsCopy())
+          .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+      }
+    },
+    [canCloudSync, setMistakeCoachThreads, setSyncError, user]
+  );
+
+  const handleDeleteMistakeCoachThread = useCallback(
+    (threadId: string) => {
+      const nextList = removeCoachChatThread(mistakeCoachThreadsRef.current, threadId);
+      mistakeCoachThreadsRef.current = nextList;
+      setMistakeCoachThreads(nextList);
+      saveLocalCoachChatThreads(nextList);
+      if (canCloudSync && user) {
+        void deleteMistakeCoachThreadFromCloud(user.uid, threadId)
+          .then(() => clearLocalCoachChatThreadsCopy())
+          .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+      }
+    },
+    [canCloudSync, setMistakeCoachThreads, setSyncError, user]
+  );
+
   const handleMoveSubject = useCallback(
     (subject: string, direction: 'up' | 'down', visibleSubjects: string[]) => {
       const prev = studyViewPrefsRef.current;
@@ -5722,12 +5768,15 @@ function MizanWorkspace() {
                 <MistakeCoachView
                   mistakes={mistakes}
                   summaries={mistakeCoachSummaries}
+                  chatThreads={mistakeCoachThreads}
                   todayDateKey={dailyState.dateKey}
                   coachChecklistState={coachChecklistState}
                   onToggleChecklistItem={handleToggleCoachChecklistItem}
                   onTogglePinSummary={handleTogglePinCoachSummary}
                   onSaveSummary={handleSaveMistakeCoachSummary}
                   onDeleteSummary={handleDeleteMistakeCoachSummary}
+                  onSaveChatThread={handleSaveMistakeCoachThread}
+                  onDeleteChatThread={handleDeleteMistakeCoachThread}
                   onOpenMistakesTab={() => setActiveTab('mistakes')}
                   getAuthToken={handleGetAuthToken}
                   getCoachSnapshot={handleGetCoachSnapshot}
@@ -5761,6 +5810,52 @@ function MizanWorkspace() {
                         notes: action.notes || action.summary,
                       });
                       showToast(`Added "${action.title}" to backlog.`);
+                    } else if (action.kind === 'resolve_mistake') {
+                      const needle = action.title.trim().toLowerCase();
+                      const match =
+                        (action.targetId
+                          ? mistakes.find((m) => m.id === action.targetId && !m.resolved)
+                          : undefined) ??
+                        mistakes.find(
+                          (m) =>
+                            !m.resolved &&
+                            (!action.subject ||
+                              (m.subject ?? '').toLowerCase() === action.subject.toLowerCase()) &&
+                            (m.mistake.toLowerCase().includes(needle) ||
+                              needle.includes(m.mistake.toLowerCase()) ||
+                              m.lesson.toLowerCase().includes(needle))
+                        );
+                      if (!match) {
+                        throw new Error('Could not match an open mistake with that description.');
+                      }
+                      await handleToggleMistakeResolved(match.id);
+                      showToast(`Marked mistake resolved: "${action.title}".`);
+                    } else if (action.kind === 'update_schedule_override') {
+                      if (!action.targetDateKey) {
+                        throw new Error('Missing date for this schedule change.');
+                      }
+                      const needle = action.title.trim().toLowerCase();
+                      const subjNeedle = (action.subject ?? '').trim().toLowerCase();
+                      const matchEvent =
+                        (action.targetId
+                          ? scheduleEvents.find((e) => e.id === action.targetId && e.recurrence === 'weekly')
+                          : undefined) ??
+                        scheduleEvents.find(
+                          (e) =>
+                            e.recurrence === 'weekly' &&
+                            (e.title.toLowerCase().includes(needle) ||
+                              needle.includes(e.title.toLowerCase()) ||
+                              (Boolean(subjNeedle) && e.subject.toLowerCase() === subjNeedle))
+                        );
+                      if (!matchEvent) {
+                        throw new Error('Could not find a matching weekly lesson to update.');
+                      }
+                      await handleSetScheduleDateOverride(matchEvent.id, action.targetDateKey, {
+                        ...(action.cancelled ? { cancelled: true } : {}),
+                        ...(action.startTime ? { startTime: action.startTime } : {}),
+                        ...(action.endTime ? { endTime: action.endTime } : {}),
+                        ...(action.notes ? { note: action.notes } : {}),
+                      });
                     }
                   }}
                 />

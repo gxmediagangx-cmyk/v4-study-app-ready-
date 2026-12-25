@@ -14,13 +14,20 @@ import {
   isValidCoachReadToolName,
   sanitizeCoachReasoningDepth,
   serializeToolResultSafely,
+  type CoachPastChatThreadDigest,
   type CoachToolTrace,
 } from '@/lib/coach-intelligence';
 import {
+  extractClarifyingChoices,
   extractCoachActionProposals,
   formatCoachMemoryForPrompt,
   sanitizeCoachMemory,
 } from '@/lib/coach-memory';
+import {
+  MISTAKE_COACH_SKILLS,
+  pickAutoSkillsForMessage,
+  type MistakeCoachSkillId,
+} from '@/lib/mistake-coach-skills';
 import {
   buildQuickIntentInstruction,
   sanitizeCoachQuickIntent,
@@ -63,6 +70,7 @@ import {
   compactConversationStepsForBudget,
   createCoachNdjsonResponse,
   formatElapsedMs,
+  formatPoolFailureReason,
   type CoachAgentStep,
 } from '@/lib/coach-agent-stream';
 import { sanitizeMistakesList, type MistakeEntry } from '@/lib/mistakes-domain';
@@ -71,28 +79,6 @@ export const runtime = 'nodejs';
 export const maxDuration = 300;
 
 const MAX_REQUEST_BYTES = 4_200_000;
-
-function formatPoolFailureReason(reason: string, statusCode: number | null): string {
-  const code = statusCode ? `HTTP ${statusCode}` : '';
-  switch (reason) {
-    case 'timeout':
-      return code ? `timed out (${code})` : 'timed out';
-    case 'daily_quota':
-      return code ? `daily quota reached (${code})` : 'daily quota reached';
-    case 'quota':
-      return code ? `rate limit (${code})` : 'rate limit';
-    case 'auth':
-      return code ? `key rejected (${code})` : 'key rejected';
-    case 'model_unavailable':
-      return code ? `model unavailable (${code})` : 'model unavailable';
-    case 'server_error':
-      return code ? `server error (${code})` : 'server error';
-    case 'aborted':
-      return 'stopped';
-    default:
-      return code ? `rejected (${code})` : 'rejected';
-  }
-}
 
 function summarizeToolOutput(output: unknown): string {
   if (!output || typeof output !== 'object') return 'completed';
@@ -120,6 +106,18 @@ function summarizeToolOutput(output: unknown): string {
   }
   if (Array.isArray(obj.results)) {
     return `${obj.results.length} ${obj.results.length === 1 ? 'result' : 'results'}`;
+  }
+  if (typeof obj.totalMatched === 'number') {
+    return `${obj.totalMatched} ${obj.totalMatched === 1 ? 'match' : 'matches'}`;
+  }
+  if (typeof obj.upcomingExamsCount === 'number') {
+    return `${obj.upcomingExamsCount} upcoming ${obj.upcomingExamsCount === 1 ? 'exam' : 'exams'}`;
+  }
+  if (typeof obj.openRoutinesCount === 'number' && typeof obj.openTodosCount === 'number') {
+    return `${obj.openRoutinesCount} routines, ${obj.openTodosCount} to-dos`;
+  }
+  if (typeof obj.avoidNotesTotal === 'number') {
+    return `${obj.avoidNotesTotal} notes audited`;
   }
   if (Array.isArray(obj.tasks)) {
     return `${obj.tasks.length} ${obj.tasks.length === 1 ? 'task' : 'tasks'}`;
@@ -162,6 +160,61 @@ function isUsableSnapshot(raw: unknown): raw is RuvoCodexSnapshot {
     Boolean(s.history && typeof s.history === 'object') &&
     Boolean(s.overview && typeof s.overview === 'object')
   );
+}
+
+const MAX_PAST_THREADS = 20;
+const MAX_PAST_MESSAGES_PER_THREAD = 10;
+const MAX_PAST_MESSAGE_CHARS = 400;
+const MAX_PAST_TITLE_CHARS = 160;
+
+function sanitizeIncomingPastThreads(raw: unknown): CoachPastChatThreadDigest[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CoachPastChatThreadDigest[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const t = item as Record<string, unknown>;
+    const id = typeof t.id === 'string' ? t.id.trim().slice(0, 128) : '';
+    const title = typeof t.title === 'string' ? t.title.trim().slice(0, MAX_PAST_TITLE_CHARS) : '';
+    if (!id || !title) continue;
+    const workspace: MistakeCoachWorkspace =
+      t.workspace === 'problem-solver' ? 'problem-solver' : 'chat';
+    const rawMessages = Array.isArray(t.messages) ? t.messages : [];
+    const messages = rawMessages
+      .slice(-MAX_PAST_MESSAGES_PER_THREAD)
+      .map((m) => {
+        if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+        const msg = m as Record<string, unknown>;
+        const role = msg.role === 'assistant' ? 'assistant' : msg.role === 'user' ? 'user' : null;
+        const text =
+          typeof msg.text === 'string' ? msg.text.trim().slice(0, MAX_PAST_MESSAGE_CHARS) : '';
+        if (!role || !text) return null;
+        const createdAtMs =
+          typeof msg.createdAtMs === 'number' && Number.isFinite(msg.createdAtMs)
+            ? Math.max(0, Math.floor(msg.createdAtMs))
+            : 0;
+        return { role, text, createdAtMs } as const;
+      })
+      .filter((m): m is NonNullable<typeof m> => m !== null);
+    if (messages.length === 0) continue;
+    const updatedAtMs =
+      typeof t.updatedAtMs === 'number' && Number.isFinite(t.updatedAtMs)
+        ? Math.max(0, Math.floor(t.updatedAtMs))
+        : 0;
+    const messageCount =
+      typeof t.messageCount === 'number' && Number.isFinite(t.messageCount)
+        ? Math.max(messages.length, Math.floor(t.messageCount))
+        : messages.length;
+    out.push({
+      id,
+      workspace,
+      title,
+      messageCount,
+      updatedAtMs,
+      messages,
+    });
+    if (out.length >= MAX_PAST_THREADS) break;
+  }
+  return out;
 }
 
 interface RawInteractionStep {
@@ -260,6 +313,8 @@ export async function POST(req: NextRequest) {
     activeThinkingLevel?: unknown;
     draftReply?: unknown;
     lastModelLabel?: unknown;
+    hasToolsContext?: unknown;
+    pastThreads?: unknown;
   };
   try {
     body = JSON.parse(rawBody) as typeof body;
@@ -292,23 +347,16 @@ export async function POST(req: NextRequest) {
   const language = sanitizeMistakeCoachLanguage(body.language);
   const mode = sanitizeMistakeCoachMode(body.mode);
   const perspective = sanitizeMistakePerspective(body.perspective);
-  const activeSkills =
-    workspace === 'problem-solver'
-      ? sanitizeMistakeCoachSkills(
-          Array.isArray(body.activeSkills) && body.activeSkills.length > 0
-            ? body.activeSkills
-            : DEFAULT_PROBLEM_SOLVER_SKILLS
-        )
-      : Array.isArray(body.activeSkills) && body.activeSkills.length > 0
-        ? sanitizeMistakeCoachSkills(body.activeSkills, mode)
-        : undefined;
+  const hasManualSkills = Array.isArray(body.activeSkills) && body.activeSkills.length > 0;
   const depth = sanitizeCoachReasoningDepth(body.depth);
   const tier = getCoachReasoningTier(depth);
   const thinkingLevel = tier.thinkingLevel;
   const maxToolHops = tier.maxToolHops;
 
   const snapshot = isUsableSnapshot(body.snapshot) ? body.snapshot : null;
-  const hasLiveTools = Boolean(snapshot);
+  const hasLiveTools =
+    Boolean(snapshot) || (splitStep && phase === 'wrap' && body.hasToolsContext === true);
+  const skipHeavyPromptContext = splitStep && phase === 'wrap';
 
   const todayDateKey =
     snapshot?.activeDateKey ||
@@ -316,45 +364,77 @@ export async function POST(req: NextRequest) {
       ? body.todayDateKey
       : undefined);
 
-  const cleanMistakes = snapshot
-    ? snapshot.mistakes.entries ?? []
-    : Array.isArray(body.mistakes)
-      ? sanitizeMistakesList(body.mistakes as Partial<MistakeEntry>[])
-      : [];
+  const cleanMistakes = skipHeavyPromptContext
+    ? []
+    : snapshot
+      ? snapshot.mistakes.entries ?? []
+      : Array.isArray(body.mistakes)
+        ? sanitizeMistakesList(body.mistakes as Partial<MistakeEntry>[])
+        : [];
 
   const activeSummary =
     body.activeSummary && typeof body.activeSummary === 'object'
       ? (body.activeSummary as Partial<MistakeCoachSummary>)
       : snapshot?.mistakeCoach?.summaries?.[0] ?? null;
 
-  const baseContext = buildMistakeCoachChatContext({
-    mistakes: cleanMistakes,
-    activeSummary,
-    todayDateKey,
-    language,
-  });
+  const baseContext = skipHeavyPromptContext
+    ? ''
+    : buildMistakeCoachChatContext({
+        mistakes: cleanMistakes,
+        activeSummary,
+        todayDateKey,
+        language,
+      });
 
-  const crossAppDigest = snapshot
-    ? formatCrossAppSignalsDigest(computeCrossAppSignals(snapshot))
-    : '';
+  const crossAppDigest =
+    !skipHeavyPromptContext && snapshot
+      ? formatCrossAppSignalsDigest(computeCrossAppSignals(snapshot))
+      : '';
 
   const cleanMemory = sanitizeCoachMemory(body.memory);
-  const memoryDigest = formatCoachMemoryForPrompt(cleanMemory, todayDateKey);
+  const memoryDigest = skipHeavyPromptContext
+    ? ''
+    : formatCoachMemoryForPrompt(cleanMemory, todayDateKey);
 
   const rawClock = sanitizeClientClockContext(body.clientClock);
   const resolvedClock =
     rawClock && !rawClock.targetBedtime && cleanMemory.targetBedtime
       ? sanitizeClientClockContext({ ...rawClock, targetBedtime: cleanMemory.targetBedtime })
       : rawClock;
-  const clockDigest = formatClockContextForPrompt(resolvedClock);
+  const clockDigest = skipHeavyPromptContext ? '' : formatClockContextForPrompt(resolvedClock);
+  const pastThreads = skipHeavyPromptContext ? [] : sanitizeIncomingPastThreads(body.pastThreads);
   const toolRuntimeContext = {
     memory: cleanMemory,
     clientClock: resolvedClock,
+    pastThreads,
   };
 
-  const progressDigest = snapshot
-    ? formatRecentAndAllTimeProgress(snapshot, todayDateKey)
-    : '';
+  const progressDigest =
+    !skipHeavyPromptContext && snapshot
+      ? formatRecentAndAllTimeProgress(snapshot, todayDateKey)
+      : '';
+
+  const localHour = resolvedClock?.time24
+    ? Number.parseInt(resolvedClock.time24.slice(0, 2), 10)
+    : null;
+  const autoSkillPick =
+    workspace === 'chat' && !hasManualSkills
+      ? pickAutoSkillsForMessage({
+          message: messages[messages.length - 1].text,
+          localHour: Number.isFinite(localHour) ? localHour : null,
+          hoursUntilBedtime: resolvedClock?.hoursUntilBedtime ?? null,
+          hasUpcomingExam: cleanMemory.examDates.length > 0,
+        })
+      : null;
+  const activeSkills: MistakeCoachSkillId[] | undefined =
+    workspace === 'problem-solver'
+      ? sanitizeMistakeCoachSkills(
+          hasManualSkills ? body.activeSkills : DEFAULT_PROBLEM_SOLVER_SKILLS
+        )
+      : hasManualSkills
+        ? sanitizeMistakeCoachSkills(body.activeSkills, mode)
+        : autoSkillPick?.skills;
+  const autoSelectedSkills = autoSkillPick?.skills ?? [];
 
   const systemInstruction =
     workspace === 'problem-solver'
@@ -687,7 +767,7 @@ export async function POST(req: NextRequest) {
             label: t.label.slice(0, 140),
             ...(typeof t.detail === 'string' ? { detail: t.detail.slice(0, 200) } : {}),
           });
-          if (out.length >= 16) break;
+          if (out.length >= 24) break;
         }
         return out;
       };
@@ -708,7 +788,8 @@ export async function POST(req: NextRequest) {
         finalModel: string,
         finalTools: CoachToolTrace[]
       ) => {
-        const { cleanText, actions } = extractCoachActionProposals(replyRaw);
+        const { cleanText: textWithoutActions, actions } = extractCoachActionProposals(replyRaw);
+        const { cleanText, clarifyingCheck } = extractClarifyingChoices(textWithoutActions);
         if (actions.length > 0) {
           ctx.emitStep({
             id: 'extract_actions',
@@ -719,10 +800,22 @@ export async function POST(req: NextRequest) {
             durationMs: 1,
           });
         }
+        if (clarifyingCheck) {
+          ctx.emitStep({
+            id: 'extract_choices',
+            kind: 'validate',
+            label: `Added quick clarifying check (${clarifyingCheck.options.length} choices)`,
+            status: 'done',
+            startedAtMs: Date.now(),
+            durationMs: 1,
+          });
+        }
         ctx.succeed({
           ...(splitStep ? { nextAction: 'done' as const } : {}),
           reply: cleanText,
           actions,
+          ...(clarifyingCheck ? { clarifyingCheck } : {}),
+          ...(autoSelectedSkills.length > 0 ? { autoSkills: autoSelectedSkills } : {}),
           language,
           depth,
           workspace,
@@ -741,11 +834,16 @@ export async function POST(req: NextRequest) {
         modelLabel: string
       ) => {
         const extracted = extractCoachActionProposals(rawDraft);
+        const choicesExtracted = extractClarifyingChoices(extracted.cleanText);
         return {
           nextAction: 'critic' as const,
           draftReply: rawDraft,
-          draftCleanReply: extracted.cleanText,
+          draftCleanReply: choicesExtracted.cleanText,
           draftActions: extracted.actions,
+          ...(choicesExtracted.clarifyingCheck
+            ? { clarifyingCheck: choicesExtracted.clarifyingCheck }
+            : {}),
+          ...(autoSelectedSkills.length > 0 ? { autoSkills: autoSelectedSkills } : {}),
           evidenceLedger: evidence,
           toolsUsed: finalTools,
           activeThinkingLevel,
@@ -754,9 +852,29 @@ export async function POST(req: NextRequest) {
         };
       };
 
+      if (hopIndex === 0 && phase === 'step' && autoSelectedSkills.length > 0) {
+        const labelList = autoSelectedSkills
+          .map((id) => MISTAKE_COACH_SKILLS.find((s) => s.id === id)?.label ?? id)
+          .join(', ');
+        ctx.emitStep({
+          id: 'auto_skills_selected',
+          kind: 'validate',
+          label: `Auto-selected skills: ${labelList}`,
+          detail: autoSkillPick
+            ? autoSelectedSkills
+                .map((id) => autoSkillPick.reasons[id])
+                .filter(Boolean)
+                .join(' · ')
+            : undefined,
+          status: 'done',
+          startedAtMs: Date.now(),
+          durationMs: 1,
+        });
+      }
+
       const incomingToolsUsed = sanitizeIncomingToolsUsed(body.toolsUsed);
       const incomingSeenKeys = sanitizeIncomingStringList(body.seenTraceKeys, 48, 280);
-      const incomingEvidence = sanitizeIncomingStringList(body.evidenceLedger, 16, 4800);
+      const incomingEvidence = sanitizeIncomingStringList(body.evidenceLedger, 20, 4800);
       const incomingModelLabel =
         typeof body.lastModelLabel === 'string' ? body.lastModelLabel.slice(0, 80) : '';
 
@@ -949,14 +1067,21 @@ export async function POST(req: NextRequest) {
           });
 
           const traceKey = `${trace.name}|${trace.detail ?? ''}`;
-          if (!seenTraceKeys.has(traceKey) && toolsUsed.length < 16) {
+          if (!seenTraceKeys.has(traceKey) && toolsUsed.length < 24) {
             seenTraceKeys.add(traceKey);
             toolsUsed.push(trace);
           }
 
           const serialized = serializeToolResultSafely(output, splitStep ? 30000 : 40000);
-          if (tier.enableCriticPass && evidenceLedger.length < 16) {
-            evidenceLedger.push(`[${call.name} ${trace.detail ? `(${trace.detail})` : ''}]\n${serialized.slice(0, 4500)}`);
+          if (tier.enableCriticPass) {
+            const entry = `[${call.name} ${trace.detail ? `(${trace.detail})` : ''}]\n${serialized.slice(0, 4500)}`;
+            if (evidenceLedger.length < 20) {
+              evidenceLedger.push(entry);
+            } else {
+              // Preserve earliest anchor + newest tool evidence when >20 calls occur across Ultra hops.
+              evidenceLedger.splice(4, 1);
+              evidenceLedger.push(entry);
+            }
           }
 
           resultSteps.push({
@@ -1069,6 +1194,13 @@ export async function POST(req: NextRequest) {
         ctx.fail(
           503,
           'Mistake Coach Chat needs GEMINI_API_KEY in your Vercel Environment Variables (or hosting secrets).'
+        );
+        return;
+      }
+      if (poolErr.allQuotaExhausted && poolErr.timedOut) {
+        ctx.fail(
+          status === 429 ? 429 : 504,
+          'Some Gemini keys hit their limit while remaining slots timed out. Check the steps above, wait a moment, or retry in Fast mode.'
         );
         return;
       }

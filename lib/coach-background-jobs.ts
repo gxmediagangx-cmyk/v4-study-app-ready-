@@ -1,5 +1,6 @@
 import {
   COACH_AGENT_CLIENT_TIMEOUT_MS,
+  compactConversationStepsForBudget,
   consumeCoachResponse,
   mergeAgentSteps,
   type CoachAgentStep,
@@ -13,7 +14,8 @@ import {
   type MistakeCoachSummary,
 } from './daily-tracker.ts';
 import type { CoachReasoningDepth } from './coach-intelligence.ts';
-import type { CoachActionProposal } from './coach-memory.ts';
+import type { CoachActionProposal, CoachClarifyingCheck } from './coach-memory.ts';
+import type { MistakeCoachSkillId } from './mistake-coach-skills.ts';
 
 export type CoachJobKey = 'plan' | 'chat' | 'problem-solver';
 export type CoachJobStatus = 'idle' | 'running' | 'done' | 'error' | 'canceled';
@@ -21,7 +23,7 @@ export type CoachJobStatus = 'idle' | 'running' | 'done' | 'error' | 'canceled';
 export const COACH_JOB_STORAGE_PREFIX = 'ruvo_coach_bg_job_';
 export const COACH_JOB_MAX_AGE_MS = 30 * 60 * 1000; // 30 minutes
 export const COACH_JOB_MAX_AUTO_RESUMES = 3;
-export const COACH_CHAT_MAX_SPLIT_REQUESTS = 18;
+export const COACH_CHAT_MAX_SPLIT_REQUESTS = 20;
 export const COACH_PLAN_MAX_SPLIT_REQUESTS = 2;
 
 export const COACH_THREAD_STORAGE_KEYS: Record<'chat' | 'problem-solver', string> = {
@@ -39,6 +41,7 @@ export interface PlanJobCheckpoint {
 
 export interface ChatJobCheckpoint {
   kind: 'chat';
+  threadId?: string;
   threadStorageKey: string;
   originalUserText: string;
   userMsg: MistakeCoachChatMessage;
@@ -55,6 +58,8 @@ export interface ChatJobCheckpoint {
   draftReply: string;
   draftCleanReply: string;
   draftActions: CoachActionProposal[];
+  draftClarifyingCheck?: CoachClarifyingCheck;
+  draftAutoSkills?: MistakeCoachSkillId[];
   lastModelLabel: string;
 }
 
@@ -63,6 +68,7 @@ export type CoachJobCheckpoint = PlanJobCheckpoint | ChatJobCheckpoint;
 export interface CoachJobState {
   key: CoachJobKey;
   jobId: string;
+  threadId?: string;
   label: string;
   status: CoachJobStatus;
   startedAtMs: number;
@@ -189,6 +195,130 @@ function notifyListeners() {
   });
 }
 
+function slimBaseBodyForStorage(baseBody: Record<string, unknown>): Record<string, unknown> {
+  const nextBody: Record<string, unknown> = { ...baseBody };
+  if ('snapshot' in nextBody && 'mistakes' in nextBody) {
+    delete nextBody.mistakes;
+  }
+  delete nextBody.pastThreads;
+  const snap = nextBody.snapshot;
+  if (snap && typeof snap === 'object' && !Array.isArray(snap)) {
+    const snapObj = { ...(snap as Record<string, unknown>) };
+    const hist = snapObj.history;
+    if (hist && typeof hist === 'object' && !Array.isArray(hist)) {
+      const histObj = hist as Record<string, unknown>;
+      const recs = Array.isArray(histObj.records) ? histObj.records : [];
+      snapObj.history = {
+        ...histObj,
+        records: recs.slice(0, 14).map((r) => {
+          if (!r || typeof r !== 'object' || Array.isArray(r)) return r;
+          const rec = r as Record<string, unknown>;
+          return { ...rec, studyTasks: [] };
+        }),
+      };
+    }
+    const mc = snapObj.mistakeCoach;
+    if (mc && typeof mc === 'object' && !Array.isArray(mc)) {
+      const mcObj = mc as Record<string, unknown>;
+      snapObj.mistakeCoach = {
+        ...mcObj,
+        summaries: Array.isArray(mcObj.summaries) ? mcObj.summaries.slice(0, 2) : [],
+        chatMessages: [],
+      };
+    }
+    nextBody.snapshot = snapObj;
+  }
+  return nextBody;
+}
+
+/**
+ * Produces a slimmed-down copy of a running job checkpoint so refresh auto-resume
+ * can survive tighter browser storage quotas without discarding the checkpoint.
+ */
+export function buildSlimStorageCheckpoint(checkpoint: CoachJobCheckpoint): CoachJobCheckpoint {
+  if (checkpoint.kind === 'plan') {
+    return {
+      ...checkpoint,
+      baseBody: slimBaseBodyForStorage(checkpoint.baseBody),
+    };
+  }
+  return {
+    ...checkpoint,
+    baseBody: slimBaseBodyForStorage(checkpoint.baseBody),
+    ...(Array.isArray(checkpoint.conversationSteps)
+      ? {
+          conversationSteps: compactConversationStepsForBudget(
+            checkpoint.conversationSteps,
+            180_000
+          ),
+        }
+      : {}),
+    evidenceLedger: checkpoint.evidenceLedger.slice(-10).map((e) => e.slice(0, 2000)),
+  };
+}
+
+/**
+ * Resolves the next split-step phase, guaranteeing that hitting the request budget
+ * mid-tool-loop wraps up using gathered steps rather than discarding progress.
+ */
+export function resolveNextSplitPhaseForBudget(
+  phase: 'step' | 'wrap' | 'critic',
+  reqCount: number,
+  maxRequests: number,
+  hasConversationSteps: boolean
+): 'step' | 'wrap' | 'critic' {
+  if (phase === 'step' && reqCount >= maxRequests && hasConversationSteps) {
+    return 'wrap';
+  }
+  return phase;
+}
+
+/**
+ * Builds the JSON request body for a single split-step Chat/Solver HTTP request,
+ * omitting heavy duplicate fields (like `snapshot` during `wrap`) to stay well
+ * below Vercel's 4.5 MB limit.
+ */
+export function buildSplitChatRequestBody(params: {
+  baseBody: Record<string, unknown>;
+  phase: 'step' | 'wrap' | 'critic';
+  hopIndex: number;
+  activeThinkingLevel?: 'medium' | 'high' | 'xhigh';
+  lastModelLabel?: string;
+  toolsUsed: MistakeCoachChatToolTrace[];
+  seenTraceKeys: string[];
+  evidenceLedger: string[];
+  conversationSteps?: Array<Record<string, unknown>>;
+  draftReply?: string;
+}): Record<string, unknown> {
+  const cleanBase: Record<string, unknown> = { ...params.baseBody };
+  const hadSnapshot = Boolean(cleanBase.snapshot);
+  if (hadSnapshot && 'mistakes' in cleanBase) {
+    delete cleanBase.mistakes;
+  }
+  if (params.phase === 'wrap') {
+    delete cleanBase.snapshot;
+    delete cleanBase.mistakes;
+    delete cleanBase.pastThreads;
+  }
+  return {
+    ...cleanBase,
+    phase: params.phase,
+    hopIndex: params.hopIndex,
+    ...(params.phase === 'wrap' && hadSnapshot ? { hasToolsContext: true } : {}),
+    ...(params.activeThinkingLevel ? { activeThinkingLevel: params.activeThinkingLevel } : {}),
+    ...(params.lastModelLabel ? { lastModelLabel: params.lastModelLabel } : {}),
+    ...(params.toolsUsed.length > 0 ? { toolsUsed: params.toolsUsed } : {}),
+    ...(params.seenTraceKeys.length > 0 ? { seenTraceKeys: params.seenTraceKeys } : {}),
+    ...(params.evidenceLedger.length > 0 ? { evidenceLedger: params.evidenceLedger } : {}),
+    ...(params.phase !== 'step' || params.hopIndex > 0
+      ? {
+          ...(params.conversationSteps ? { conversationSteps: params.conversationSteps } : {}),
+          ...(params.phase === 'critic' && params.draftReply ? { draftReply: params.draftReply } : {}),
+        }
+      : {}),
+  };
+}
+
 function persistJob(key: CoachJobKey, storage: StorageLike | null = getBrowserStorage()) {
   if (!storage) return;
   const state = jobStates[key];
@@ -208,7 +338,23 @@ function persistJob(key: CoachJobKey, storage: StorageLike | null = getBrowserSt
       state.payloadTruncated = false;
     }
   } catch {
-    // Quota hit — save compact metadata + steps WITHOUT large checkpoint payload so we can report honestly on refresh.
+    // First try saving a slimmed checkpoint so refresh auto-resume still works.
+    if (state.status === 'running' && state.checkpoint) {
+      try {
+        const slimState: CoachJobState = {
+          ...state,
+          payloadTruncated: false,
+          checkpoint: buildSlimStorageCheckpoint(state.checkpoint),
+        };
+        storage.setItem(sKey, JSON.stringify(slimState));
+        jobStates[key] = slimState;
+        return;
+      } catch {
+        // Fall through to metadata-only fallback below.
+      }
+    }
+
+    // Quota still hit — save compact metadata + steps WITHOUT large checkpoint payload so we can report honestly on refresh.
     try {
       const compact: CoachJobState = {
         ...state,
@@ -559,6 +705,8 @@ type ChatApiResponse = {
   draftActions?: CoachActionProposal[];
   reply?: string;
   actions?: CoachActionProposal[];
+  clarifyingCheck?: CoachClarifyingCheck;
+  autoSkills?: MistakeCoachSkillId[];
   error?: string;
   depth?: CoachReasoningDepth;
   modelUsed?: string;
@@ -857,6 +1005,8 @@ async function runChatJobLoop(
     let draftReply = cp.draftReply;
     let draftCleanReply = cp.draftCleanReply;
     let draftActions = cp.draftActions.slice();
+    let draftClarifyingCheck = cp.draftClarifyingCheck;
+    let draftAutoSkills = cp.draftAutoSkills ? cp.draftAutoSkills.slice() : undefined;
     let lastModelLabel = cp.lastModelLabel;
     let accumulatedSteps = initialJob.steps.slice();
     let reqCount = initialJob.requestCount;
@@ -866,6 +1016,12 @@ async function runChatJobLoop(
     while (reqCount < COACH_CHAT_MAX_SPLIT_REQUESTS) {
       if (isStale()) return;
       reqCount += 1;
+      phase = resolveNextSplitPhaseForBudget(
+        phase,
+        reqCount,
+        COACH_CHAT_MAX_SPLIT_REQUESTS,
+        Boolean(conversationSteps && conversationSteps.length > 0)
+      );
 
       const saveCheckpoint = () => {
         updateJob(key, {
@@ -885,6 +1041,8 @@ async function runChatJobLoop(
             draftReply,
             draftCleanReply,
             draftActions,
+            ...(draftClarifyingCheck ? { draftClarifyingCheck } : {}),
+            ...(draftAutoSkills && draftAutoSkills.length > 0 ? { draftAutoSkills } : {}),
             lastModelLabel,
           },
         });
@@ -892,22 +1050,18 @@ async function runChatJobLoop(
 
       saveCheckpoint();
       const signal = makeStepAbortSignal(key);
-      const requestBody: Record<string, unknown> = {
-        ...cp.baseBody,
+      const requestBody = buildSplitChatRequestBody({
+        baseBody: cp.baseBody,
         phase,
         hopIndex,
-        ...(activeThinkingLevel ? { activeThinkingLevel } : {}),
-        ...(lastModelLabel ? { lastModelLabel } : {}),
-        ...(toolsUsed.length > 0 ? { toolsUsed } : {}),
-        ...(seenTraceKeys.length > 0 ? { seenTraceKeys } : {}),
-        ...(evidenceLedger.length > 0 ? { evidenceLedger } : {}),
-        ...(phase !== 'step' || hopIndex > 0
-          ? {
-              ...(conversationSteps ? { conversationSteps } : {}),
-              ...(phase === 'critic' ? { draftReply } : {}),
-            }
-          : {}),
-      };
+        activeThinkingLevel,
+        lastModelLabel,
+        toolsUsed,
+        seenTraceKeys,
+        evidenceLedger,
+        conversationSteps,
+        draftReply,
+      });
 
       let outcome;
       try {
@@ -956,6 +1110,8 @@ async function runChatJobLoop(
             nextAction: 'done',
             reply: draftCleanReply || draftReply,
             actions: draftActions,
+            ...(draftClarifyingCheck ? { clarifyingCheck: draftClarifyingCheck } : {}),
+            ...(draftAutoSkills && draftAutoSkills.length > 0 ? { autoSkills: draftAutoSkills } : {}),
             depth: cp.depth,
             modelUsed: lastModelLabel,
             toolsUsed,
@@ -996,6 +1152,8 @@ async function runChatJobLoop(
             nextAction: 'done',
             reply: draftCleanReply || draftReply,
             actions: draftActions,
+            ...(draftClarifyingCheck ? { clarifyingCheck: draftClarifyingCheck } : {}),
+            ...(draftAutoSkills && draftAutoSkills.length > 0 ? { autoSkills: draftAutoSkills } : {}),
             depth: cp.depth,
             modelUsed: lastModelLabel,
             toolsUsed,
@@ -1053,6 +1211,11 @@ async function runChatJobLoop(
             ? data.draftCleanReply
             : data.draftReply;
         draftActions = Array.isArray(data.draftActions) ? data.draftActions : [];
+        draftClarifyingCheck = data.clarifyingCheck;
+        draftAutoSkills =
+          Array.isArray(data.autoSkills) && data.autoSkills.length > 0
+            ? data.autoSkills.slice()
+            : undefined;
         conversationSteps = undefined;
         saveCheckpoint();
         continue;
@@ -1094,6 +1257,10 @@ async function runChatJobLoop(
       toolsUsed: Array.isArray(finalPayload.toolsUsed) ? finalPayload.toolsUsed : toolsUsed,
       ...(Array.isArray(finalPayload.actions) && finalPayload.actions.length > 0
         ? { actions: finalPayload.actions }
+        : {}),
+      ...(finalPayload.clarifyingCheck ? { clarifyingCheck: finalPayload.clarifyingCheck } : {}),
+      ...(Array.isArray(finalPayload.autoSkills) && finalPayload.autoSkills.length > 0
+        ? { autoSkills: finalPayload.autoSkills }
         : {}),
       agentSteps:
         accumulatedSteps.length > 0
@@ -1202,6 +1369,7 @@ export function startCoachPlanJob(
 export function startCoachChatJob(
   key: 'chat' | 'problem-solver',
   params: {
+    threadId?: string;
     baseBody: Record<string, unknown>;
     userMsg: MistakeCoachChatMessage;
     originalUserText: string;
@@ -1222,6 +1390,7 @@ export function startCoachChatJob(
   jobStates[key] = {
     key,
     jobId,
+    ...(params.threadId ? { threadId: params.threadId } : {}),
     label: getJobLabel(key),
     status: 'running',
     startedAtMs: now,
@@ -1235,6 +1404,7 @@ export function startCoachChatJob(
     dismissed: false,
     checkpoint: {
       kind: 'chat',
+      ...(params.threadId ? { threadId: params.threadId } : {}),
       threadStorageKey,
       originalUserText: params.originalUserText,
       userMsg: params.userMsg,

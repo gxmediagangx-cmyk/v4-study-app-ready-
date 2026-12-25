@@ -76,6 +76,12 @@ import {
   sanitizeCoachMemory,
   type CoachMemory,
 } from './coach-memory';
+import {
+  COACH_THREAD_LIMITS,
+  compactCoachChatThreadForCloud,
+  sanitizeCoachChatThread,
+  type MistakeCoachChatThread,
+} from './coach-chat-history';
 
 const RECORDS_QUERY_LIMIT = 500;
 
@@ -2285,6 +2291,118 @@ export async function deleteMistakeCoachSummaryFromCloud(
   const path = `users/${uid}/mistakeCoachSummaries/${safeId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'mistakeCoachSummaries', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToMistakeCoachThreads(
+  uid: string,
+  onData: (threads: MistakeCoachChatThread[], fromCache: boolean) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}/mistakeCoachThreads`;
+  const q = query(
+    collection(db, 'users', uid, 'mistakeCoachThreads'),
+    where('ownerId', '==', uid),
+    limit(COACH_THREAD_LIMITS.MAX_THREADS)
+  );
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: MistakeCoachChatThread[] = [];
+      for (const d of snapshot.docs) {
+        const raw = d.data();
+        const tsCreated = raw.createdAt as Timestamp | undefined;
+        const tsUpdated = raw.updatedAt as Timestamp | undefined;
+        const fallbackMs = computeStableTimestampFallback(d.id) || Date.now();
+        const createdAtMs =
+          typeof raw.createdAtMs === 'number' && Number.isFinite(raw.createdAtMs)
+            ? raw.createdAtMs
+            : tsCreated && typeof tsCreated.toMillis === 'function'
+              ? tsCreated.toMillis()
+              : fallbackMs;
+        const updatedAtMs =
+          typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
+            ? raw.updatedAtMs
+            : tsUpdated && typeof tsUpdated.toMillis === 'function'
+              ? tsUpdated.toMillis()
+              : createdAtMs;
+
+        const parsed = sanitizeCoachChatThread(
+          {
+            id: d.id,
+            workspace: raw.workspace,
+            title: raw.title,
+            messages: raw.messages,
+            messageCount: raw.messageCount,
+            createdAtMs,
+            updatedAtMs,
+          },
+          d.id,
+          createdAtMs
+        );
+        if (parsed) {
+          list.push(parsed);
+        }
+      }
+      list.sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.id.localeCompare(b.id));
+      onData(list, snapshot.metadata.fromCache);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveMistakeCoachThreadToCloud(
+  uid: string,
+  thread: MistakeCoachChatThread,
+  existsInCloud: boolean
+): Promise<void> {
+  const clean = sanitizeCoachChatThread(thread, thread.id, thread.createdAtMs);
+  if (!clean) return;
+  const compacted = compactCoachChatThreadForCloud(clean);
+  const safeId = sanitizeMistakeCoachId(compacted.id, `mct_${Date.now()}`);
+  const path = `users/${uid}/mistakeCoachThreads/${safeId}`;
+  const ref = doc(db, 'users', uid, 'mistakeCoachThreads', safeId);
+
+  const payload: Record<string, unknown> = {
+    workspace: compacted.workspace,
+    title: compacted.title,
+    messages: compacted.messages,
+    messageCount: compacted.messages.length,
+    updatedAtMs: compacted.updatedAtMs,
+  };
+
+  try {
+    await writeOwnedDocument(
+      ref,
+      uid,
+      { ...payload, createdAtMs: compacted.createdAtMs },
+      payload,
+      existsInCloud
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteMistakeCoachThreadFromCloud(
+  uid: string,
+  threadId: string
+): Promise<void> {
+  const safeId = threadId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  if (!safeId) return;
+  const path = `users/${uid}/mistakeCoachThreads/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'mistakeCoachThreads', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

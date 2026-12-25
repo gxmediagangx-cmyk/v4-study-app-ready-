@@ -401,13 +401,17 @@ test('computeCrossAppSignals handles completely empty workspace safely with zero
   assert.equal(Number.isNaN(signals.overview.avgScore), false);
 });
 
-test('all 16 read-only coach tools execute accurately including Arabic search, day notes, schedule overrides, and >80-item lookup', () => {
+test('all 20 read-only coach tools execute accurately including Arabic search, day notes, schedule overrides, and >80-item lookup', () => {
   const snapshot = makeRichSnapshot();
-  assert.equal(COACH_READ_TOOLS.length, 16);
+  assert.equal(COACH_READ_TOOLS.length, 20);
   assert.equal(isValidCoachReadToolName('search_mistakes'), true);
   assert.equal(isValidCoachReadToolName('search_day_notes'), true);
   assert.equal(isValidCoachReadToolName('analyze_mistake_clusters'), true);
   assert.equal(isValidCoachReadToolName('get_weekly_report_card'), true);
+  assert.equal(isValidCoachReadToolName('get_personal_routines_and_todos'), true);
+  assert.equal(isValidCoachReadToolName('get_exam_readiness_pace'), true);
+  assert.equal(isValidCoachReadToolName('audit_past_advice'), true);
+  assert.equal(isValidCoachReadToolName('search_past_coach_chats'), true);
   assert.equal(isValidCoachReadToolName('delete_everything'), false);
 
   // Arabic search works
@@ -678,5 +682,455 @@ test('all 7 new analytical coach tools return grounded diagnostic metrics', () =
   assert.ok(typeof (card.last7Days as { avgScore: number }).avgScore === 'number');
   assert.ok(typeof (card.deltaLast7VsPrior7 as { avgScore: number }).avgScore === 'number');
 });
+
+test('find_blind_spots_and_contradictions scopes repeat-after-note checks by subject', () => {
+  const activeState = createInitialDailyState(new Date('2026-12-22T12:00:00'));
+  activeState.dateKey = '2026-12-22';
+  const baseMistakes: MistakeEntry[] = [
+    {
+      id: 'm1',
+      dateKey: '2026-12-10',
+      category: 'studying',
+      subject: 'Physics',
+      mistake: 'Skipped derivations',
+      lesson: 'Derive formulas first',
+      avoidRepeat: 'Write steps before plugging numbers',
+      resolved: false,
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+    {
+      id: 'm2',
+      dateKey: '2026-12-15',
+      category: 'studying',
+      subject: 'Arabic',
+      mistake: 'Rushed grammar parsing',
+      lesson: 'Read full sentence',
+      avoidRepeat: 'Underline verb subject first',
+      resolved: false,
+      createdAtMs: 2000,
+      updatedAtMs: 2000,
+    },
+  ];
+
+  const distinctSubjectsSnap = buildRuvoCodexSnapshot({
+    dailyState: activeState,
+    records: [],
+    templates: [],
+    scheduleEvents: [],
+    mistakes: baseMistakes,
+    otherStuff: [],
+  });
+  const distinctRes = executeCoachReadTool(
+    distinctSubjectsSnap,
+    'find_blind_spots_and_contradictions',
+    {}
+  );
+  const distinctFindings = distinctRes.findings as Array<{ type: string }>;
+  assert.equal(
+    distinctFindings.some((f) => f.type === 'repeat_after_written_warning'),
+    false
+  );
+
+  // Repeating in the same subject (Physics -> Physics) MUST still trigger!
+  const sameSubjectSnap = buildRuvoCodexSnapshot({
+    dailyState: activeState,
+    records: [],
+    templates: [],
+    scheduleEvents: [],
+    mistakes: [
+      ...baseMistakes,
+      {
+        id: 'm3',
+        dateKey: '2026-12-18',
+        category: 'studying',
+        subject: 'Physics',
+        mistake: 'Plugged numbers without deriving again',
+        lesson: 'Still skipping derivation',
+        avoidRepeat: '',
+        resolved: false,
+        createdAtMs: 3000,
+        updatedAtMs: 3000,
+      },
+    ],
+    otherStuff: [],
+  });
+  const sameRes = executeCoachReadTool(
+    sameSubjectSnap,
+    'find_blind_spots_and_contradictions',
+    {}
+  );
+  const sameFindings = sameRes.findings as Array<{ type: string; evidence?: string }>;
+  const repeatFinding = sameFindings.find((f) => f.type === 'repeat_after_written_warning');
+  assert.ok(repeatFinding);
+  assert.match(repeatFinding.evidence ?? '', /Physics/);
+});
+
+test('get_personal_routines_and_todos separates routines from one-off to-dos and honors openOnly', () => {
+  const activeState = createInitialDailyState(new Date('2026-12-22T12:00:00'));
+  const snapshot = buildRuvoCodexSnapshot({
+    dailyState: activeState,
+    records: [],
+    templates: [],
+    scheduleEvents: [],
+    mistakes: [],
+    otherStuff: [
+      {
+        id: 'os1',
+        title: 'Morning stretch',
+        completed: false,
+        priority: 'high',
+        dateKey: '2026-12-22',
+        isRoutine: true,
+        startTime: '07:30',
+        endTime: '07:45',
+        createdAtMs: 1000,
+        updatedAtMs: 1000,
+      },
+      {
+        id: 'os2',
+        title: 'Vitamin D',
+        completed: true,
+        priority: 'medium',
+        dateKey: '2026-12-22',
+        isRoutine: true,
+        createdAtMs: 1000,
+        updatedAtMs: 1000,
+      },
+      {
+        id: 'os3',
+        title: 'Renew library card',
+        completed: false,
+        priority: 'low',
+        dateKey: '2026-12-22',
+        isRoutine: false,
+        createdAtMs: 1000,
+        updatedAtMs: 1000,
+      },
+    ],
+    missionHistory: [{ dateKey: '2026-12-21', done: 3, total: 4, pct: 75 }],
+  });
+
+  const allRes = executeCoachReadTool(snapshot, 'get_personal_routines_and_todos', {});
+  assert.equal(allRes.totalItems, 3);
+  assert.equal(allRes.openRoutinesCount, 1);
+  assert.equal(allRes.openTodosCount, 1);
+  assert.equal(allRes.highPriorityOpenCount, 1);
+  assert.equal((allRes.routines as unknown[]).length, 2);
+  assert.equal((allRes.oneOffTodos as unknown[]).length, 1);
+  assert.equal((allRes.timedOpenItems as unknown[]).length, 1);
+  assert.deepEqual(allRes.recentRoutineHistory, [
+    { dateKey: '2026-12-21', done: 3, total: 4, pct: 75 },
+  ]);
+
+  const openRes = executeCoachReadTool(snapshot, 'get_personal_routines_and_todos', {
+    openOnly: true,
+  });
+  assert.equal((openRes.routines as unknown[]).length, 1);
+  assert.equal((openRes.oneOffTodos as unknown[]).length, 1);
+});
+
+test('get_exam_readiness_pace calculates backlog pace and handles missing exams cleanly', () => {
+  const snapshot = makeRichSnapshot();
+
+  const noExams = executeCoachReadTool(snapshot, 'get_exam_readiness_pace', {}, {
+    memory: {
+      rulesThatWorked: [],
+      activePromises: [],
+      examDates: [],
+      toughSubjects: [],
+      notes: '',
+      updatedAtMs: 1000,
+    },
+  });
+  assert.equal(noExams.upcomingExamsCount, 0);
+  assert.deepEqual(noExams.exams, []);
+
+  const withExams = executeCoachReadTool(
+    snapshot,
+    'get_exam_readiness_pace',
+    {},
+    {
+      memory: {
+        rulesThatWorked: [],
+        activePromises: [],
+        toughSubjects: [],
+        notes: '',
+        updatedAtMs: 1000,
+        examDates: [
+          {
+            id: 'ex1',
+            title: 'Physics Midterm',
+            subject: 'Physics',
+            dateKey: '2026-12-24',
+          },
+          {
+            id: 'ex2',
+            title: 'Old Quiz',
+            subject: 'Math',
+            dateKey: '2026-12-10',
+          },
+        ],
+      },
+    }
+  );
+  assert.equal(withExams.upcomingExamsCount, 1);
+  const rows = withExams.exams as Array<{
+    subject: string;
+    daysLeft: number;
+    openBacklogJobs: number;
+    examBoundJobs: number;
+    readinessStatus: string;
+  }>;
+  assert.equal(rows[0].subject, 'Physics');
+  assert.equal(rows[0].daysLeft, 2);
+  assert.equal(rows[0].openBacklogJobs, 1);
+  assert.equal(rows[0].examBoundJobs, 1);
+  assert.ok(['tight', 'critical'].includes(rows[0].readinessStatus));
+
+  const filteredMiss = executeCoachReadTool(
+    snapshot,
+    'get_exam_readiness_pace',
+    { subject: 'Biology' },
+    {
+      memory: {
+        rulesThatWorked: [],
+        activePromises: [],
+        toughSubjects: [],
+        notes: '',
+        updatedAtMs: 1000,
+        examDates: [
+          {
+            id: 'ex1',
+            title: 'Physics Midterm',
+            subject: 'Physics',
+            dateKey: '2026-12-24',
+          },
+        ],
+      },
+    }
+  );
+  assert.equal(filteredMiss.upcomingExamsCount, 0);
+});
+
+test('audit_past_advice distinguishes held vs repeated avoid-repeat notes and scores promises', () => {
+  const activeState = createInitialDailyState(new Date('2026-12-22T12:00:00'));
+  const snapshot = buildRuvoCodexSnapshot({
+    dailyState: activeState,
+    records: [],
+    templates: [],
+    scheduleEvents: [],
+    mistakes: [
+      {
+        id: 'm1',
+        dateKey: '2026-12-10',
+        category: 'studying',
+        subject: 'Physics',
+        mistake: 'Skipped derivation',
+        lesson: 'Derive first',
+        avoidRepeat: 'Write formula first',
+        resolved: false,
+        createdAtMs: 1000,
+        updatedAtMs: 1000,
+      },
+      {
+        id: 'm2',
+        dateKey: '2026-12-15',
+        category: 'studying',
+        subject: 'Physics',
+        mistake: 'Skipped derivation again',
+        lesson: 'Use checklist',
+        avoidRepeat: '',
+        resolved: false,
+        createdAtMs: 2000,
+        updatedAtMs: 2000,
+      },
+      {
+        id: 'm3',
+        dateKey: '2026-12-12',
+        category: 'focus',
+        subject: 'Arabic',
+        mistake: 'Checked phone',
+        lesson: 'Keep phone away',
+        avoidRepeat: 'Put phone in drawer',
+        resolved: true,
+        createdAtMs: 1500,
+        updatedAtMs: 1500,
+      },
+    ],
+    otherStuff: [],
+  });
+
+  const audit = executeCoachReadTool(
+    snapshot,
+    'audit_past_advice',
+    {},
+    {
+      memory: {
+        toughSubjects: [],
+        notes: '',
+        updatedAtMs: 2000,
+        rulesThatWorked: [
+          {
+            id: 'r1',
+            text: 'No phone before first block',
+            createdAtMs: new Date('2026-12-11T10:00:00Z').getTime(),
+          },
+        ],
+        activePromises: [
+          {
+            id: 'p1',
+            text: 'Finish wave sheet',
+            done: true,
+            createdAtMs: 1000,
+          },
+          {
+            id: 'p2',
+            text: 'Sleep before midnight',
+            targetDateKey: '2026-12-20',
+            done: false,
+            createdAtMs: 2000,
+          },
+        ],
+        examDates: [],
+      },
+    }
+  );
+
+  assert.equal(audit.avoidNotesTotal, 2);
+  assert.equal(audit.avoidNotesThatHeld, 1);
+  assert.equal(audit.avoidNotesThatRepeated, 1);
+  const scorecard = audit.promisesScorecard as {
+    total: number;
+    completed: number;
+    open: number;
+    overdue: number;
+    completionRatePct: number;
+  };
+  assert.equal(scorecard.total, 2);
+  assert.equal(scorecard.completed, 1);
+  assert.equal(scorecard.open, 1);
+  assert.equal(scorecard.overdue, 1);
+  assert.equal(scorecard.completionRatePct, 50);
+  assert.equal(audit.rulesCount, 1);
+});
+
+test('search_past_coach_chats searches English & Arabic threads, filters by workspace, and handles empty list', () => {
+  const activeState = createInitialDailyState(new Date('2026-12-22T12:00:00'));
+  const snapshot = buildRuvoCodexSnapshot({
+    dailyState: activeState,
+    records: [],
+    templates: [],
+    scheduleEvents: [],
+    mistakes: [],
+    otherStuff: [],
+  });
+
+  const emptyRes = executeCoachReadTool(snapshot, 'search_past_coach_chats', {}, { pastThreads: [] });
+  assert.equal(emptyRes.totalThreadsAvailable, 0);
+  assert.equal(emptyRes.totalMatched, 0);
+
+  const pastThreads = [
+    {
+      id: 't1',
+      workspace: 'chat' as const,
+      title: 'خطة الفيزياء المسائية',
+      messageCount: 2,
+      updatedAtMs: 200000,
+      messages: [
+        { role: 'user' as const, text: 'أذاكر قوانين نيوتن إزاي النهارده؟', createdAtMs: 199000 },
+        { role: 'assistant' as const, text: 'Start with 20 minutes of worked examples.', createdAtMs: 200000 },
+      ],
+    },
+    {
+      id: 't2',
+      workspace: 'problem-solver' as const,
+      title: 'Overrunning math blocks',
+      messageCount: 2,
+      updatedAtMs: 300000,
+      messages: [
+        { role: 'user' as const, text: 'My calculus blocks keep slipping past midnight', createdAtMs: 299000 },
+        { role: 'assistant' as const, text: 'Cap each block at 35 minutes with a hard alarm.', createdAtMs: 300000 },
+      ],
+    },
+  ];
+
+  const arMatch = executeCoachReadTool(
+    snapshot,
+    'search_past_coach_chats',
+    { query: 'نيوتن' },
+    { pastThreads }
+  );
+  assert.equal(arMatch.totalMatched, 1);
+  assert.equal((arMatch.threads as Array<{ id: string }>)[0].id, 't1');
+
+  const wsMatch = executeCoachReadTool(
+    snapshot,
+    'search_past_coach_chats',
+    { workspace: 'problem-solver' },
+    { pastThreads }
+  );
+  assert.equal(wsMatch.totalMatched, 1);
+  assert.equal((wsMatch.threads as Array<{ id: string }>)[0].id, 't2');
+});
+
+test('get_schedule_overview exposes event ids and empty backlog tools add external-paper cautions', () => {
+  const activeState = createInitialDailyState(new Date('2026-12-22T12:00:00')); // Tuesday = 2
+  const snapshot = buildRuvoCodexSnapshot({
+    dailyState: activeState,
+    records: [],
+    templates: [],
+    scheduleEvents: [
+      {
+        id: 'ev_phys_1',
+        title: 'Physics Lecture',
+        subject: 'Physics',
+        recurrence: 'weekly',
+        dayOfWeek: 2,
+        dateKey: '',
+        startTime: '17:00',
+        endTime: '18:30',
+        priority: 'high',
+        note: '',
+        updatedAtMs: 1000,
+      },
+    ],
+    mistakes: [],
+    otherStuff: [],
+  });
+
+  const sched = executeCoachReadTool(snapshot, 'get_schedule_overview', {});
+  assert.equal((sched.todayOccurrences as Array<{ id: string }>)[0]?.id, 'ev_phys_1');
+  assert.equal((sched.events as Array<{ id: string }>)[0]?.id, 'ev_phys_1');
+
+  const bq = executeCoachReadTool(snapshot, 'get_backlog_and_questions', {});
+  assert.equal(bq.openBacklogTotal, 0);
+  assert.match(String(bq.externalPaperBacklogNote ?? ''), /external paper/i);
+
+  const forecast = executeCoachReadTool(snapshot, 'get_time_budget_forecast', {});
+  assert.equal(forecast.urgentBacklogCount, 0);
+  assert.match(String(forecast.externalPaperBacklogNote ?? ''), /external paper/i);
+
+  const exam = executeCoachReadTool(
+    snapshot,
+    'get_exam_readiness_pace',
+    {},
+    {
+      memory: {
+        toughSubjects: [],
+        rulesThatWorked: [],
+        activePromises: [],
+        notes: '',
+        updatedAtMs: 1000,
+        examDates: [{ id: 'ex1', title: 'Chemistry Quiz', subject: 'Chemistry', dateKey: '2026-12-26' }],
+      },
+    }
+  );
+  const rows = exam.exams as Array<{ readinessStatus: string; backlogNote?: string }>;
+  assert.equal(rows[0]?.readinessStatus, 'no_in_app_backlog');
+  assert.match(rows[0]?.backlogNote ?? '', /external paper/i);
+});
+
+
 
 

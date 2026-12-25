@@ -5,15 +5,22 @@ import {
   AlertCircle,
   BookMarked,
   Brain,
+  CalendarClock,
   Check,
+  CheckCheck,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   Cpu,
+  History,
   Layers,
   ListPlus,
   Loader2,
   Maximize2,
+  MessageSquare,
+  MessageSquarePlus,
   Mic,
   Minimize2,
   Pencil,
@@ -25,7 +32,6 @@ import {
   Sparkles,
   Square,
   Target,
-  Trash2,
   Volume2,
   X,
   Zap,
@@ -95,6 +101,21 @@ import {
 } from '@/lib/coach-background-jobs';
 import { CoachAgentProgress } from './CoachAgentProgress';
 import { ProblemSolverControls } from './ProblemSolverControls';
+import { BilingualText } from './BilingualText';
+import { ConfirmDeleteButton } from './ConfirmDeleteButton';
+import {
+  buildThreadFromMessages,
+  filterThreadsByWorkspace,
+  formatChatThreadTimestamp,
+  loadLocalActiveChatThreadId,
+  loadLocalCoachChatThreads,
+  makeCoachChatThreadId,
+  removeCoachChatThread,
+  saveLocalActiveChatThreadId,
+  saveLocalCoachChatThreads,
+  upsertCoachChatThread,
+  type MistakeCoachChatThread,
+} from '@/lib/coach-chat-history';
 
 const CHAT_STORAGE_KEY = 'ruvo_mistake_coach_chat_v1';
 const SOLVER_STORAGE_KEY = 'ruvo_mistake_coach_solver_v1';
@@ -131,6 +152,9 @@ export interface MistakeCoachChatProps {
   memory?: CoachMemory;
   onChangeMemory?: (next: CoachMemory) => void;
   cloudSyncEnabled?: boolean;
+  threads?: MistakeCoachChatThread[];
+  onSaveThread?: (thread: MistakeCoachChatThread) => void;
+  onDeleteThread?: (threadId: string) => void;
 }
 
 function getActionMeta(kind: CoachActionKind): {
@@ -174,6 +198,27 @@ function getActionMeta(kind: CoachActionKind): {
         applyLabel: 'Track Promise',
         Icon: Target,
         toneClass: 'text-rose-600 dark:text-rose-400',
+      };
+    case 'resolve_mistake':
+      return {
+        label: 'Resolve Mistake',
+        applyLabel: 'Mark Resolved',
+        Icon: CheckCircle2,
+        toneClass: 'text-emerald-600 dark:text-emerald-400',
+      };
+    case 'complete_memory_promise':
+      return {
+        label: 'Promise Check-In',
+        applyLabel: 'Mark Done',
+        Icon: CheckCheck,
+        toneClass: 'text-teal-600 dark:text-teal-400',
+      };
+    case 'update_schedule_override':
+      return {
+        label: 'Schedule Change (1 Day)',
+        applyLabel: 'Apply Change',
+        Icon: CalendarClock,
+        toneClass: 'text-amber-600 dark:text-amber-400',
       };
   }
 }
@@ -282,6 +327,9 @@ export function MistakeCoachChat({
   memory: externalMemory,
   onChangeMemory,
   cloudSyncEnabled = false,
+  threads: externalThreads,
+  onSaveThread,
+  onDeleteThread,
 }: MistakeCoachChatProps) {
   const isProblemSolver = workspace === 'problem-solver';
   const jobKey: 'chat' | 'problem-solver' = isProblemSolver ? 'problem-solver' : 'chat';
@@ -290,9 +338,19 @@ export function MistakeCoachChat({
 
   const [messages, setMessages] = useState<MistakeCoachChatMessage[]>([]);
   const [hydrated, setHydrated] = useState(false);
+  const [activeThreadId, setActiveThreadId] = useState<string>(() =>
+    makeCoachChatThreadId(workspace)
+  );
+  const [localFallbackThreads, setLocalFallbackThreads] = useState<MistakeCoachChatThread[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [lastFailedRequest, setLastFailedRequest] = useState<{
+    text: string;
+    viaVoice: boolean;
+    intent?: CoachQuickIntent;
+  } | null>(null);
   const [liveSteps, setLiveSteps] = useState<CoachAgentStep[]>([]);
   const [liveStartedAtMs, setLiveStartedAtMs] = useState<number | null>(null);
   const [liveElapsedMs, setLiveElapsedMs] = useState(0);
@@ -323,8 +381,18 @@ export function MistakeCoachChat({
   const [actionDraft, setActionDraft] = useState<CoachActionProposal | null>(null);
   const applyingRef = useRef<Set<string>>(new Set());
   const lastInputWasVoiceRef = useRef(false);
+  const lastIntentRef = useRef<CoachQuickIntent | undefined>(undefined);
   const restoredJobIdRef = useRef('');
   const pendingUserMsgIdRef = useRef<string | null>(null);
+  const activeThreadIdRef = useRef<string>(activeThreadId);
+  const activeThreadCreatedAtRef = useRef<number>(0);
+  const lastSavedSignatureRef = useRef<string>('');
+  const explicitNewChatRef = useRef(false);
+  const initialCloudAdoptedRef = useRef(false);
+
+  useEffect(() => {
+    activeThreadIdRef.current = activeThreadId;
+  }, [activeThreadId]);
   const endRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const draftRef = useRef('');
@@ -351,16 +419,95 @@ export function MistakeCoachChat({
   }, [draft]);
 
   const memory = externalMemory ?? localFallbackMemory;
+  const allThreads = externalThreads ?? localFallbackThreads;
+  const workspaceThreads = useMemo(
+    () => filterThreadsByWorkspace(allThreads, workspace),
+    [allThreads, workspace]
+  );
+
+  const persistThreadRecord = React.useCallback(
+    (thread: MistakeCoachChatThread) => {
+      if (onSaveThread) {
+        onSaveThread(thread);
+      } else {
+        setLocalFallbackThreads((prev) => {
+          const next = upsertCoachChatThread(prev, thread);
+          saveLocalCoachChatThreads(next);
+          return next;
+        });
+      }
+    },
+    [onSaveThread]
+  );
+
+  const removeThreadRecord = React.useCallback(
+    (threadId: string) => {
+      if (onDeleteThread) {
+        onDeleteThread(threadId);
+      } else {
+        setLocalFallbackThreads((prev) => {
+          const next = removeCoachChatThread(prev, threadId);
+          saveLocalCoachChatThreads(next);
+          return next;
+        });
+      }
+    },
+    [onDeleteThread]
+  );
 
   useEffect(() => {
     let cancelled = false;
     Promise.resolve().then(() => {
       if (cancelled) return;
       try {
-        const rawChat = window.localStorage.getItem(threadStorageKey);
-        if (rawChat) {
-          setMessages(sanitizeMistakeCoachChatMessages(JSON.parse(rawChat)));
+        const localThreadsList = !externalThreads ? loadLocalCoachChatThreads() : [];
+        if (!externalThreads) {
+          setLocalFallbackThreads(localThreadsList);
         }
+        const effectiveThreads = filterThreadsByWorkspace(
+          externalThreads ?? localThreadsList,
+          workspace
+        );
+
+        const savedActiveId = loadLocalActiveChatThreadId(workspace);
+        const rawChat = window.localStorage.getItem(threadStorageKey);
+        const parsedRawChat = rawChat
+          ? sanitizeMistakeCoachChatMessages(JSON.parse(rawChat))
+          : [];
+
+        if (parsedRawChat.length > 0) {
+          const resolvedId = savedActiveId || makeCoachChatThreadId(workspace);
+          const matched = effectiveThreads.find((t) => t.id === resolvedId);
+          activeThreadCreatedAtRef.current =
+            matched?.createdAtMs ?? parsedRawChat[0]?.createdAtMs ?? Date.now();
+          setActiveThreadId(resolvedId);
+          saveLocalActiveChatThreadId(workspace, resolvedId);
+          // Only mark already-saved if the exact message set is already inside effectiveThreads
+          if (matched && matched.messages.length >= parsedRawChat.length) {
+            lastSavedSignatureRef.current = `${resolvedId}:${JSON.stringify(parsedRawChat)}`;
+          }
+          setMessages(parsedRawChat);
+        } else if (savedActiveId) {
+          const matched = effectiveThreads.find((t) => t.id === savedActiveId);
+          if (matched) {
+            activeThreadCreatedAtRef.current = matched.createdAtMs;
+            lastSavedSignatureRef.current = `${matched.id}:${JSON.stringify(matched.messages)}`;
+            setActiveThreadId(matched.id);
+            setMessages(matched.messages);
+            window.localStorage.setItem(threadStorageKey, JSON.stringify(matched.messages));
+          } else {
+            setActiveThreadId(savedActiveId);
+          }
+        } else if (effectiveThreads.length > 0) {
+          const latest = effectiveThreads[0];
+          activeThreadCreatedAtRef.current = latest.createdAtMs;
+          lastSavedSignatureRef.current = `${latest.id}:${JSON.stringify(latest.messages)}`;
+          setActiveThreadId(latest.id);
+          saveLocalActiveChatThreadId(workspace, latest.id);
+          setMessages(latest.messages);
+          window.localStorage.setItem(threadStorageKey, JSON.stringify(latest.messages));
+        }
+
         const rawDist = window.localStorage.getItem(MIC_DISTANCE_STORAGE_KEY);
         if (rawDist === 'normal' || rawDist === 'far' || rawDist === 'very_far') {
           setDistanceMode(rawDist);
@@ -401,7 +548,40 @@ export function MistakeCoachChat({
     return () => {
       cancelled = true;
     };
-  }, [externalMemory, threadStorageKey, depthStorageKey, isProblemSolver]);
+  }, [externalMemory, externalThreads, threadStorageKey, depthStorageKey, isProblemSolver, workspace]);
+
+  // If cloud threads arrive asynchronously after initial hydration while view is empty,
+  // auto-load the saved/most recent conversation unless user explicitly started a fresh chat.
+  useEffect(() => {
+    if (!hydrated || initialCloudAdoptedRef.current || explicitNewChatRef.current) return;
+    if (messages.length > 0 || sending || draftRef.current.trim().length > 0) return;
+    if (workspaceThreads.length === 0) return;
+
+    const savedActiveId = loadLocalActiveChatThreadId(workspace);
+    const target =
+      (savedActiveId ? workspaceThreads.find((t) => t.id === savedActiveId) : undefined) ??
+      workspaceThreads[0];
+    if (!target) return;
+
+    let cancelled = false;
+    initialCloudAdoptedRef.current = true;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      activeThreadCreatedAtRef.current = target.createdAtMs;
+      lastSavedSignatureRef.current = `${target.id}:${JSON.stringify(target.messages)}`;
+      setActiveThreadId(target.id);
+      saveLocalActiveChatThreadId(workspace, target.id);
+      setMessages(target.messages);
+      try {
+        window.localStorage.setItem(threadStorageKey, JSON.stringify(target.messages));
+      } catch {
+        // Ignore storage errors
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, messages.length, sending, threadStorageKey, workspace, workspaceThreads]);
 
   const handleUpdateMemory = (next: CoachMemory) => {
     if (onChangeMemory) {
@@ -485,6 +665,28 @@ export function MistakeCoachChat({
           updatedAtMs: Date.now(),
         };
         handleUpdateMemory(next);
+      } else if (actionToApply.kind === 'complete_memory_promise') {
+        const needle = actionToApply.title.trim().toLowerCase();
+        const match =
+          (actionToApply.targetId
+            ? memory.activePromises.find((p) => p.id === actionToApply.targetId && !p.done)
+            : undefined) ??
+          memory.activePromises.find(
+            (p) =>
+              !p.done &&
+              (p.text.toLowerCase().includes(needle) || needle.includes(p.text.toLowerCase()))
+          );
+        if (!match) {
+          throw new Error('Could not find that open promise in Coach Memory.');
+        }
+        const next: CoachMemory = {
+          ...memory,
+          activePromises: memory.activePromises.map((p) =>
+            p.id === match.id ? { ...p, done: true } : p
+          ),
+          updatedAtMs: Date.now(),
+        };
+        handleUpdateMemory(next);
       } else if (onApplyAction) {
         await onApplyAction(actionToApply);
       } else {
@@ -548,7 +750,24 @@ export function MistakeCoachChat({
     } catch {
       // Ignore quota errors
     }
-  }, [messages, hydrated, threadStorageKey]);
+    if (messages.length === 0) return;
+
+    const sig = `${activeThreadId}:${JSON.stringify(messages)}`;
+    if (sig === lastSavedSignatureRef.current) return;
+    lastSavedSignatureRef.current = sig;
+
+    const built = buildThreadFromMessages({
+      id: activeThreadId,
+      workspace,
+      messages,
+      existingCreatedAtMs: activeThreadCreatedAtRef.current || undefined,
+    });
+    if (built) {
+      activeThreadCreatedAtRef.current = built.createdAtMs;
+      saveLocalActiveChatThreadId(workspace, built.id);
+      persistThreadRecord(built);
+    }
+  }, [messages, hydrated, threadStorageKey, activeThreadId, workspace, persistThreadRecord]);
 
   useEffect(() => {
     if (messages.length > 0 || sending) {
@@ -558,6 +777,12 @@ export function MistakeCoachChat({
 
   // Subscribe to persistent background Chat / Problem Solver job (survives tab switches & refreshes).
   useEffect(() => {
+    const matchesCurrentThread = (job: CoachJobState) => {
+      const jobThreadId =
+        job.threadId ?? (job.checkpoint?.kind === 'chat' ? job.checkpoint.threadId : undefined);
+      return !jobThreadId || jobThreadId === activeThreadIdRef.current;
+    };
+
     const syncJob = (job: CoachJobState) => {
       if (job.status === 'idle') {
         setSending(false);
@@ -566,13 +791,14 @@ export function MistakeCoachChat({
       if (job.status === 'running') {
         setSending(true);
         setChatError(null);
+        setLastFailedRequest(null);
         setFailedRunSteps([]);
         setFailedRunElapsedMs(0);
         setLiveSteps(job.steps);
         setLiveStartedAtMs(job.startedAtMs || null);
         setLiveElapsedMs(job.elapsedMs);
-        // Ensure the user's message stays visible even right after refresh.
-        if (job.checkpoint?.kind === 'chat') {
+        // Ensure the user's message stays visible in its originating thread even right after refresh.
+        if (job.checkpoint?.kind === 'chat' && matchesCurrentThread(job)) {
           const pendingUserMsg = job.checkpoint.userMsg;
           pendingUserMsgIdRef.current = pendingUserMsg.id;
           setMessages((prev) =>
@@ -585,10 +811,11 @@ export function MistakeCoachChat({
         pendingUserMsgIdRef.current = null;
         setSending(false);
         setChatError(null);
+        setLastFailedRequest(null);
         setFailedRunSteps([]);
         setFailedRunElapsedMs(0);
         const resultMsg = job.chatResult;
-        if (resultMsg) {
+        if (resultMsg && matchesCurrentThread(job)) {
           setMessages((prev) =>
             prev.some((m) => m.id === resultMsg.id)
               ? prev
@@ -601,7 +828,7 @@ export function MistakeCoachChat({
       } else if (job.status === 'error' || job.status === 'canceled') {
         const rolledBackId = pendingUserMsgIdRef.current;
         pendingUserMsgIdRef.current = null;
-        if (rolledBackId) {
+        if (rolledBackId && matchesCurrentThread(job)) {
           setMessages((prev) =>
             prev.some((m) => m.id === rolledBackId)
               ? prev.filter((m) => m.id !== rolledBackId)
@@ -617,6 +844,13 @@ export function MistakeCoachChat({
               ? 'Stopped and canceled. Your message is back in the box whenever you want to send it.'
               : 'Could not get a reply right now. Please try again.')
         );
+        if (job.restoreDraftText) {
+          setLastFailedRequest({
+            text: job.restoreDraftText,
+            viaVoice: false,
+            intent: lastIntentRef.current,
+          });
+        }
         if (job.restoreDraftText && restoredJobIdRef.current !== job.jobId) {
           restoredJobIdRef.current = job.jobId;
           if (!draftRef.current.trim()) {
@@ -631,7 +865,7 @@ export function MistakeCoachChat({
       syncJob(snapshot[jobKey]);
     });
     const unsubCommit = registerChatCommitCallback((key, msg, job) => {
-      if (key !== jobKey) return;
+      if (key !== jobKey || !matchesCurrentThread(job)) return;
       setMessages((prev) =>
         prev.some((m) => m.id === msg.id)
           ? prev
@@ -660,8 +894,10 @@ export function MistakeCoachChat({
     if (!clean || sending) return;
 
     setChatError(null);
+    setLastFailedRequest(null);
     setFailedRunSteps([]);
     setFailedRunElapsedMs(0);
+    lastIntentRef.current = intent;
     const userMsg = createChatMessage('user', clean, language, viaVoice);
 
     const nextHistory = [...messages, userMsg];
@@ -674,12 +910,29 @@ export function MistakeCoachChat({
       ? buildCompactCoachSnapshot(getCoachSnapshot())
       : undefined;
 
+    const pastThreads = allThreads
+      .filter((t) => t.id !== activeThreadId && t.messages.length > 0)
+      .sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0))
+      .slice(0, 20)
+      .map((t) => ({
+        id: t.id,
+        workspace: t.workspace,
+        title: t.title.slice(0, 160),
+        messageCount: t.messageCount,
+        updatedAtMs: t.updatedAtMs,
+        messages: t.messages.slice(-10).map((m) => ({
+          role: m.role,
+          text: m.text.slice(0, 400),
+          createdAtMs: m.createdAtMs,
+        })),
+      }));
+
     const baseBody = {
       stream: true,
       splitStep: true,
       workspace,
       messages: nextHistory,
-      mistakes,
+      ...(snapshotPayload ? { snapshot: snapshotPayload } : { mistakes }),
       activeSummary,
       todayDateKey,
       language,
@@ -695,13 +948,14 @@ export function MistakeCoachChat({
           : {}),
       memory,
       clientClock: buildClientClockContext(new Date(), memory.targetBedtime),
+      ...(pastThreads.length > 0 ? { pastThreads } : {}),
       ...(intent ? { intent } : {}),
-      ...(snapshotPayload ? { snapshot: snapshotPayload } : {}),
     };
 
     startCoachChatJob(
       jobKey,
       {
+        threadId: activeThreadId,
         baseBody,
         userMsg,
         originalUserText: clean,
@@ -867,13 +1121,61 @@ export function MistakeCoachChat({
     }
   };
 
-  const handleClearChat = () => {
+  const handleStartNewChat = () => {
+    if (sending) return;
+    explicitNewChatRef.current = true;
+    const freshId = makeCoachChatThreadId(workspace);
+    activeThreadCreatedAtRef.current = Date.now();
+    lastSavedSignatureRef.current = `${freshId}:[]`;
+    setActiveThreadId(freshId);
+    saveLocalActiveChatThreadId(workspace, freshId);
     setMessages([]);
     setChatError(null);
+    setFailedRunSteps([]);
+    setFailedRunElapsedMs(0);
+    setHistoryOpen(false);
     try {
       window.localStorage.removeItem(threadStorageKey);
     } catch {
       // Ignore storage errors
+    }
+  };
+
+  const handleSelectHistoryThread = (thread: MistakeCoachChatThread) => {
+    if (sending) return;
+    explicitNewChatRef.current = false;
+    activeThreadCreatedAtRef.current = thread.createdAtMs;
+    lastSavedSignatureRef.current = `${thread.id}:${JSON.stringify(thread.messages)}`;
+    setActiveThreadId(thread.id);
+    saveLocalActiveChatThreadId(workspace, thread.id);
+    setMessages(thread.messages);
+    setChatError(null);
+    setFailedRunSteps([]);
+    setFailedRunElapsedMs(0);
+    setHistoryOpen(false);
+    try {
+      window.localStorage.setItem(threadStorageKey, JSON.stringify(thread.messages));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleDeleteHistoryThread = (threadId: string) => {
+    removeThreadRecord(threadId);
+    if (threadId === activeThreadId) {
+      explicitNewChatRef.current = true;
+      const freshId = makeCoachChatThreadId(workspace);
+      activeThreadCreatedAtRef.current = Date.now();
+      lastSavedSignatureRef.current = `${freshId}:[]`;
+      setActiveThreadId(freshId);
+      saveLocalActiveChatThreadId(workspace, freshId);
+      setMessages([]);
+      setChatError(null);
+      try {
+        window.localStorage.removeItem(threadStorageKey);
+      } catch {
+        // Ignore storage errors
+      }
     }
   };
 
@@ -988,14 +1290,34 @@ export function MistakeCoachChat({
             <span>Memory{memoryCount > 0 ? ` (${memoryCount})` : ''}</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setHistoryOpen((prev) => !prev)}
+            aria-expanded={historyOpen}
+            data-testid="coach-chat-history-btn"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap ${
+              historyOpen
+                ? 'border-violet-500/50 bg-violet-500/10 text-violet-700 dark:text-violet-300'
+                : 'border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0B0F1A] text-slate-600 dark:text-slate-300 hover:border-violet-400/50'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="tabular-nums">
+              History{workspaceThreads.length > 0 ? ` (${workspaceThreads.length})` : ''}
+            </span>
+          </button>
+
           {messages.length > 0 && (
             <button
               type="button"
-              onClick={handleClearChat}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-[#141A30] transition-colors"
+              disabled={sending}
+              onClick={handleStartNewChat}
+              data-testid="coach-new-chat-btn"
+              title="Save this chat to History and start a fresh conversation"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0B0F1A] text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:border-violet-400/50 hover:text-violet-700 dark:hover:text-violet-300 transition-colors disabled:opacity-50 whitespace-nowrap"
             >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Clear</span>
+              <MessageSquarePlus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>New chat</span>
             </button>
           )}
         </div>
@@ -1044,7 +1366,7 @@ export function MistakeCoachChat({
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     {category.label}
                   </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2">
                     {items.map((skill) => {
                       const checked = chatSkills.includes(skill.id);
                       return (
@@ -1102,10 +1424,115 @@ export function MistakeCoachChat({
         </div>
       )}
 
+      {historyOpen && (
+        <section
+          aria-label="Conversation history"
+          data-testid="coach-chat-history-panel"
+          className="rounded-xl border border-slate-200 dark:border-[#1E243B] bg-slate-50/70 dark:bg-[#0B0F1A] p-3.5 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-[#1E243B]">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
+              <h4 className="text-xs font-semibold text-slate-900 dark:text-white">
+                {isProblemSolver ? 'Past Problem-Solving Chats' : 'Chat History'}
+              </h4>
+              <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                ({workspaceThreads.length})
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={handleStartNewChat}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-semibold transition-colors disabled:opacity-50"
+                >
+                  <MessageSquarePlus className="w-3 h-3" aria-hidden="true" />
+                  <span>New chat</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(false)}
+                aria-label="Close history panel"
+                className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-[#171E34] transition-colors"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {workspaceThreads.length === 0 ? (
+            <p className="py-3 text-xs text-slate-500 dark:text-slate-400">
+              No saved chats yet. Your conversations are automatically saved here after you send a message.
+            </p>
+          ) : (
+            <ul className="max-h-64 overflow-y-auto divide-y divide-slate-200/70 dark:divide-[#1A2036]">
+              {workspaceThreads.map((thread) => {
+                const isActiveThread = thread.id === activeThreadId && messages.length > 0;
+                return (
+                  <li
+                    key={thread.id}
+                    className={`flex items-center justify-between gap-2.5 py-2 px-2 rounded-lg transition-colors ${
+                      isActiveThread
+                        ? 'bg-violet-500/[0.08] dark:bg-violet-500/[0.12]'
+                        : 'hover:bg-white dark:hover:bg-[#12172A]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => handleSelectHistoryThread(thread)}
+                      className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 rounded disabled:opacity-50"
+                    >
+                      <BilingualText
+                        variant="compact"
+                        text={thread.title}
+                        className={`text-xs font-medium ${
+                          isActiveThread
+                            ? 'text-violet-700 dark:text-violet-300'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      />
+                      <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-2.5 h-2.5" aria-hidden="true" />
+                          {formatChatThreadTimestamp(thread.updatedAtMs)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {thread.messageCount} {thread.messageCount === 1 ? 'message' : 'messages'}
+                        </span>
+                        {isActiveThread && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-semibold text-violet-600 dark:text-violet-400">
+                              Open
+                            </span>
+                          </>
+                        )}
+                      </p>
+                    </button>
+                    <ConfirmDeleteButton
+                      onConfirm={() => handleDeleteHistoryThread(thread.id)}
+                      ariaLabel={`Delete conversation ${thread.title}`}
+                      confirmLabel="Delete"
+                      compact
+                      className="p-1.5 text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 rounded-md transition-colors shrink-0"
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+
       {/* Messages area */}
       <div className="min-h-[220px] max-h-[420px] overflow-y-auto space-y-3 pr-1">
         {messages.length === 0 ? (
-          <div className="py-5 space-y-3">
+          <div className="py-5 space-y-4">
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {getCoachSnapshot
                 ? `Connected to your full Ruvo data (mistakes, study plan, timers, schedule, backlog, questions, habits & saved plans). Try asking:`
@@ -1118,15 +1545,56 @@ export function MistakeCoachChat({
                 <button
                   key={prompt}
                   type="button"
-                  dir="auto"
                   onClick={() => void sendMessage(prompt, false)}
                   disabled={sending}
                   className="text-left px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-[#242B45] bg-slate-50 dark:bg-[#0B0F1A] hover:border-violet-400 dark:hover:border-violet-500/60 text-xs text-slate-700 dark:text-slate-200 transition-colors"
                 >
-                  {prompt}
+                  <BilingualText variant="compact" text={prompt} />
                 </button>
               ))}
             </div>
+
+            {workspaceThreads.length > 0 && !historyOpen && (
+              <div className="pt-3 border-t border-slate-100 dark:border-[#1A2036] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Recent conversations
+                  </p>
+                  {workspaceThreads.length > 3 && (
+                    <button
+                      type="button"
+                      onClick={() => setHistoryOpen(true)}
+                      className="text-[11px] font-medium text-violet-600 dark:text-violet-400 hover:underline"
+                    >
+                      Show all ({workspaceThreads.length})
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  {workspaceThreads.slice(0, 3).map((thread) => (
+                    <button
+                      key={thread.id}
+                      type="button"
+                      disabled={sending}
+                      onClick={() => handleSelectHistoryThread(thread)}
+                      className="flex items-start justify-between gap-3 px-3 py-2 rounded-lg border border-slate-200/80 dark:border-[#222943] bg-white/70 dark:bg-[#0F1526] hover:border-violet-400 dark:hover:border-violet-500/60 text-left transition-colors"
+                    >
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
+                        <MessageSquare className="w-3.5 h-3.5 mt-0.5 text-violet-500 shrink-0" aria-hidden="true" />
+                        <BilingualText
+                          variant="compact"
+                          text={thread.title}
+                          className="min-w-0 flex-1 text-xs font-medium text-slate-800 dark:text-slate-200"
+                        />
+                      </div>
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500 tabular-nums shrink-0 mt-0.5">
+                        {formatChatThreadTimestamp(thread.updatedAtMs)} · {thread.messageCount}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           messages.map((msg) => {
@@ -1137,12 +1605,11 @@ export function MistakeCoachChat({
                 className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-[92%] sm:max-w-[82%] rounded-xl px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap break-words ${
+                  className={`rounded-xl break-words ${
                     isUser
-                      ? 'bg-violet-600 text-white'
-                      : 'bg-slate-100 dark:bg-[#12172A] text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-[#222943]'
+                      ? 'max-w-[90%] sm:max-w-[78%] px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed bg-violet-600 text-white'
+                      : 'max-w-[95%] sm:max-w-[88%] px-4 py-3 text-[13px] sm:text-sm leading-relaxed bg-slate-100 dark:bg-[#12172A] text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-[#222943]'
                   }`}
-                  dir="auto"
                 >
                   {!isUser && msg.agentSteps && msg.agentSteps.length > 0 && (
                     <CoachAgentProgress
@@ -1151,13 +1618,16 @@ export function MistakeCoachChat({
                       elapsedMs={msg.elapsedMs}
                       modelUsed={msg.modelUsed}
                       compact
-                      className="mb-2 pb-1.5 border-b border-slate-200/70 dark:border-[#242B45]"
+                      className="mb-2.5 pb-2 border-b border-slate-200/70 dark:border-[#242B45]"
                     />
                   )}
-                  <p>{msg.text}</p>
+                  <BilingualText
+                    text={msg.text}
+                    tone={isUser ? 'inverted' : 'default'}
+                  />
                   <div
                     className={`mt-1.5 flex items-center gap-2 text-[10px] ${
-                      isUser ? 'text-violet-100/80 justify-end' : 'text-slate-400 dark:text-slate-500'
+                      isUser ? 'opacity-75 justify-end' : 'text-slate-400 dark:text-slate-500'
                     }`}
                   >
                     {msg.viaVoice && (
@@ -1262,7 +1732,8 @@ export function MistakeCoachChat({
                             const isEditing = editingActionKey === actionKey && actionDraft !== null;
                             const isExternal =
                               action.kind !== 'save_memory_rule' &&
-                              action.kind !== 'add_memory_promise';
+                              action.kind !== 'add_memory_promise' &&
+                              action.kind !== 'complete_memory_promise';
                             const canApply = !isExternal || Boolean(onApplyAction);
                             const canEdit =
                               !action.applied &&
@@ -1270,31 +1741,55 @@ export function MistakeCoachChat({
                               (action.kind === 'add_study_task' ||
                                 action.kind === 'add_backlog_job' ||
                                 action.kind === 'log_mistake');
+                            const appliedLabel =
+                              action.kind === 'resolve_mistake'
+                                ? 'Resolved'
+                                : action.kind === 'complete_memory_promise'
+                                  ? 'Done'
+                                  : action.kind === 'update_schedule_override'
+                                    ? 'Updated'
+                                    : 'Added';
                             return (
                               <div
                                 key={action.id}
                                 className="rounded-lg border border-slate-200 dark:border-[#262E4D] bg-white dark:bg-[#0D111E] px-3 py-2 text-[11px] space-y-2"
                               >
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="min-w-0 flex-1 space-y-0.5">
-                                    <div className="flex items-center gap-1.5">
-                                      <Icon className={`w-3.5 h-3.5 shrink-0 ${meta.toneClass}`} aria-hidden={true} />
-                                      <span className="font-semibold text-slate-900 dark:text-white truncate" dir="auto">
-                                        {action.title}
-                                      </span>
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex items-start gap-1.5">
+                                      <Icon className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${meta.toneClass}`} aria-hidden={true} />
+                                      <BilingualText
+                                        variant="compact"
+                                        text={action.title}
+                                        className="font-semibold text-slate-900 dark:text-white min-w-0 flex-1"
+                                      />
                                     </div>
-                                    <p className="text-slate-500 dark:text-slate-400 truncate" dir="auto">
+                                    <p className="text-slate-500 dark:text-slate-400" dir="ltr">
                                       {meta.label}
                                       {action.subject ? ` · ${action.subject}` : ''}
                                       {action.plannedMinutes ? ` · ${action.plannedMinutes} min` : ''}
-                                      {action.summary && action.summary !== action.title ? ` — ${action.summary}` : ''}
+                                      {action.targetDateKey ? ` · ${action.targetDateKey}` : ''}
+                                      {action.kind === 'update_schedule_override'
+                                        ? action.cancelled
+                                          ? ' · Skip this date'
+                                          : action.startTime || action.endTime
+                                            ? ` · ${action.startTime || '?'}${action.endTime ? `–${action.endTime}` : ''}`
+                                            : ''
+                                        : ''}
                                     </p>
+                                    {action.summary && action.summary !== action.title && (
+                                      <BilingualText
+                                        variant="compact"
+                                        text={action.summary}
+                                        className="text-slate-500 dark:text-slate-400"
+                                      />
+                                    )}
                                   </div>
                                   <div className="flex items-center gap-1.5 shrink-0">
                                     {action.applied ? (
                                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">
                                         <Check className="w-3 h-3" aria-hidden="true" />
-                                        Added
+                                        {appliedLabel}
                                       </span>
                                     ) : (
                                       <>
@@ -1489,6 +1984,42 @@ export function MistakeCoachChat({
                           })}
                       </div>
                     )}
+                  {!isUser && msg.clarifyingCheck && (
+                    <div
+                      dir="ltr"
+                      className="mt-2.5 pt-2.5 border-t border-slate-200/70 dark:border-[#242B45] space-y-2"
+                    >
+                      <BilingualText
+                        variant="compact"
+                        text={msg.clarifyingCheck.question}
+                        className="text-[11px] font-semibold text-slate-800 dark:text-slate-200"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {msg.clarifyingCheck.options.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={sending}
+                            onClick={() => sendMessage(opt.replyText, false)}
+                            className="text-left px-3 py-1.5 rounded-lg border border-violet-500/40 bg-violet-500/[0.06] hover:bg-violet-500/[0.14] text-[11px] font-medium text-violet-800 dark:text-violet-200 transition-colors disabled:opacity-50"
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {!isUser && msg.autoSkills && msg.autoSkills.length > 0 && (
+                    <p
+                      dir="ltr"
+                      className="mt-2 text-[10px] text-slate-400 dark:text-slate-500"
+                    >
+                      Auto-picked:{' '}
+                      {msg.autoSkills
+                        .map((id) => MISTAKE_COACH_SKILLS.find((s) => s.id === id)?.label ?? id)
+                        .join(' · ')}
+                    </p>
+                  )}
                 </div>
               </div>
             );
@@ -1645,11 +2176,27 @@ export function MistakeCoachChat({
               <span>Retry</span>
             </button>
           )}
+          {!dictation.errorMessage && chatError && lastFailedRequest && (
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => {
+                const target = lastFailedRequest;
+                const retryText = draftRef.current.trim() || target.text;
+                void sendMessage(retryText, target.viaVoice, target.intent);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold transition-colors disabled:opacity-50 shrink-0"
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              <span>Retry</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
               dictation.clearError();
               setChatError(null);
+              setLastFailedRequest(null);
               dismissCoachJob(jobKey);
             }}
             className="text-rose-500 hover:text-rose-700 dark:hover:text-rose-200 shrink-0"

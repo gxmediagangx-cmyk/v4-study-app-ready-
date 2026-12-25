@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Image from 'next/image';
 import { Volume2, VolumeX } from 'lucide-react';
 import {
   computeArcDashOffset,
@@ -208,6 +209,22 @@ const CARDINAL_LABELS: Array<{ label: string; x: number; y: number }> = [
   { label: '30', x: CX, y: 370 },
   { label: '45', x: 34, y: CY + 3 },
 ];
+
+/** Coordinate system matching /public/assets/iron-man-arc-bezel.png (560x560 centered at 280,280). */
+const ARC_CX = 280;
+const ARC_CY = 280;
+const ARC_OUTER_PROGRESS_R = 147;
+const ARC_OUTER_PROGRESS_C = 2 * Math.PI * ARC_OUTER_PROGRESS_R;
+const ARC_INNER_PROGRESS_R = 136;
+const ARC_INNER_PROGRESS_C = 2 * Math.PI * ARC_INNER_PROGRESS_R;
+
+/** Coordinate system matching /public/assets/iron-man-mechanical-watch.png (1024x1024 centered at 512,512). */
+const MECH_CX = 512;
+const MECH_CY = 512;
+const MECH_OUTER_PROGRESS_R = 272;
+const MECH_OUTER_PROGRESS_C = 2 * Math.PI * MECH_OUTER_PROGRESS_R;
+const MECH_INNER_PROGRESS_R = 254;
+const MECH_INNER_PROGRESS_C = 2 * Math.PI * MECH_INNER_PROGRESS_R;
 
 function generateRivetPositions(count: number, radius: number, center = CX): Array<{ x: number; y: number }> {
   const rivets: Array<{ x: number; y: number }> = [];
@@ -451,23 +468,25 @@ export function IronManStopwatchDial({
   const initialSubdialAngle = computeSubdialMinuteAngle(watchFocusSec, plannedSec);
 
   const primaryAccentHex = isFinished
-    ? palette.doneEmerald
+    ? palette.ringFocusedFinished
     : isOverTarget || isPaused
-    ? palette.pausedAmber
+    ? palette.ringFocusedPaused
     : isRunning
-    ? palette.arcCyan
-    : palette.armorGold;
+    ? palette.ringFocusedRunning
+    : palette.ringFocusedIdle;
 
   const primaryCoreHex = isFinished
-    ? '#DDFCEF'
+    ? palette.ringFocusedFinishedCore
     : isOverTarget || isPaused
-    ? '#FFF4D4'
+    ? palette.ringFocusedPausedCore
     : isRunning
-    ? palette.arcCore
-    : palette.armorGoldBright;
+    ? palette.ringFocusedRunningCore
+    : palette.ringFocusedIdleCore;
 
-  const outerOffset = computeArcDashOffset(focusedRatio, OUTER_RING_C);
-  const innerOffset = computeArcDashOffset(elapsedRatio, INNER_RING_C);
+  const outerOffset = computeArcDashOffset(focusedRatio, ARC_OUTER_PROGRESS_C);
+  const innerOffset = computeArcDashOffset(elapsedRatio, ARC_INNER_PROGRESS_C);
+  const mechOuterOffset = computeArcDashOffset(focusedRatio, MECH_OUTER_PROGRESS_C);
+  const mechInnerOffset = computeArcDashOffset(elapsedRatio, MECH_INNER_PROGRESS_C);
   const hudOuterOffset = computeArcDashOffset(focusedRatio, HUD_OUTER_C);
   const hudInnerOffset = computeArcDashOffset(elapsedRatio, HUD_INNER_C);
 
@@ -564,22 +583,103 @@ export function IronManStopwatchDial({
         data-testid="iron-man-watch-dial"
         data-watch-style={watchStyle}
         data-suit-variant={suitVariant}
-        className="relative mt-3 w-[320px] h-[320px] sm:w-[404px] sm:h-[404px] flex items-center justify-center select-none"
+        className={`relative flex items-center justify-center select-none ${
+          watchStyle === 'arc-reactor'
+            ? 'mt-3 w-[348px] h-[348px] sm:w-[464px] sm:h-[464px]'
+            : watchStyle === 'mechanical'
+            ? '-mt-6 sm:-mt-10 w-[368px] h-[368px] sm:w-[512px] sm:h-[512px]'
+            : 'mt-3 w-[320px] h-[320px] sm:w-[404px] sm:h-[404px]'
+        }`}
       >
-        {/* Lightweight grounded depth shadow (zero CSS drop-shadow rasterizer overhead) */}
-        <div
-          aria-hidden="true"
-          className="absolute inset-4 rounded-full pointer-events-none"
-          style={{
-            background:
-              'radial-gradient(circle at 50% 54%, rgba(0,0,0,0.68) 58%, rgba(0,0,0,0.22) 74%, rgba(0,0,0,0) 86%)',
-            transform: 'translateY(10px) scale(1.04)',
-          }}
-        />
+        {/* Lightweight grounded depth shadow + crimson/cyan side rim glow for Arc Reactor */}
+        {watchStyle === 'arc-reactor' ? (
+          <>
+            <div
+              aria-hidden="true"
+              className="absolute -inset-20 pointer-events-none"
+              style={{
+                background:
+                  'radial-gradient(circle at 31% 52%, rgba(205, 24, 38, 0.30) 0%, rgba(145, 16, 26, 0.12) 26%, rgba(0,0,0,0) 52%), radial-gradient(circle at 69% 54%, rgba(56, 189, 255, 0.24) 0%, rgba(28, 120, 210, 0.09) 26%, rgba(0,0,0,0) 52%)',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="absolute -inset-8 pointer-events-none"
+              style={{
+                background:
+                  'radial-gradient(circle at 50% 53%, rgba(0,0,0,0.68) 44%, rgba(0,0,0,0.22) 60%, rgba(0,0,0,0) 74%)',
+                transform: 'translateY(8px)',
+              }}
+            />
+            {/* Photorealistic 3D Iron Man Arc Reactor bezel & dark sapphire dial (1120x1120 sharpened Retina asset) */}
+            <Image
+              src="/assets/iron-man-arc-bezel.png"
+              alt=""
+              fill
+              priority
+              quality={100}
+              sizes="(max-width: 640px) 700px, 1120px"
+              referrerPolicy="no-referrer"
+              className="z-10 object-contain pointer-events-none select-none"
+            />
+          </>
+        ) : watchStyle === 'mechanical' ? (
+          <>
+            <div
+              aria-hidden="true"
+              className="absolute -inset-16 pointer-events-none"
+              style={{
+                background:
+                  'radial-gradient(circle at 28% 52%, rgba(190, 26, 36, 0.24) 0%, rgba(130, 14, 24, 0.09) 28%, rgba(0,0,0,0) 54%), radial-gradient(circle at 72% 52%, rgba(226, 174, 72, 0.16) 0%, rgba(160, 112, 32, 0.05) 28%, rgba(0,0,0,0) 54%)',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-8 rounded-full pointer-events-none"
+              style={{
+                background:
+                  'radial-gradient(circle at 50% 56%, rgba(0,0,0,0.72) 48%, rgba(0,0,0,0.24) 66%, rgba(0,0,0,0) 80%)',
+                transform: 'translateY(12px)',
+              }}
+            />
+            {/* Ultra-sharp native 1024x1024 photorealistic 3D Mechanical Tourbillon watch */}
+            <Image
+              src="/assets/iron-man-mechanical-watch.png"
+              alt=""
+              fill
+              priority
+              quality={100}
+              sizes="(max-width: 640px) 740px, 1024px"
+              referrerPolicy="no-referrer"
+              className="z-10 object-contain pointer-events-none select-none"
+            />
+          </>
+        ) : (
+          <div
+            aria-hidden="true"
+            className="absolute inset-4 rounded-full pointer-events-none"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 54%, rgba(0,0,0,0.68) 58%, rgba(0,0,0,0.22) 74%, rgba(0,0,0,0) 86%)',
+              transform: 'translateY(10px) scale(1.04)',
+            }}
+          />
+        )}
 
         <svg
-          viewBox="-14 -14 428 428"
-          className="relative z-10 w-full h-full"
+          viewBox={
+            watchStyle === 'arc-reactor'
+              ? '0 0 560 560'
+              : watchStyle === 'mechanical'
+              ? '0 0 1024 1024'
+              : '-14 -14 428 428'
+          }
+          shapeRendering={watchStyle !== 'glass-hud' ? 'geometricPrecision' : undefined}
+          className={
+            watchStyle === 'arc-reactor' || watchStyle === 'mechanical'
+              ? 'relative z-20 w-full h-full overflow-visible'
+              : 'relative z-10 w-full h-full overflow-visible'
+          }
           role="img"
           aria-label={`${palette.displayName} ${activeStyleMeta.label} showing ${watchFocusClockText} ${watchFocusLabel.toLowerCase()} and ${sharedElapsedClockText} elapsed`}
         >
@@ -648,162 +748,121 @@ export function IronManStopwatchDial({
 
             {/* Clip path for crystal glare inside bezel */}
             <clipPath id={`im-crystal-clip-${suitVariant}`}>
-              <circle cx={CX} cy={CY} r="172" />
+              <circle cx={CX} cy={CY} r={watchStyle === 'arc-reactor' ? 156 : 172} />
             </clipPath>
+
+            {/* Photorealistic 3D Arc Reactor overlay gradients & core occlusion mask */}
+            <radialGradient id={`im-arc-live-aura-${suitVariant}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor={primaryCoreHex} stopOpacity="0.16" />
+              <stop offset="48%" stopColor={primaryAccentHex} stopOpacity="0.11" />
+              <stop offset="82%" stopColor={primaryAccentHex} stopOpacity="0.03" />
+              <stop offset="100%" stopColor={primaryAccentHex} stopOpacity="0" />
+            </radialGradient>
+
+            <linearGradient id={`im-arc-bracket-gold-${suitVariant}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#FBE59E" />
+              <stop offset="32%" stopColor="#D7A744" />
+              <stop offset="68%" stopColor="#B8862B" />
+              <stop offset="100%" stopColor="#6D4B16" />
+            </linearGradient>
+
+            <linearGradient id={`im-arc-bracket-hi-${suitVariant}`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="rgba(255, 248, 214, 0.65)" />
+              <stop offset="50%" stopColor="rgba(215, 167, 68, 0.15)" />
+              <stop offset="100%" stopColor="rgba(255, 232, 168, 0.5)" />
+            </linearGradient>
+
+            {/* Keeps the glowing 3D cyan triangular Arc Reactor core at 6 o'clock shining cleanly in front of the arcs */}
+            <mask id={`im-arc-core-mask-${suitVariant}`}>
+              <rect x="0" y="0" width="560" height="560" fill="white" />
+              <polygon points="247,382 313,382 280,432" fill="black" />
+              <rect x="256" y="424" width="48" height="20" rx="5" fill="black" />
+            </mask>
+
+            {/* Photorealistic 3D Mechanical Watch overlay gradients & hourglass sub-dial occlusion mask */}
+            <radialGradient id={`im-mech-live-aura-${suitVariant}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor={primaryCoreHex} stopOpacity="0.11" />
+              <stop offset="52%" stopColor={primaryAccentHex} stopOpacity="0.08" />
+              <stop offset="86%" stopColor={primaryAccentHex} stopOpacity="0.02" />
+              <stop offset="100%" stopColor={primaryAccentHex} stopOpacity="0" />
+            </radialGradient>
+
+            <linearGradient id={`im-mech-gold-frame-${suitVariant}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#FDE6A8" />
+              <stop offset="28%" stopColor="#D6A54B" />
+              <stop offset="68%" stopColor="#9A6D22" />
+              <stop offset="100%" stopColor="#5B3B0E" />
+            </linearGradient>
+
+            <linearGradient id={`im-mech-gold-hi-${suitVariant}`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="rgba(255, 246, 206, 0.72)" />
+              <stop offset="50%" stopColor="rgba(214, 165, 75, 0.14)" />
+              <stop offset="100%" stopColor="rgba(255, 232, 166, 0.56)" />
+            </linearGradient>
+
+            {/* Keeps the 6 o'clock hourglass sub-dial bezel shining cleanly in front of the live progress rings */}
+            <mask id={`im-mech-subdial-mask-${suitVariant}`}>
+              <rect x="0" y="0" width="1024" height="1024" fill="white" />
+              <circle cx="516" cy="717" r="65" fill="black" />
+            </mask>
           </defs>
 
-          {/* Chronograph Lugs, Knurled Crown & Mechanical Pushers */}
-          {watchStyle === 'mechanical' && (
-            <g aria-hidden="true">
-              {/* Top & Bottom Chamfered Armor Lugs */}
-              <path
-                d="M150,24 L162,0 L238,0 L250,24 Z"
-                fill={`url(#im-case-crimson-${suitVariant})`}
+          {/* Outer Armor Case Shell (strictly Glass HUD — Arc Reactor & Mechanical use photorealistic 3D assets) */}
+          {watchStyle === 'glass-hud' && (
+            <>
+              <circle
+                cx={CX}
+                cy={CY}
+                r="192"
+                fill={watchStyle === 'glass-hud' ? '#0C080A' : `url(#im-case-crimson-${suitVariant})`}
                 stroke={palette.armorGoldMuted}
-                strokeWidth="1"
+                strokeWidth="1.2"
               />
-              <path d="M162,0 L166,18 L234,18 L238,0" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
-              <path
-                d="M150,376 L162,400 L238,400 L250,376 Z"
-                fill={`url(#im-case-crimson-${suitVariant})`}
-                stroke={palette.armorGoldMuted}
-                strokeWidth="1"
+
+              {/* Primary Machined Gold Bezel */}
+              <circle
+                cx={CX}
+                cy={CY}
+                r="186"
+                fill="none"
+                stroke={`url(#im-bezel-gold-${suitVariant})`}
+                strokeWidth={watchStyle === 'glass-hud' ? 3 : 8}
               />
-              <path d="M162,400 L166,382 L234,382 L238,400" fill="none" stroke="rgba(0,0,0,0.45)" strokeWidth="1" />
 
-              {/* 2 o'clock pusher (Start / Pause) */}
-              <g
-                style={{
-                  transform: `translate(${-topPusherTravel * 0.85}px, ${topPusherTravel * 0.52}px)`,
-                  transition: 'transform 130ms cubic-bezier(0.16, 1, 0.3, 1)',
-                }}
-              >
-                <rect
-                  x="358"
-                  y="99"
-                  width="20"
-                  height="16"
-                  rx="3"
-                  transform="rotate(30 358 107)"
-                  fill={`url(#im-bezel-gold-${suitVariant})`}
-                  stroke="#1C1408"
-                  strokeWidth="1"
-                />
-                <rect
-                  x="375"
-                  y="95"
-                  width="7"
-                  height="24"
-                  rx="2.5"
-                  transform="rotate(30 358 107)"
-                  fill={`url(#im-bezel-steel-${suitVariant})`}
-                  stroke="#1C1408"
-                  strokeWidth="1"
-                />
-              </g>
+              {/* Fine Machined Outer Lip Highlight */}
+              <circle
+                cx={CX}
+                cy={CY}
+                r="190"
+                fill="none"
+                stroke="rgba(255,245,214,0.16)"
+                strokeWidth="0.8"
+              />
 
-              {/* 3 o'clock knurled crown */}
-              <g>
-                <rect
-                  x="384"
-                  y="186"
-                  width="13"
-                  height="28"
-                  rx="3"
-                  fill={`url(#im-bezel-gold-${suitVariant})`}
-                  stroke="#1C1408"
-                  strokeWidth="1"
-                />
-                {[191, 196, 201, 206, 211].map((y) => (
-                  <line key={y} x1="386" y1={y} x2="395" y2={y} stroke="#2E2208" strokeWidth="1" />
-                ))}
-              </g>
+              {/* Brushed Steel Inner Bezel Ring */}
+              <circle
+                cx={CX}
+                cy={CY}
+                r="177"
+                fill={`url(#im-dial-plate-${suitVariant})`}
+                stroke={`url(#im-bezel-steel-${suitVariant})`}
+                strokeWidth={watchStyle === 'glass-hud' ? 2 : 5}
+              />
 
-              {/* 4 o'clock pusher (Split / Finish) */}
-              <g
-                style={{
-                  transform: `translate(${-bottomPusherTravel * 0.85}px, ${-bottomPusherTravel * 0.52}px)`,
-                  transition: 'transform 130ms cubic-bezier(0.16, 1, 0.3, 1)',
-                }}
-              >
-                <rect
-                  x="358"
-                  y="285"
-                  width="20"
-                  height="16"
-                  rx="3"
-                  transform="rotate(-30 358 293)"
-                  fill={`url(#im-bezel-gold-${suitVariant})`}
-                  stroke="#1C1408"
-                  strokeWidth="1"
-                />
-                <rect
-                  x="375"
-                  y="281"
-                  width="7"
-                  height="24"
-                  rx="2.5"
-                  transform="rotate(-30 358 293)"
-                  fill={`url(#im-bezel-steel-${suitVariant})`}
-                  stroke="#1C1408"
-                  strokeWidth="1"
-                />
-              </g>
-            </g>
+              {/* Subtle Recessed Luminance Chamber */}
+              <circle
+                ref={auraCircleRef}
+                cx={CX}
+                cy={CY}
+                r="168"
+                fill={`url(#im-reactor-aura-${suitVariant})`}
+                style={{ opacity: baseGlow, transition: 'opacity 300ms ease-out' }}
+              />
+            </>
           )}
 
-          {/* Outer Armor Case Shell */}
-          <circle
-            cx={CX}
-            cy={CY}
-            r="192"
-            fill={watchStyle === 'glass-hud' ? '#0C080A' : `url(#im-case-crimson-${suitVariant})`}
-            stroke={palette.armorGoldMuted}
-            strokeWidth="1.2"
-          />
-
-          {/* Primary Machined Gold Bezel */}
-          <circle
-            cx={CX}
-            cy={CY}
-            r="186"
-            fill="none"
-            stroke={`url(#im-bezel-gold-${suitVariant})`}
-            strokeWidth={watchStyle === 'glass-hud' ? 3 : 8}
-          />
-
-          {/* Fine Machined Outer Lip Highlight */}
-          <circle
-            cx={CX}
-            cy={CY}
-            r="190"
-            fill="none"
-            stroke="rgba(255,245,214,0.16)"
-            strokeWidth="0.8"
-          />
-
-          {/* Brushed Steel Inner Bezel Ring */}
-          <circle
-            cx={CX}
-            cy={CY}
-            r="177"
-            fill={`url(#im-dial-plate-${suitVariant})`}
-            stroke={`url(#im-bezel-steel-${suitVariant})`}
-            strokeWidth={watchStyle === 'glass-hud' ? 2 : 5}
-          />
-
-          {/* Subtle Recessed Luminance Chamber */}
-          <circle
-            ref={auraCircleRef}
-            cx={CX}
-            cy={CY}
-            r="168"
-            fill={`url(#im-reactor-aura-${suitVariant})`}
-            style={{ opacity: baseGlow, transition: 'opacity 300ms ease-out' }}
-          />
-
-          {/* Subtle Cardinal Minute Numerals in clean apertures on Arc Reactor & Glass HUD */}
-          {watchStyle !== 'mechanical' && (
+          {/* Subtle Cardinal Minute Numerals strictly on Glass HUD */}
+          {watchStyle === 'glass-hud' && (
             <g
               aria-hidden="true"
               fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
@@ -817,7 +876,7 @@ export function IronManStopwatchDial({
                   x={item.x}
                   y={item.y}
                   fill={palette.armorGoldBright}
-                  fillOpacity={watchStyle === 'glass-hud' ? '0.78' : '0.88'}
+                  fillOpacity="0.78"
                 >
                   {item.label}
                 </text>
@@ -825,348 +884,418 @@ export function IronManStopwatchDial({
             </g>
           )}
 
-          {/* ==================== STYLE 1: ARC-REACTOR CHRONOGRAPH ==================== */}
+          {/* ==================== STYLE 1: PHOTOREALISTIC 3D ARC REACTOR OVERLAY ==================== */}
           {watchStyle === 'arc-reactor' && (
             <g>
-              {/* Outer 300-tick precision tachymeter graduations (clean apertures at 60/15/30/45) */}
-              <g aria-hidden="true">
-                {WATCH_TICKS.filter((tick) => !isNearCardinalAngle(tick.angleDeg, 4.2)).map((tick) => (
-                  <line
-                    key={tick.index}
-                    x1={tick.x1}
-                    y1={tick.y1}
-                    x2={tick.x2}
-                    y2={tick.y2}
-                    strokeWidth={tick.strokeWidth}
-                    strokeLinecap="round"
-                    stroke={
-                      tick.isFiveSecond
-                        ? palette.armorGold
-                        : tick.isSecond
-                        ? 'rgba(212, 217, 224, 0.44)'
-                        : 'rgba(183, 167, 155, 0.16)'
-                    }
-                  />
-                ))}
-              </g>
+              {/* Soft breathing chamber luminance behind live arcs (zero-re-render ref) */}
+              <circle
+                ref={auraCircleRef}
+                cx={ARC_CX}
+                cy={ARC_CY}
+                r="164"
+                fill={`url(#im-arc-live-aura-${suitVariant})`}
+                style={{ opacity: baseGlow, transition: 'opacity 300ms ease-out' }}
+              />
 
-              {/* Outer Focused Progress Track + Soft Optical Bloom Layer + Crisp Core Arc */}
-              <circle cx={CX} cy={CY} r={OUTER_RING_R} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="9" />
-              {(isRunning || isFinished) && focusedRatio > 0 && (
+              {/* Subtle 12 o'clock origin tick on inner track */}
+              <line
+                x1={ARC_CX}
+                y1={ARC_CY - ARC_OUTER_PROGRESS_R - 7}
+                x2={ARC_CX}
+                y2={ARC_CY - ARC_INNER_PROGRESS_R + 5}
+                stroke="rgba(255, 240, 198, 0.36)"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              />
+
+              {/* ====== DUAL PROGRESS ARCS (Outer Thick Focus + Inner Thin Gold Elapsed) ====== */}
+              <g mask={`url(#im-arc-core-mask-${suitVariant})`}>
+                {/* Outer Focused Time Track */}
                 <circle
-                  cx={CX}
-                  cy={CY}
-                  r={OUTER_RING_R}
+                  cx={ARC_CX}
+                  cy={ARC_CY}
+                  r={ARC_OUTER_PROGRESS_R}
+                  fill="none"
+                  stroke={palette.ringOuterTrack}
+                  strokeWidth="8.5"
+                />
+                {/* Outer Focused Time Rich Depth Glow */}
+                {(isRunning || isFinished || focusedRatio > 0) && (
+                  <circle
+                    cx={ARC_CX}
+                    cy={ARC_CY}
+                    r={ARC_OUTER_PROGRESS_R}
+                    fill="none"
+                    stroke={primaryAccentHex}
+                    strokeOpacity="0.46"
+                    strokeWidth="15"
+                    strokeLinecap="round"
+                    strokeDasharray={ARC_OUTER_PROGRESS_C}
+                    strokeDashoffset={outerOffset}
+                    transform={`rotate(-90 ${ARC_CX} ${ARC_CY})`}
+                    className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
+                  />
+                )}
+                {/* Outer Focused Time Bold Progress Arc */}
+                <circle
+                  cx={ARC_CX}
+                  cy={ARC_CY}
+                  r={ARC_OUTER_PROGRESS_R}
                   fill="none"
                   stroke={primaryAccentHex}
-                  strokeOpacity="0.28"
-                  strokeWidth="15"
+                  strokeWidth="8.5"
                   strokeLinecap="round"
-                  strokeDasharray={OUTER_RING_C}
+                  strokeDasharray={ARC_OUTER_PROGRESS_C}
                   strokeDashoffset={outerOffset}
-                  transform={`rotate(-90 ${CX} ${CY})`}
+                  transform={`rotate(-90 ${ARC_CX} ${ARC_CY})`}
                   className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
                 />
-              )}
-              <circle
-                cx={CX}
-                cy={CY}
-                r={OUTER_RING_R}
-                fill="none"
-                stroke={primaryAccentHex}
-                strokeWidth="8.5"
-                strokeLinecap="round"
-                strokeDasharray={OUTER_RING_C}
-                strokeDashoffset={outerOffset}
-                transform={`rotate(-90 ${CX} ${CY})`}
-                className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
-              />
-
-              {/* Inner Elapsed Progress Track & Arc */}
-              <circle cx={CX} cy={CY} r={INNER_RING_R} fill="none" stroke="rgba(255,255,255,0.055)" strokeWidth="3.5" />
-              <circle
-                cx={CX}
-                cy={CY}
-                r={INNER_RING_R}
-                fill="none"
-                stroke={palette.armorGold}
-                strokeOpacity="0.74"
-                strokeWidth="3.5"
-                strokeLinecap="round"
-                strokeDasharray={INNER_RING_C}
-                strokeDashoffset={innerOffset}
-                transform={`rotate(-90 ${CX} ${CY})`}
-                className="transition-[stroke-dashoffset] duration-300 ease-out"
-              />
-
-              {/* Mark LXXXV faceted nanotech housing vs Mark VII circular turbine housing */}
-              {suitVariant === 'mark-85' ? (
-                <g aria-hidden="true">
-                  <polygon
-                    points={MARK_85_OUTER_HEX}
-                    fill="#0D080A"
-                    stroke={palette.armorGoldMuted}
-                    strokeWidth="1.5"
-                  />
-                  <polygon
-                    points={MARK_85_INNER_HEX}
-                    fill="#080507"
-                    stroke={primaryAccentHex}
-                    strokeOpacity={0.3 + 0.35 * baseGlow}
-                    strokeWidth="1.2"
-                  />
-                </g>
-              ) : (
-                <circle
-                  cx={CX}
-                  cy={CY}
-                  r="120"
-                  fill="#0B0708"
-                  stroke={palette.armorGoldMuted}
-                  strokeWidth="1.2"
-                  strokeOpacity="0.72"
-                />
-              )}
-
-              {/* Radial palladium / brass stator coil segments with subtle inner illumination */}
-              <g aria-hidden="true">
-                {reactorSegments.map((seg) => (
-                  <path
-                    key={seg.index}
-                    d={seg.path}
-                    fill={isRunning ? '#10181F' : '#160E10'}
-                    stroke={isRunning ? primaryAccentHex : palette.armorGoldMuted}
-                    strokeOpacity={isRunning ? 0.56 : 0.36}
-                    strokeWidth="1.1"
-                  />
-                ))}
-              </g>
-
-              {/* Micro brass mounting rivets around turbine housing */}
-              <g aria-hidden="true">
-                {rivetPositions.map((pt, i) => (
+                {/* Crisp deeper-toned inner filament core (no white wash) */}
+                {(isRunning || isFinished || focusedRatio > 0) && (
                   <circle
-                    key={i}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r="1.9"
-                    fill={palette.armorGoldBright}
-                    fillOpacity="0.65"
-                    stroke="#1D1206"
-                    strokeWidth="0.6"
+                    cx={ARC_CX}
+                    cy={ARC_CY}
+                    r={ARC_OUTER_PROGRESS_R}
+                    fill="none"
+                    stroke={primaryCoreHex}
+                    strokeOpacity="0.88"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                    strokeDasharray={ARC_OUTER_PROGRESS_C}
+                    strokeDashoffset={outerOffset}
+                    transform={`rotate(-90 ${ARC_CX} ${ARC_CY})`}
+                    className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
                   />
-                ))}
+                )}
+
+                {/* Inner Elapsed Time Track */}
+                <circle
+                  cx={ARC_CX}
+                  cy={ARC_CY}
+                  r={ARC_INNER_PROGRESS_R}
+                  fill="none"
+                  stroke={palette.ringInnerTrack}
+                  strokeWidth="4.2"
+                />
+                {/* Inner Elapsed Time Depth Bloom */}
+                {elapsedRatio > 0 && (
+                  <circle
+                    cx={ARC_CX}
+                    cy={ARC_CY}
+                    r={ARC_INNER_PROGRESS_R}
+                    fill="none"
+                    stroke={palette.ringElapsed}
+                    strokeOpacity="0.42"
+                    strokeWidth="8.5"
+                    strokeLinecap="round"
+                    strokeDasharray={ARC_INNER_PROGRESS_C}
+                    strokeDashoffset={innerOffset}
+                    transform={`rotate(-90 ${ARC_CX} ${ARC_CY})`}
+                    className="transition-[stroke-dashoffset] duration-300 ease-out"
+                  />
+                )}
+                {/* Inner Elapsed Time Bold Deep Crimson Arc */}
+                <circle
+                  cx={ARC_CX}
+                  cy={ARC_CY}
+                  r={ARC_INNER_PROGRESS_R}
+                  fill="none"
+                  stroke={palette.ringElapsed}
+                  strokeOpacity="0.98"
+                  strokeWidth="4.2"
+                  strokeLinecap="round"
+                  strokeDasharray={ARC_INNER_PROGRESS_C}
+                  strokeDashoffset={innerOffset}
+                  transform={`rotate(-90 ${ARC_CX} ${ARC_CY})`}
+                  className="transition-[stroke-dashoffset] duration-300 ease-out"
+                />
+                {/* Crisp subtle crimson inner filament */}
+                {elapsedRatio > 0 && (
+                  <circle
+                    cx={ARC_CX}
+                    cy={ARC_CY}
+                    r={ARC_INNER_PROGRESS_R}
+                    fill="none"
+                    stroke={palette.ringElapsedCore}
+                    strokeOpacity="0.72"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                    strokeDasharray={ARC_INNER_PROGRESS_C}
+                    strokeDashoffset={innerOffset}
+                    transform={`rotate(-90 ${ARC_CX} ${ARC_CY})`}
+                    className="transition-[stroke-dashoffset] duration-300 ease-out"
+                  />
+                )}
               </g>
 
-              {/* Recessed matte dark center aperture for razor-sharp numeric legibility */}
-              <circle
-                cx={CX}
-                cy={CY}
-                r="82"
-                fill="#090507"
-                fillOpacity="0.92"
-                stroke={primaryAccentHex}
-                strokeOpacity={0.34 + 0.34 * baseGlow}
-                strokeWidth="1.6"
-              />
-              <circle cx={CX} cy={CY} r="76" fill="none" stroke="rgba(255,255,255,0.065)" strokeWidth="1" />
-
-              {/* Sweeping brushed-metal chronograph seconds hand (zero-re-render ref) */}
+              {/* Sweeping precision reticle indicator dot on outer arc track (zero-re-render ref) */}
               <g
                 ref={secondHandRef}
                 aria-hidden="true"
                 style={{
                   transform: `rotate(${initialSecondAngle}deg)`,
-                  transformOrigin: `${CX}px ${CY}px`,
+                  transformOrigin: `${ARC_CX}px ${ARC_CY}px`,
+                  opacity: isRunning || isPaused || isFinished || focusedRatio > 0 ? 1 : 0.52,
                 }}
               >
                 <line
-                  x1={CX}
-                  y1={CY - 122}
-                  x2={CX}
-                  y2={CY - 168}
-                  stroke={palette.steelLight}
-                  strokeWidth="2.2"
+                  x1={ARC_CX}
+                  y1={ARC_CY - ARC_OUTER_PROGRESS_R - 8}
+                  x2={ARC_CX}
+                  y2={ARC_CY - ARC_OUTER_PROGRESS_R + 8}
+                  stroke={primaryCoreHex}
+                  strokeOpacity="0.82"
+                  strokeWidth="1.8"
                   strokeLinecap="round"
                 />
                 <circle
-                  cx={CX}
-                  cy={CY - OUTER_RING_R}
+                  cx={ARC_CX}
+                  cy={ARC_CY - ARC_OUTER_PROGRESS_R}
                   r="4.2"
                   fill={primaryCoreHex}
                   stroke={primaryAccentHex}
-                  strokeWidth="1.6"
+                  strokeWidth="2"
+                />
+              </g>
+
+              {/* Chamfered brushed-gold readout bracket matching the exact reference design */}
+              <g aria-hidden="true" fill="none">
+                <polygon
+                  points="158,244 176,227 384,227 402,244 402,290 384,307 176,307 158,290"
+                  fill="rgba(5, 9, 15, 0.48)"
+                  stroke={`url(#im-arc-bracket-gold-${suitVariant})`}
+                  strokeWidth="2.8"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M 166,247 L 179,235 L 381,235 L 394,247 M 394,287 L 381,299 L 179,299 L 166,287"
+                  stroke={`url(#im-arc-bracket-hi-${suitVariant})`}
+                  strokeWidth="1.1"
+                />
+                {/* Crisp metallic left/right bevel accents */}
+                <path d="M 160,247 L 160,287" stroke="#F8E29D" strokeOpacity="0.55" strokeWidth="1.2" />
+                <path d="M 400,247 L 400,287" stroke="#F8E29D" strokeOpacity="0.55" strokeWidth="1.2" />
+              </g>
+
+              {/* Chamfered brushed-gold hexagonal badge for Elapsed clock */}
+              <g aria-hidden="true">
+                <polygon
+                  points="198,334 214,319 346,319 362,334 346,349 214,349"
+                  fill="rgba(6, 10, 18, 0.78)"
+                  stroke={`url(#im-arc-bracket-gold-${suitVariant})`}
+                  strokeWidth="1.9"
+                  strokeLinejoin="round"
+                />
+                <polygon
+                  points="203,334 216,322 344,322 357,334 344,346 216,346"
+                  fill="none"
+                  stroke="rgba(255, 240, 186, 0.2)"
+                  strokeWidth="0.8"
                 />
               </g>
             </g>
           )}
 
-          {/* ==================== STYLE 2: MECHANICAL LUXURY WATCH ==================== */}
+          {/* ==================== STYLE 2: PHOTOREALISTIC 3D MECHANICAL TOURBILLON ==================== */}
           {watchStyle === 'mechanical' && (
             <g>
-              {/* Subtle guilloché concentric sunray grooves + quiet matte center halo */}
-              <g aria-hidden="true" stroke="rgba(234, 185, 73, 0.032)" strokeWidth="0.7" fill="none">
-                {[160, 146, 132, 118, 104].map((r) => (
-                  <circle key={r} cx={CX} cy={CY} r={r} />
-                ))}
-              </g>
-              <circle aria-hidden="true" cx={CX} cy={CY - 12} r="76" fill="#090507" fillOpacity="0.6" />
+              {/* Soft breathing chamber glow behind live progress arcs (zero-re-render ref) */}
+              <circle
+                ref={auraCircleRef}
+                cx={MECH_CX}
+                cy={MECH_CY}
+                r="280"
+                fill={`url(#im-mech-live-aura-${suitVariant})`}
+                style={{ opacity: baseGlow, transition: 'opacity 300ms ease-out' }}
+              />
 
-              {/* Inner railroad minute track */}
-              <circle cx={CX} cy={CY} r="158" fill="none" stroke="rgba(247, 239, 231, 0.14)" strokeWidth="0.8" />
-              <circle cx={CX} cy={CY} r="150" fill="none" stroke="rgba(247, 239, 231, 0.14)" strokeWidth="0.8" />
+              {/* Subtle 12 o'clock origin tick right above inner progress track */}
+              <line
+                x1={MECH_CX}
+                y1={MECH_CY - MECH_OUTER_PROGRESS_R - 9}
+                x2={MECH_CX}
+                y2={MECH_CY - MECH_INNER_PROGRESS_R + 7}
+                stroke="rgba(255, 240, 198, 0.45)"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              />
 
-              {/* Applied metallic gold baton hour/second indices */}
-              <g aria-hidden="true">
-                {MECHANICAL_TICKS.map((tick) =>
-                  tick.isFiveSecond ? (
-                    <rect
-                      key={tick.index}
-                      x={CX - (tick.isCardinal ? 2.6 : 1.7)}
-                      y={CY - 166}
-                      width={tick.isCardinal ? 5.2 : 3.4}
-                      height={tick.isCardinal ? 16 : 12}
-                      rx="1"
-                      fill={`url(#im-bezel-gold-${suitVariant})`}
-                      stroke="#1D1206"
-                      strokeWidth="0.5"
-                      transform={`rotate(${tick.angleDeg} ${CX} ${CY})`}
-                    />
-                  ) : (
-                    <line
-                      key={tick.index}
-                      x1={tick.x1}
-                      y1={tick.y1}
-                      x2={tick.x2}
-                      y2={tick.y2}
-                      stroke="rgba(247, 239, 231, 0.34)"
-                      strokeWidth="1"
-                    />
-                  )
+              {/* ====== DUAL PROGRESS RINGS (Outer Thick Focus + Inner Thin Gold Elapsed, tucked behind 6h hourglass) ====== */}
+              <g mask={`url(#im-mech-subdial-mask-${suitVariant})`}>
+                {/* Outer Focused Time Track */}
+                <circle
+                  cx={MECH_CX}
+                  cy={MECH_CY}
+                  r={MECH_OUTER_PROGRESS_R}
+                  fill="none"
+                  stroke={palette.ringOuterTrack}
+                  strokeWidth="13"
+                />
+                {/* Outer Focused Time Rich Depth Glow */}
+                {(isRunning || isFinished || focusedRatio > 0) && (
+                  <circle
+                    cx={MECH_CX}
+                    cy={MECH_CY}
+                    r={MECH_OUTER_PROGRESS_R}
+                    fill="none"
+                    stroke={primaryAccentHex}
+                    strokeOpacity="0.46"
+                    strokeWidth="24"
+                    strokeLinecap="round"
+                    strokeDasharray={MECH_OUTER_PROGRESS_C}
+                    strokeDashoffset={mechOuterOffset}
+                    transform={`rotate(-90 ${MECH_CX} ${MECH_CY})`}
+                    className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
+                  />
+                )}
+                {/* Outer Focused Time Bold Progress Arc */}
+                <circle
+                  cx={MECH_CX}
+                  cy={MECH_CY}
+                  r={MECH_OUTER_PROGRESS_R}
+                  fill="none"
+                  stroke={primaryAccentHex}
+                  strokeWidth="13"
+                  strokeLinecap="round"
+                  strokeDasharray={MECH_OUTER_PROGRESS_C}
+                  strokeDashoffset={mechOuterOffset}
+                  transform={`rotate(-90 ${MECH_CX} ${MECH_CY})`}
+                  className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
+                />
+                {/* Crisp deeper-toned inner filament core (no white wash) */}
+                {(isRunning || isFinished || focusedRatio > 0) && (
+                  <circle
+                    cx={MECH_CX}
+                    cy={MECH_CY}
+                    r={MECH_OUTER_PROGRESS_R}
+                    fill="none"
+                    stroke={primaryCoreHex}
+                    strokeOpacity="0.88"
+                    strokeWidth="4.2"
+                    strokeLinecap="round"
+                    strokeDasharray={MECH_OUTER_PROGRESS_C}
+                    strokeDashoffset={mechOuterOffset}
+                    transform={`rotate(-90 ${MECH_CX} ${MECH_CY})`}
+                    className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
+                  />
+                )}
+
+                {/* Inner Elapsed Time Track */}
+                <circle
+                  cx={MECH_CX}
+                  cy={MECH_CY}
+                  r={MECH_INNER_PROGRESS_R}
+                  fill="none"
+                  stroke={palette.ringInnerTrack}
+                  strokeWidth="6.4"
+                />
+                {/* Inner Elapsed Time Depth Bloom */}
+                {elapsedRatio > 0 && (
+                  <circle
+                    cx={MECH_CX}
+                    cy={MECH_CY}
+                    r={MECH_INNER_PROGRESS_R}
+                    fill="none"
+                    stroke={palette.ringElapsed}
+                    strokeOpacity="0.42"
+                    strokeWidth="13"
+                    strokeLinecap="round"
+                    strokeDasharray={MECH_INNER_PROGRESS_C}
+                    strokeDashoffset={mechInnerOffset}
+                    transform={`rotate(-90 ${MECH_CX} ${MECH_CY})`}
+                    className="transition-[stroke-dashoffset] duration-300 ease-out"
+                  />
+                )}
+                {/* Inner Elapsed Time Bold Deep Crimson Arc */}
+                <circle
+                  cx={MECH_CX}
+                  cy={MECH_CY}
+                  r={MECH_INNER_PROGRESS_R}
+                  fill="none"
+                  stroke={palette.ringElapsed}
+                  strokeOpacity="0.98"
+                  strokeWidth="6.4"
+                  strokeLinecap="round"
+                  strokeDasharray={MECH_INNER_PROGRESS_C}
+                  strokeDashoffset={mechInnerOffset}
+                  transform={`rotate(-90 ${MECH_CX} ${MECH_CY})`}
+                  className="transition-[stroke-dashoffset] duration-300 ease-out"
+                />
+                {/* Crisp subtle crimson inner filament */}
+                {elapsedRatio > 0 && (
+                  <circle
+                    cx={MECH_CX}
+                    cy={MECH_CY}
+                    r={MECH_INNER_PROGRESS_R}
+                    fill="none"
+                    stroke={palette.ringElapsedCore}
+                    strokeOpacity="0.72"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeDasharray={MECH_INNER_PROGRESS_C}
+                    strokeDashoffset={mechInnerOffset}
+                    transform={`rotate(-90 ${MECH_CX} ${MECH_CY})`}
+                    className="transition-[stroke-dashoffset] duration-300 ease-out"
+                  />
                 )}
               </g>
 
-              {/* Subtle recessed bezel-edge goal arc */}
-              <circle
-                cx={CX}
-                cy={CY}
-                r={INNER_RING_R}
-                fill="none"
-                stroke={primaryAccentHex}
-                strokeOpacity="0.22"
-                strokeWidth="2.5"
-              />
-              <circle
-                cx={CX}
-                cy={CY}
-                r={INNER_RING_R}
-                fill="none"
-                stroke={primaryAccentHex}
-                strokeWidth="2.8"
-                strokeLinecap="round"
-                strokeDasharray={INNER_RING_C}
-                strokeDashoffset={computeArcDashOffset(focusedRatio, INNER_RING_C)}
-                transform={`rotate(-90 ${CX} ${CY})`}
-                className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
-              />
-
-              {/* Elapsed accent micro-arc */}
-              <circle
-                cx={CX}
-                cy={CY}
-                r="142"
-                fill="none"
-                stroke={palette.armorGold}
-                strokeOpacity="0.58"
-                strokeWidth="1.6"
-                strokeDasharray={2 * Math.PI * 142}
-                strokeDashoffset={computeArcDashOffset(elapsedRatio, 2 * Math.PI * 142)}
-                transform={`rotate(-90 ${CX} ${CY})`}
-                className="transition-[stroke-dashoffset] duration-300 ease-out"
-              />
-
-              {/* Recessed 6 o'clock Chronograph Sub-Dial (tracks Task Goal or 60m register) */}
-              <g aria-hidden="true">
-                <circle
-                  cx={SUBDIAL_CX}
-                  cy={SUBDIAL_CY}
-                  r={SUBDIAL_R}
-                  fill="#0A0607"
-                  stroke={palette.armorGoldMuted}
-                  strokeWidth="1.3"
-                />
-                <circle
-                  cx={SUBDIAL_CX}
-                  cy={SUBDIAL_CY}
-                  r={SUBDIAL_R - 2}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.06)"
-                  strokeWidth="0.6"
-                />
-                {SUBDIAL_TICKS.map((t) => (
-                  <line
-                    key={t.index}
-                    x1={t.x1}
-                    y1={t.y1}
-                    x2={t.x2}
-                    y2={t.y2}
-                    stroke={t.isCardinal ? palette.armorGoldBright : 'rgba(247,239,231,0.42)'}
-                    strokeWidth={t.isCardinal ? 1.4 : 0.7}
-                  />
-                ))}
-                <text
-                  x={SUBDIAL_CX}
-                  y={SUBDIAL_CY + 14}
-                  fontSize="5.2"
-                  fontFamily="ui-sans-serif, system-ui, sans-serif"
-                  letterSpacing="0.08em"
-                  textAnchor="middle"
-                  fill="#B7A79B"
-                >
-                  {plannedSec ? 'GOAL' : 'MIN'}
-                </text>
-                <g
-                  ref={subdialHandRef}
-                  style={{
-                    transform: `rotate(${initialSubdialAngle}deg)`,
-                    transformOrigin: `${SUBDIAL_CX}px ${SUBDIAL_CY}px`,
-                  }}
-                >
-                  <line
-                    x1={SUBDIAL_CX}
-                    y1={SUBDIAL_CY + 5}
-                    x2={SUBDIAL_CX}
-                    y2={SUBDIAL_CY - SUBDIAL_R + 5}
-                    stroke={palette.armorGoldBright}
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                  />
-                </g>
-                <circle cx={SUBDIAL_CX} cy={SUBDIAL_CY} r="2.6" fill={palette.armorGold} />
-              </g>
-
-              {/* Razor-thin sweeping mechanical seconds hand (zero-re-render ref) */}
+              {/* Sweeping precision reticle riding outer arc (zero-re-render ref) */}
               <g
                 ref={secondHandRef}
                 aria-hidden="true"
                 style={{
                   transform: `rotate(${initialSecondAngle}deg)`,
-                  transformOrigin: `${CX}px ${CY}px`,
+                  transformOrigin: `${MECH_CX}px ${MECH_CY}px`,
+                  opacity: isRunning || isPaused || isFinished || focusedRatio > 0 ? 1 : 0.54,
                 }}
               >
                 <line
-                  x1={CX}
-                  y1={CY - 102}
-                  x2={CX}
-                  y2={CY - 166}
-                  stroke={palette.armorGoldBright}
-                  strokeWidth="2"
+                  x1={MECH_CX}
+                  y1={MECH_CY - MECH_OUTER_PROGRESS_R - 12}
+                  x2={MECH_CX}
+                  y2={MECH_CY - MECH_OUTER_PROGRESS_R + 12}
+                  stroke={primaryCoreHex}
+                  strokeOpacity="0.86"
+                  strokeWidth="2.8"
                   strokeLinecap="round"
                 />
-                <circle cx={CX} cy={CY - 152} r="3.4" fill={primaryCoreHex} stroke={primaryAccentHex} strokeWidth="1" />
+                <circle
+                  cx={MECH_CX}
+                  cy={MECH_CY - MECH_OUTER_PROGRESS_R}
+                  r="6.6"
+                  fill={primaryCoreHex}
+                  stroke={primaryAccentHex}
+                  strokeWidth="3"
+                />
+              </g>
+
+              {/* Machined brushed-gold chamfered frame around main live readout matching the reference watch */}
+              <g aria-hidden="true" fill="none">
                 <polygon
-                  points={`${CX - 2.6},${CY - 102} ${CX},${CY - 116} ${CX + 2.6},${CY - 102}`}
-                  fill={palette.armorCrimson}
+                  points="324,487 352,461 672,461 700,487 700,555 672,581 352,581 324,555"
+                  fill="rgba(8, 7, 7, 0.72)"
+                  stroke={`url(#im-mech-gold-frame-${suitVariant})`}
+                  strokeWidth="4.2"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M 336,491 L 357,472 L 667,472 L 688,491 M 688,551 L 667,570 L 357,570 L 336,551"
+                  stroke={`url(#im-mech-gold-hi-${suitVariant})`}
+                  strokeWidth="1.6"
+                />
+              </g>
+
+              {/* Subtle chamfered brushed-gold badge framing Elapsed readout */}
+              <g aria-hidden="true">
+                <polygon
+                  points="382,612 400,593 624,593 642,612 624,631 400,631"
+                  fill="rgba(9, 8, 8, 0.84)"
+                  stroke={`url(#im-mech-gold-frame-${suitVariant})`}
+                  strokeWidth="2.8"
+                  strokeLinejoin="round"
                 />
               </g>
             </g>
@@ -1214,8 +1343,8 @@ export function IronManStopwatchDial({
                 ))}
               </g>
 
-              {/* Outer Focused Telemetry Arc + Soft Layered Bloom */}
-              <circle cx={CX} cy={CY} r={HUD_OUTER_R} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="4" />
+              {/* Outer Focused Telemetry Arc + Rich Depth Bloom */}
+              <circle cx={CX} cy={CY} r={HUD_OUTER_R} fill="none" stroke={palette.ringOuterTrack} strokeWidth="5" />
               {(isRunning || isFinished) && focusedRatio > 0 && (
                 <circle
                   cx={CX}
@@ -1223,8 +1352,8 @@ export function IronManStopwatchDial({
                   r={HUD_OUTER_R}
                   fill="none"
                   stroke={primaryAccentHex}
-                  strokeOpacity="0.28"
-                  strokeWidth="10"
+                  strokeOpacity="0.42"
+                  strokeWidth="11"
                   strokeLinecap="round"
                   strokeDasharray={HUD_OUTER_C}
                   strokeDashoffset={hudOuterOffset}
@@ -1238,7 +1367,7 @@ export function IronManStopwatchDial({
                 r={HUD_OUTER_R}
                 fill="none"
                 stroke={primaryAccentHex}
-                strokeWidth="4"
+                strokeWidth="5"
                 strokeLinecap="round"
                 strokeDasharray={HUD_OUTER_C}
                 strokeDashoffset={hudOuterOffset}
@@ -1247,14 +1376,14 @@ export function IronManStopwatchDial({
               />
 
               {/* Inner Elapsed Telemetry Arc */}
-              <circle cx={CX} cy={CY} r={HUD_INNER_R} fill="none" stroke="rgba(255,255,255,0.045)" strokeWidth="2" />
+              <circle cx={CX} cy={CY} r={HUD_INNER_R} fill="none" stroke={palette.ringInnerTrack} strokeWidth="2.8" />
               <circle
                 cx={CX}
                 cy={CY}
                 r={HUD_INNER_R}
                 fill="none"
-                stroke={palette.armorGold}
-                strokeWidth="2"
+                stroke={palette.ringElapsed}
+                strokeWidth="2.8"
                 strokeLinecap="round"
                 strokeDasharray={HUD_INNER_C}
                 strokeDashoffset={hudInnerOffset}
@@ -1307,52 +1436,108 @@ export function IronManStopwatchDial({
             </g>
           )}
 
-          {/* Curved Domed Sapphire Crystal Glare (subtle top-left sheen over every style) */}
-          <g clipPath={`url(#im-crystal-clip-${suitVariant})`} aria-hidden="true" className="pointer-events-none">
-            <ellipse
-              cx={CX - 48}
-              cy={CY - 78}
-              rx="185"
-              ry="120"
-              fill={`url(#im-sapphire-glare-${suitVariant})`}
-              transform={`rotate(${glintAngleDeg * 0.25} ${CX} ${CY})`}
-            />
-          </g>
+          {/* Curved Domed Sapphire Crystal Glare (subtle top-left sheen strictly on Glass HUD) */}
+          {watchStyle === 'glass-hud' && (
+            <g clipPath={`url(#im-crystal-clip-${suitVariant})`} aria-hidden="true" className="pointer-events-none">
+              <ellipse
+                cx={CX - 48}
+                cy={CY - 78}
+                rx="185"
+                ry="120"
+                fill={`url(#im-sapphire-glare-${suitVariant})`}
+                transform={`rotate(${glintAngleDeg * 0.25} ${CX} ${CY})`}
+              />
+            </g>
+          )}
         </svg>
 
-        {/* Crisp Tabular Center Readout (always readable, zero jitter) */}
-        <div
-          className={`absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-12 pointer-events-none ${
-            watchStyle === 'mechanical' ? '-translate-y-4 sm:-translate-y-5' : ''
-          }`}
-        >
-          <span
-            data-testid="stopwatch-focused-label"
-            className="text-[11px] font-medium tracking-wide text-[#B7A79B]"
-          >
-            {watchFocusLabel}
-          </span>
-          <span
-            data-testid="stopwatch-focused-clock"
-            style={{
-              color: palette.text,
-              textShadow: `0 2px 10px rgba(0, 0, 0, 0.9), 0 0 18px ${primaryAccentHex}33`,
-            }}
-            className={`mt-1 font-mono ${focusedClockSizeClass} font-bold tracking-tight tabular-nums leading-none`}
-          >
-            {watchFocusClockText}
-          </span>
-
-          <div
-            style={{ color: palette.armorGoldBright }}
-            className="mt-2.5 flex items-center gap-1.5 text-xs font-mono tabular-nums"
-          >
-            <span>Elapsed</span>
-            <span data-testid="stopwatch-elapsed-clock" className="font-semibold">
-              {sharedElapsedClockText}
+        {/* Crisp Tabular Center Readout (aligned inside chamfered brackets on Arc Reactor & Mechanical) */}
+        {watchStyle === 'arc-reactor' ? (
+          <div className="absolute inset-0 z-30 pointer-events-none">
+            <span
+              data-testid="stopwatch-focused-label"
+              className="absolute left-1/2 -translate-x-1/2 top-[35.5%] text-[12px] sm:text-[15px] font-medium tracking-wide text-[#CBD6E2] whitespace-nowrap"
+            >
+              {watchFocusLabel}
             </span>
+            <span
+              data-testid="stopwatch-focused-clock"
+              style={{
+                color: '#F7EEDB',
+                textShadow: `0 2px 14px rgba(0, 0, 0, 0.94), 0 0 20px ${primaryAccentHex}33`,
+              }}
+              className={`absolute left-1/2 top-[47.7%] -translate-x-1/2 -translate-y-1/2 font-mono ${focusedClockSizeClass} font-bold tracking-wider tabular-nums leading-none whitespace-nowrap`}
+            >
+              {watchFocusClockText}
+            </span>
+            <div
+              style={{ color: palette.armorGoldBright }}
+              className="absolute left-1/2 top-[59.7%] -translate-x-1/2 -translate-y-1/2 flex items-center gap-1.5 text-[11px] sm:text-[14px] font-mono tabular-nums whitespace-nowrap"
+            >
+              <span className="font-medium">Elapsed</span>
+              <span data-testid="stopwatch-elapsed-clock" className="font-bold">
+                {sharedElapsedClockText}
+              </span>
+            </div>
           </div>
-        </div>
+        ) : watchStyle === 'mechanical' ? (
+          <div className="absolute inset-0 z-30 pointer-events-none">
+            <span
+              data-testid="stopwatch-focused-label"
+              className="absolute left-1/2 -translate-x-1/2 top-[41.3%] -translate-y-1/2 text-[9px] sm:text-[12px] font-semibold uppercase tracking-[0.14em] text-[#EED394] whitespace-nowrap"
+            >
+              {watchFocusLabel}
+            </span>
+            <span
+              data-testid="stopwatch-focused-clock"
+              style={{
+                color: '#F9E29E',
+                textShadow: `0 2px 14px rgba(0, 0, 0, 0.95), 0 0 22px rgba(234, 185, 73, 0.28)`,
+              }}
+              className={`absolute left-1/2 top-[50.9%] -translate-x-1/2 -translate-y-1/2 font-mono ${focusedClockSizeClass} font-bold tracking-wider tabular-nums leading-none whitespace-nowrap`}
+            >
+              {watchFocusClockText}
+            </span>
+            <div
+              style={{ color: '#E9BE66' }}
+              className="absolute left-1/2 top-[59.8%] -translate-x-1/2 -translate-y-1/2 flex items-center gap-1.5 text-[9.5px] sm:text-[12.5px] font-mono tabular-nums whitespace-nowrap"
+            >
+              <span className="font-medium">Elapsed</span>
+              <span data-testid="stopwatch-elapsed-clock" className="font-bold">
+                {sharedElapsedClockText}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-12 pointer-events-none">
+            <span
+              data-testid="stopwatch-focused-label"
+              className="text-[11px] font-medium tracking-wide text-[#B7A79B]"
+            >
+              {watchFocusLabel}
+            </span>
+            <span
+              data-testid="stopwatch-focused-clock"
+              style={{
+                color: palette.text,
+                textShadow: `0 2px 10px rgba(0, 0, 0, 0.9), 0 0 18px ${primaryAccentHex}33`,
+              }}
+              className={`mt-1 font-mono ${focusedClockSizeClass} font-bold tracking-tight tabular-nums leading-none`}
+            >
+              {watchFocusClockText}
+            </span>
+
+            <div
+              style={{ color: palette.armorGoldBright }}
+              className="mt-2.5 flex items-center gap-1.5 text-xs font-mono tabular-nums"
+            >
+              <span>Elapsed</span>
+              <span data-testid="stopwatch-elapsed-clock" className="font-semibold">
+                {sharedElapsedClockText}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

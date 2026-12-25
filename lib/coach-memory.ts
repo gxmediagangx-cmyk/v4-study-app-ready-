@@ -40,13 +40,17 @@ export type CoachActionKind =
   | 'log_mistake'
   | 'add_backlog_job'
   | 'save_memory_rule'
-  | 'add_memory_promise';
+  | 'add_memory_promise'
+  | 'resolve_mistake'
+  | 'complete_memory_promise'
+  | 'update_schedule_override';
 
 export interface CoachActionProposal {
   id: string;
   kind: CoachActionKind;
   title: string;
   summary: string;
+  targetId?: string;
   subject?: string;
   plannedMinutes?: number;
   isBonus?: boolean;
@@ -56,8 +60,22 @@ export interface CoachActionProposal {
   avoidRepeat?: string;
   notes?: string;
   targetDateKey?: string;
+  startTime?: string; // HH:MM (24-hour) for update_schedule_override
+  endTime?: string;   // HH:MM (24-hour) for update_schedule_override
+  cancelled?: boolean; // true to skip a single occurrence on targetDateKey
   applied?: boolean;
   dismissed?: boolean;
+}
+
+export interface CoachClarifyingChoice {
+  id: string;
+  label: string;
+  replyText: string;
+}
+
+export interface CoachClarifyingCheck {
+  question: string;
+  options: CoachClarifyingChoice[];
 }
 
 export const COACH_MEMORY_STORAGE_KEY = 'ruvo_coach_memory_v1';
@@ -80,6 +98,9 @@ const VALID_ACTION_KINDS = new Set<string>([
   'add_backlog_job',
   'save_memory_rule',
   'add_memory_promise',
+  'resolve_mistake',
+  'complete_memory_promise',
+  'update_schedule_override',
 ]);
 
 function safeId(raw: unknown, prefix: string, idx: number): string {
@@ -364,7 +385,7 @@ export function formatCoachMemoryForPrompt(
       'Active promises to check in on:',
       ...openPromises
         .slice(-10)
-        .map((p) => `- ${p.text}${p.targetDateKey ? ` (target: ${p.targetDateKey})` : ''}`)
+        .map((p) => `- ${p.text}${p.targetDateKey ? ` (target: ${p.targetDateKey})` : ''} [id: ${p.id}]`)
     );
   }
 
@@ -432,8 +453,30 @@ export function sanitizeCoachActionProposals(raw: unknown): CoachActionProposal[
     if (typeof obj.notes === 'string' && obj.notes.trim()) {
       proposal.notes = sanitizeText(obj.notes, 400);
     }
+    const targetId =
+      typeof obj.targetId === 'string' && obj.targetId.trim()
+        ? obj.targetId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128)
+        : undefined;
+    if (targetId) proposal.targetId = targetId;
+
     if (typeof obj.targetDateKey === 'string' && DATE_KEY_RE.test(obj.targetDateKey)) {
       proposal.targetDateKey = obj.targetDateKey;
+    }
+    if (kind === 'update_schedule_override') {
+      // A single-day schedule override strictly requires a valid YYYY-MM-DD date key.
+      if (!proposal.targetDateKey) continue;
+      if (typeof obj.startTime === 'string' && TIME_24_RE.test(obj.startTime.trim())) {
+        proposal.startTime = obj.startTime.trim();
+      }
+      if (typeof obj.endTime === 'string' && TIME_24_RE.test(obj.endTime.trim())) {
+        proposal.endTime = obj.endTime.trim();
+      }
+      if (typeof obj.cancelled === 'boolean') {
+        proposal.cancelled = obj.cancelled;
+      }
+      if (!proposal.cancelled && !proposal.startTime && !proposal.endTime && !proposal.notes) {
+        continue;
+      }
     }
     if (obj.applied) proposal.applied = true;
     if (obj.dismissed) proposal.dismissed = true;
@@ -475,5 +518,65 @@ export function extractCoachActionProposals(rawText: string): {
   return {
     cleanText: cleanText || input.trim(),
     actions,
+  };
+}
+
+const CHOICES_BLOCK_RE = /```ruvo-choices\s*([\s\S]*?)```/gi;
+
+export function sanitizeClarifyingCheck(raw: unknown): CoachClarifyingCheck | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const question = sanitizeText(String(obj.question ?? ''), 200);
+  if (!question || !Array.isArray(obj.options)) return undefined;
+
+  const options: CoachClarifyingChoice[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < obj.options.length && options.length < 4; i++) {
+    const item = obj.options[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const opt = item as Record<string, unknown>;
+    const label = sanitizeText(String(opt.label ?? ''), 64);
+    const replyText = sanitizeText(String(opt.replyText ?? opt.label ?? ''), 240);
+    if (!label || !replyText) continue;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    options.push({
+      id: safeId(opt.id, `opt_${i + 1}`, i),
+      label,
+      replyText,
+    });
+  }
+  if (options.length < 2) return undefined;
+  return { question, options };
+}
+
+/**
+ * Extracts an optional ```ruvo-choices {...} ``` block from Problem Solver output
+ * so missing critical facts turn into crisp tappable reply buttons instead of guesses.
+ */
+export function extractClarifyingChoices(rawText: string): {
+  cleanText: string;
+  clarifyingCheck?: CoachClarifyingCheck;
+} {
+  const input = String(rawText ?? '');
+  let found: CoachClarifyingCheck | undefined;
+
+  const stripped = input.replace(CHOICES_BLOCK_RE, (_match, jsonBody: string) => {
+    if (!found) {
+      try {
+        const parsed = JSON.parse(String(jsonBody ?? '').trim()) as unknown;
+        found = sanitizeClarifyingCheck(parsed);
+      } catch {
+        // Ignore malformed choice blocks silently without breaking the prose reply.
+      }
+    }
+    return '';
+  });
+
+  const cleanText = stripped.replace(/\n{3,}/g, '\n\n').trim();
+  return {
+    cleanText: cleanText || input.trim(),
+    ...(found ? { clarifyingCheck: found } : {}),
   };
 }

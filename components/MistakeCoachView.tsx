@@ -79,11 +79,13 @@ import {
   type RuvoCodexSnapshot,
 } from '@/lib/daily-tracker';
 import { type CoachAgentStep } from '@/lib/coach-agent-stream';
+import { type MistakeCoachChatThread } from '@/lib/coach-chat-history';
 import {
   cancelCoachJob,
   startCoachPlanJob,
   subscribeCoachJobs,
 } from '@/lib/coach-background-jobs';
+import { BilingualText } from './BilingualText';
 import { CoachAgentProgress } from './CoachAgentProgress';
 import { CoachMemoryPanel } from './CoachMemoryPanel';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
@@ -126,12 +128,15 @@ function getPlanDepthIcon(tierId: CoachReasoningDepth) {
 export interface MistakeCoachViewProps {
   mistakes: MistakeEntry[];
   summaries: MistakeCoachSummary[];
+  chatThreads?: MistakeCoachChatThread[];
   todayDateKey: string;
   coachChecklistState: CoachDailyChecklistState;
   onToggleChecklistItem: (itemId: string) => void;
   onTogglePinSummary: (summaryId: string) => void;
   onSaveSummary: (summary: MistakeCoachSummary) => void;
   onDeleteSummary: (summaryId: string) => void;
+  onSaveChatThread?: (thread: MistakeCoachChatThread) => void;
+  onDeleteChatThread?: (threadId: string) => void;
   onOpenMistakesTab: () => void;
   getAuthToken: () => Promise<string | null>;
   getCoachSnapshot?: () => RuvoCodexSnapshot;
@@ -184,12 +189,15 @@ function formatModeShortLabel(mode?: MistakeCoachMode): string {
 export function MistakeCoachView({
   mistakes,
   summaries,
+  chatThreads,
   todayDateKey,
   coachChecklistState,
   onToggleChecklistItem,
   onTogglePinSummary,
   onSaveSummary,
   onDeleteSummary,
+  onSaveChatThread,
+  onDeleteChatThread,
   onOpenMistakesTab,
   getAuthToken,
   getCoachSnapshot,
@@ -646,6 +654,9 @@ export function MistakeCoachView({
             memory={effectiveMemory}
             onChangeMemory={handleUpdateMemory}
             cloudSyncEnabled={cloudSyncEnabled}
+            threads={chatThreads}
+            onSaveThread={onSaveChatThread}
+            onDeleteThread={onDeleteChatThread}
           />
         </section>
       )}
@@ -669,6 +680,9 @@ export function MistakeCoachView({
             memory={effectiveMemory}
             onChangeMemory={handleUpdateMemory}
             cloudSyncEnabled={cloudSyncEnabled}
+            threads={chatThreads}
+            onSaveThread={onSaveChatThread}
+            onDeleteThread={onDeleteChatThread}
           />
         </section>
       )}
@@ -921,7 +935,7 @@ export function MistakeCoachView({
                         {selectedInCat}/{items.length}
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-x-4 gap-y-3">
                       {items.map((skill) => {
                         const isActive = activeSkills.includes(skill.id);
                         const disableUncheck = isActive && activeSkills.length <= 1;
@@ -1118,14 +1132,14 @@ export function MistakeCoachView({
         >
           {/* Header */}
           <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 pb-5 border-b border-slate-100 dark:border-[#1A2036]">
-            <div className="min-w-0 space-y-1.5">
-              <h2
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <BilingualText
+                as="h2"
                 id="active-coach-summary-title"
-                dir="auto"
-                className="font-display text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight leading-snug"
-              >
-                {activeSummary.title}
-              </h2>
+                variant="compact"
+                text={activeSummary.title}
+                className="font-display text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight leading-snug max-w-[74ch]"
+              />
               <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums leading-relaxed">
                 <span>{formatModeShortLabel(activeSummary.mode)}</span>
                 {activeSummary.thinkingDepth && (
@@ -1229,34 +1243,34 @@ export function MistakeCoachView({
                     className="w-4 h-4 mt-0.5 text-violet-600 dark:text-violet-400 shrink-0"
                     aria-hidden="true"
                   />
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1.5">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
                       Core root pattern
                     </p>
-                    <p
-                      dir="auto"
-                      className="text-sm sm:text-[15px] font-medium text-slate-900 dark:text-slate-100 leading-relaxed max-w-[74ch]"
-                    >
-                      {activeSummary.coreInsight}
-                    </p>
+                    <BilingualText
+                      text={activeSummary.coreInsight}
+                      className="text-sm sm:text-[15px] font-medium text-slate-900 dark:text-slate-100 max-w-[74ch]"
+                    />
                   </div>
                 </div>
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm leading-relaxed">
                 {activeSummary.overview && (
-                  <p dir="auto" className="text-slate-700 dark:text-slate-200 max-w-[68ch]">
-                    {activeSummary.overview}
-                  </p>
+                  <BilingualText
+                    text={activeSummary.overview}
+                    className="text-slate-700 dark:text-slate-200 max-w-[68ch]"
+                  />
                 )}
                 {activeSummary.trendAssessment && (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5 min-w-0">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Momentum &amp; progress
                     </p>
-                    <p dir="auto" className="text-slate-600 dark:text-slate-300 max-w-[68ch]">
-                      {activeSummary.trendAssessment}
-                    </p>
+                    <BilingualText
+                      text={activeSummary.trendAssessment}
+                      className="text-slate-600 dark:text-slate-300 max-w-[68ch]"
+                    />
                   </div>
                 )}
               </div>
@@ -1374,49 +1388,56 @@ export function MistakeCoachView({
                                   : ''}
                               </span>
                               <span aria-hidden="true" className="text-slate-400">·</span>
-                              <span className="text-slate-600 dark:text-slate-300">{item.when}</span>
+                              <BilingualText
+                                variant="inline"
+                                text={item.when}
+                                className="text-slate-600 dark:text-slate-300"
+                              />
                               <span aria-hidden="true" className="text-slate-400">·</span>
-                              <span className="text-slate-500 dark:text-slate-400">
-                                {item.triggerPattern}
-                              </span>
+                              <BilingualText
+                                variant="inline"
+                                text={item.triggerPattern}
+                                className="text-slate-500 dark:text-slate-400"
+                              />
                             </div>
 
-                            <p
-                              dir="auto"
-                              className={`text-sm sm:text-[15px] font-medium leading-snug ${
+                            <BilingualText
+                              variant="compact"
+                              text={item.title}
+                              className={`text-sm sm:text-[15px] font-medium leading-snug max-w-[74ch] ${
                                 isChecked
                                   ? 'text-slate-400 dark:text-slate-500 line-through'
                                   : 'text-slate-900 dark:text-slate-100'
                               }`}
-                            >
-                              {item.title}
-                            </p>
+                            />
 
                             {(item.ifThenCue || item.firstTenSecAction) && (
-                              <p
-                                dir="auto"
-                                className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed"
-                              >
+                              <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 max-w-[74ch]">
                                 {item.ifThenCue && (
-                                  <>
-                                    <span className="font-medium text-slate-800 dark:text-slate-200">
-                                      When:{' '}
+                                  <div className="flex items-start gap-1.5">
+                                    <span className="font-medium text-slate-800 dark:text-slate-200 shrink-0 leading-relaxed">
+                                      When:
                                     </span>
-                                    <span>{item.ifThenCue}</span>
-                                  </>
-                                )}
-                                {item.ifThenCue && item.firstTenSecAction && (
-                                  <span aria-hidden="true" className="mx-1.5 text-slate-400">→</span>
+                                    <BilingualText
+                                      variant="compact"
+                                      text={item.ifThenCue}
+                                      className="min-w-0 flex-1"
+                                    />
+                                  </div>
                                 )}
                                 {item.firstTenSecAction && (
-                                  <>
-                                    <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                                      First step:{' '}
+                                  <div className="flex items-start gap-1.5">
+                                    <span className="font-medium text-emerald-700 dark:text-emerald-400 shrink-0 leading-relaxed">
+                                      First step:
                                     </span>
-                                    <span>{item.firstTenSecAction}</span>
-                                  </>
+                                    <BilingualText
+                                      variant="compact"
+                                      text={item.firstTenSecAction}
+                                      className="min-w-0 flex-1"
+                                    />
+                                  </div>
                                 )}
-                              </p>
+                              </div>
                             )}
 
                             {item.evidence && (
@@ -1438,12 +1459,10 @@ export function MistakeCoachView({
                                   )}
                                 </button>
                                 {showEvidence && (
-                                  <p
-                                    dir="auto"
-                                    className="mt-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-[70ch]"
-                                  >
-                                    {item.evidence}
-                                  </p>
+                                  <BilingualText
+                                    text={item.evidence}
+                                    className="mt-2 text-xs text-slate-600 dark:text-slate-300 max-w-[70ch]"
+                                  />
                                 )}
                               </div>
                             )}
@@ -1463,13 +1482,16 @@ export function MistakeCoachView({
             {effectiveLens === 'loops' && activeRootLoops.length > 0 && (
               <section aria-label="Root recurring loops" className="divide-y divide-slate-100 dark:divide-[#1A2036]">
                 {activeRootLoops.map((loop, idx) => (
-                  <div key={`${idx}-${loop.name}`} className="py-4 space-y-2">
+                  <div key={`${idx}-${loop.name}`} className="py-4 space-y-2.5">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Repeat className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
-                        <h3 dir="auto" className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
-                          {loop.name}
-                        </h3>
+                      <div className="flex items-start gap-2 min-w-0">
+                        <Repeat className="w-4 h-4 mt-0.5 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
+                        <BilingualText
+                          as="h3"
+                          variant="compact"
+                          text={loop.name}
+                          className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white"
+                        />
                       </div>
                       <p className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
                         <span
@@ -1484,24 +1506,33 @@ export function MistakeCoachView({
                         {loop.frequencyNote ? (
                           <>
                             <span aria-hidden="true"> · </span>
-                            <span>{loop.frequencyNote}</span>
+                            <BilingualText variant="inline" text={loop.frequencyNote} />
                           </>
                         ) : null}
                       </p>
                     </div>
 
-                    <p dir="auto" className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed max-w-[74ch]">
-                      <span className="font-medium text-slate-500 dark:text-slate-400">Chain: </span>
-                      {loop.chainReaction}
-                    </p>
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Chain
+                      </p>
+                      <BilingualText
+                        text={loop.chainReaction}
+                        className="text-sm text-slate-800 dark:text-slate-200 max-w-[74ch]"
+                      />
+                    </div>
 
                     {loop.hiddenCause && (
-                      <p dir="auto" className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-[72ch]">
-                        <span className="font-medium text-slate-800 dark:text-slate-200">
-                          Hidden driver:{' '}
-                        </span>
-                        {loop.hiddenCause}
-                      </p>
+                      <div className="space-y-1">
+                        <p className="text-[11px] font-medium text-slate-800 dark:text-slate-200">
+                          Hidden driver
+                        </p>
+                        <BilingualText
+                          variant="compact"
+                          text={loop.hiddenCause}
+                          className="text-xs text-slate-600 dark:text-slate-300 max-w-[72ch]"
+                        />
+                      </div>
                     )}
 
                     {loop.affectedSubjects.length > 0 && (
@@ -1521,20 +1552,34 @@ export function MistakeCoachView({
                   <div key={idx} className="py-4 space-y-2">
                     <div className="flex items-start gap-2.5">
                       <Eye className="w-4 h-4 mt-0.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
-                      <div className="min-w-0 space-y-1.5">
-                        <p dir="auto" className="text-sm font-semibold text-slate-900 dark:text-white leading-snug">
-                          {spot.observation}
-                        </p>
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <BilingualText
+                          variant="compact"
+                          text={spot.observation}
+                          className="text-sm font-semibold text-slate-900 dark:text-white leading-snug"
+                        />
                         {spot.evidence && (
-                          <p dir="auto" className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                            Evidence: {spot.evidence}
-                          </p>
+                          <div className="space-y-0.5">
+                            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              Evidence
+                            </p>
+                            <BilingualText
+                              variant="compact"
+                              text={spot.evidence}
+                              className="text-xs text-slate-500 dark:text-slate-400"
+                            />
+                          </div>
                         )}
                         {spot.reframe && (
-                          <p dir="auto" className="text-sm text-emerald-700 dark:text-emerald-300 leading-relaxed max-w-[72ch]">
-                            <span className="font-semibold">Shift: </span>
-                            {spot.reframe}
-                          </p>
+                          <div className="space-y-0.5">
+                            <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              Shift
+                            </p>
+                            <BilingualText
+                              text={spot.reframe}
+                              className="text-sm text-emerald-700 dark:text-emerald-300 max-w-[72ch]"
+                            />
+                          </div>
                         )}
                       </div>
                     </div>
@@ -1556,17 +1601,26 @@ export function MistakeCoachView({
                     </div>
                     <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
                       {activeRecoveryScripts.map((script, idx) => (
-                        <li key={idx} className="py-3.5 space-y-1.5">
-                          <p dir="auto" className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                            When: {script.whenSlipping}
-                          </p>
-                          <p dir="auto" className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
-                            {script.resetAction}
-                          </p>
+                        <li key={idx} className="py-3.5 space-y-2">
+                          <div className="flex items-start gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+                            <span className="shrink-0">When:</span>
+                            <BilingualText
+                              variant="compact"
+                              text={script.whenSlipping}
+                              className="min-w-0 flex-1"
+                            />
+                          </div>
+                          <BilingualText
+                            variant="compact"
+                            text={script.resetAction}
+                            className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug"
+                          />
                           {script.whyItWorks && (
-                            <p dir="auto" className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                              {script.whyItWorks}
-                            </p>
+                            <BilingualText
+                              variant="compact"
+                              text={script.whyItWorks}
+                              className="text-xs text-slate-500 dark:text-slate-400"
+                            />
                           )}
                         </li>
                       ))}
@@ -1584,21 +1638,31 @@ export function MistakeCoachView({
                     </div>
                     <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
                       {activeExperiments.map((exp, idx) => (
-                        <li key={idx} className="py-3.5 space-y-1.5">
-                          <p dir="auto" className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
-                            {exp.action}
-                          </p>
+                        <li key={idx} className="py-3.5 space-y-2">
+                          <BilingualText
+                            variant="compact"
+                            text={exp.action}
+                            className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug"
+                          />
                           {exp.hypothesis && (
-                            <p dir="auto" className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                              <span className="font-medium">Why test this: </span>
-                              {exp.hypothesis}
-                            </p>
+                            <div className="flex items-start gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                              <span className="font-medium shrink-0">Why test this:</span>
+                              <BilingualText
+                                variant="compact"
+                                text={exp.hypothesis}
+                                className="min-w-0 flex-1"
+                              />
+                            </div>
                           )}
                           {exp.measure && (
-                            <p dir="auto" className="text-xs text-emerald-700 dark:text-emerald-400 leading-relaxed">
-                              <span className="font-medium">Measure: </span>
-                              {exp.measure}
-                            </p>
+                            <div className="flex items-start gap-1.5 text-xs text-emerald-700 dark:text-emerald-400">
+                              <span className="font-medium shrink-0">Measure:</span>
+                              <BilingualText
+                                variant="compact"
+                                text={exp.measure}
+                                className="min-w-0 flex-1"
+                              />
+                            </div>
                           )}
                         </li>
                       ))}
@@ -1624,21 +1688,27 @@ export function MistakeCoachView({
                   {activeSummary.dos.length > 0 ? (
                     <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
                       {activeSummary.dos.map((rule, idx) => (
-                        <li key={`${idx}-${rule.text.slice(0, 20)}`} className="py-3">
-                          <p dir="auto" className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
-                            {rule.text}
-                          </p>
-                          <p dir="auto" className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                        <li key={`${idx}-${rule.text.slice(0, 20)}`} className="py-3 space-y-1">
+                          <BilingualText
+                            variant="compact"
+                            text={rule.text}
+                            className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug"
+                          />
+                          <div className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed flex flex-wrap items-baseline gap-x-1.5">
                             <span className="font-medium text-emerald-700 dark:text-emerald-400">
                               {rule.category}
                             </span>
                             {rule.why ? (
                               <>
-                                <span aria-hidden="true"> · </span>
-                                <span>{rule.why}</span>
+                                <span aria-hidden="true">·</span>
+                                <BilingualText
+                                  variant="compact"
+                                  text={rule.why}
+                                  className="min-w-0 flex-1"
+                                />
                               </>
                             ) : null}
-                          </p>
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -1662,21 +1732,27 @@ export function MistakeCoachView({
                   {activeSummary.donts.length > 0 ? (
                     <ul className="divide-y divide-slate-100 dark:divide-[#1A2036]">
                       {activeSummary.donts.map((rule, idx) => (
-                        <li key={`${idx}-${rule.text.slice(0, 20)}`} className="py-3">
-                          <p dir="auto" className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
-                            {rule.text}
-                          </p>
-                          <p dir="auto" className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                        <li key={`${idx}-${rule.text.slice(0, 20)}`} className="py-3 space-y-1">
+                          <BilingualText
+                            variant="compact"
+                            text={rule.text}
+                            className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug"
+                          />
+                          <div className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed flex flex-wrap items-baseline gap-x-1.5">
                             <span className="font-medium text-rose-700 dark:text-rose-400">
                               {rule.category}
                             </span>
                             {rule.why ? (
                               <>
-                                <span aria-hidden="true"> · </span>
-                                <span>{rule.why}</span>
+                                <span aria-hidden="true">·</span>
+                                <BilingualText
+                                  variant="compact"
+                                  text={rule.why}
+                                  className="min-w-0 flex-1"
+                                />
                               </>
                             ) : null}
-                          </p>
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -1753,14 +1829,13 @@ export function MistakeCoachView({
                     className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 rounded"
                   >
                     <p
-                      dir="auto"
                       className={`text-sm font-medium truncate ${
                         isSelected
                           ? 'text-violet-700 dark:text-violet-300'
                           : 'text-slate-900 dark:text-slate-100'
                       }`}
                     >
-                      {item.title}
+                      <BilingualText variant="inline" text={item.title} />
                       {isPinned ? (
                         <span className="ml-2 text-[11px] font-medium text-violet-600 dark:text-violet-400">
                           · Pinned

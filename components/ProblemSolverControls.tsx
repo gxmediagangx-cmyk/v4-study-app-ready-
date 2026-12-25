@@ -147,7 +147,7 @@ export function ProblemSolverControls({
                       {selectedInCat}/{items.length}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2">
                     {items.map((skill) => {
                       const checked = activeSkills.includes(skill.id);
                       const disableUncheck = checked && activeSkills.length <= 1;

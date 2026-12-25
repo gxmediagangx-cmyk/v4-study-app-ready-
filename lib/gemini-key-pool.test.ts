@@ -195,3 +195,29 @@ test('noKeysConfigured error is thrown cleanly when env has zero keys', async ()
     (err: GeminiPoolError) => err.noKeysConfigured === true && err.status === 503
   );
 });
+
+test('mixed quota exhaustion and timeouts across keys preserve both diagnostic flags', async () => {
+  clearGeminiPoolCooldowns();
+  await assert.rejects(
+    () =>
+      runWithGeminiKeyPool({
+        models: ['gemini-helium'],
+        env: { GEMINI_API_KEY: 'k1', GEMINI_API_KEY_2: 'k2' },
+        clientFactory: fakeClientFactory,
+        execute: async ({ keyIndex }) => {
+          if (keyIndex === 0) {
+            const err = new Error('quota exceeded') as GeminiPoolError;
+            err.status = 429;
+            throw err;
+          }
+          const timeoutErr = new Error('Request timed out') as GeminiPoolError;
+          timeoutErr.status = 504;
+          throw timeoutErr;
+        },
+      }),
+    (err: GeminiPoolError) =>
+      err.allQuotaExhausted === true && err.timedOut === true && err.status === 504
+  );
+  clearGeminiPoolCooldowns();
+});
+

@@ -23,6 +23,41 @@ export const DOOM_COLORS = {
   emberWarm: '#C8A464',
 } as const;
 
+export type DoctorDoomWatchStyle = 'chronometer' | 'armor';
+
+export const DOCTOR_DOOM_STORAGE_KEYS = {
+  WATCH_STYLE: 'ruvo_doom_watch_style_v1',
+} as const;
+
+export interface DoctorDoomWatchStyleOption {
+  id: DoctorDoomWatchStyle;
+  label: string;
+  hint: string;
+}
+
+export const DOCTOR_DOOM_WATCH_STYLES: readonly DoctorDoomWatchStyleOption[] = [
+  {
+    id: 'chronometer',
+    label: 'Chronometer',
+    hint: 'Forged obsidian-titanium & rotating astrolabe bezel',
+  },
+  {
+    id: 'armor',
+    label: 'Doom Armor',
+    hint: 'Sculpted steel hood & emerald core sapphire dial',
+  },
+];
+
+export function normalizeDoomWatchStyle(raw: string | null | undefined): DoctorDoomWatchStyle {
+  return raw === 'armor' ? 'armor' : 'chronometer';
+}
+
+export function computeDoomArcDashOffset(ratio: number, circumference: number): number {
+  const clamped = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+  const safeC = Number.isFinite(circumference) && circumference > 0 ? circumference : 0;
+  return Number((safeC * (1 - clamped)).toFixed(3));
+}
+
 export interface Point2D {
   x: number;
   y: number;

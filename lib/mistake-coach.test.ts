@@ -247,9 +247,11 @@ test('coach daily checklist state toggles cleanly and auto-resets on a new day',
 
 import {
   composeMistakeCoachSystemInstruction,
+  composeProblemSolverSystemInstruction,
   MISTAKE_COACH_MODES,
   MISTAKE_COACH_SKILL_CATEGORIES,
   MISTAKE_COACH_SKILLS,
+  pickAutoSkillsForMessage,
   sanitizeMistakeCoachMode,
   sanitizeMistakeCoachSkills,
 } from './mistake-coach-skills.ts';
@@ -260,24 +262,42 @@ import {
 
 test('coaching modes and skills sanitize safely and compose rich multi-skill prompts', () => {
   assert.equal(MISTAKE_COACH_MODES.length, 5);
-  assert.equal(MISTAKE_COACH_SKILLS.length, 16);
+  assert.equal(MISTAKE_COACH_SKILLS.length, 20);
   assert.equal(MISTAKE_COACH_SKILL_CATEGORIES.length, 4);
   for (const cat of MISTAKE_COACH_SKILL_CATEGORIES) {
-    assert.ok(
-      MISTAKE_COACH_SKILLS.some((s) => s.category === cat.id),
-      `Category ${cat.id} must have skills`
-    );
+    const inCat = MISTAKE_COACH_SKILLS.filter((s) => s.category === cat.id);
+    assert.equal(inCat.length, 5, `Category ${cat.id} must have 5 balanced skills`);
   }
   assert.equal(sanitizeMistakeCoachMode('unknown-mode'), 'daily-guard');
   assert.equal(sanitizeMistakeCoachMode('exam-prep'), 'exam-prep');
 
-  const skills = sanitizeMistakeCoachSkills(['exam-shield', 'bad-skill', 'exam-shield', 'blind-spot-finder']);
-  assert.deepEqual(skills, ['exam-shield', 'blind-spot-finder']);
+  const skills = sanitizeMistakeCoachSkills([
+    'exam-shield',
+    'bad-skill',
+    'exam-shield',
+    'blind-spot-finder',
+    'resistance-decoder',
+    'exam-mistake-autopsy',
+    'late-night-triage',
+    'spaced-revision-radar',
+  ]);
+  assert.deepEqual(skills, [
+    'exam-shield',
+    'blind-spot-finder',
+    'resistance-decoder',
+    'exam-mistake-autopsy',
+    'late-night-triage',
+    'spaced-revision-radar',
+  ]);
 
   const prompt = composeMistakeCoachSystemInstruction('exam-prep', skills, true, 'both');
   assert.match(prompt, /BEFORE AN EXAM/);
   assert.match(prompt, /SKILL \[EXAM MISTAKES\]/);
   assert.match(prompt, /SKILL \[HIDDEN TRAPS\]/);
+  assert.match(prompt, /SKILL \[RESISTANCE DECODER\]/);
+  assert.match(prompt, /SKILL \[EXAM MISTAKE AUTOPSY\]/);
+  assert.match(prompt, /SKILL \[LATE-NIGHT TRIAGE\]/);
+  assert.match(prompt, /SKILL \[SPACED REVISION RADAR\]/);
   assert.match(prompt, /PROGRESS CHECK/);
   assert.match(prompt, /ENGLISH \+ ARABIC TOGETHER/);
 });
@@ -520,3 +540,75 @@ test('sanitizeMistakeCoachChatMessages preserves bilingual voice messages and dr
   assert.match(context, /Opened phone during lecture/);
   assert.match(context, /English \+ Arabic/i);
 });
+
+test('pickAutoSkillsForMessage chooses sharp bilingual skills from text and local clock context', () => {
+  const late = pickAutoSkillsForMessage({
+    message: 'I am exhausted, what stays tonight?',
+    localHour: 23,
+    hoursUntilBedtime: 1,
+  });
+  assert.ok(late.skills.includes('late-night-triage'));
+  assert.ok(late.skills.includes('resistance-decoder') || late.skills.includes('if-then-architect'));
+
+  const arExam = pickAutoSkillsForMessage({
+    message: 'عندي امتحان فيزياء بكرة ونسيت أراجع الغلطات القديمة',
+    localHour: 15,
+  });
+  assert.ok(arExam.skills.includes('exam-mistake-autopsy'));
+  assert.ok(arExam.skills.includes('spaced-revision-radar'));
+
+  const stalling = pickAutoSkillsForMessage({
+    message: 'مش قادر أبدأ وبمسك الموبايل وبسمع موسيقى',
+    localHour: 14,
+  });
+  assert.ok(stalling.skills.includes('resistance-decoder'));
+
+  const francoTired = pickAutoSkillsForMessage({
+    message: 't3ban w zeh2t msh 3aref abda2',
+    localHour: 16,
+  });
+  assert.ok(francoTired.skills.includes('late-night-triage'));
+  assert.ok(francoTired.skills.includes('resistance-decoder'));
+
+  const fallback = pickAutoSkillsForMessage({
+    message: 'hey',
+    localHour: 12,
+  });
+  assert.deepEqual(fallback.skills, ['pattern-hunter', 'if-then-architect']);
+});
+
+test('chat and problem-solver prompts handle tired short prompts and external-paper backlog, and messages preserve clarifyingCheck & autoSkills', () => {
+  const chatPrompt = composeMistakeCoachChatSystemInstruction('both', 'daily-guard', true);
+  assert.match(chatPrompt, /EXTERNAL PAPER/);
+  assert.match(chatPrompt, /exhausted|tired/i);
+  assert.match(chatPrompt, /targetId/);
+
+  const solverPrompt = composeProblemSolverSystemInstruction({
+    language: 'both',
+    hasLiveTools: true,
+  });
+  assert.match(solverPrompt, /EXTERNAL PAPER/);
+  assert.match(solverPrompt, /ruvo-choices/);
+  assert.match(solverPrompt, /targetId/);
+
+  const sanitized = sanitizeMistakeCoachChatMessages([
+    {
+      id: 'ms1',
+      role: 'assistant',
+      text: 'Quick choice:',
+      createdAtMs: 500,
+      autoSkills: ['late-night-triage', 'resistance-decoder'],
+      clarifyingCheck: {
+        question: 'Stop soon or push?',
+        options: [
+          { id: 'o1', label: 'Stop soon', replyText: 'Stop soon and sleep.' },
+          { id: 'o2', label: 'Push 25m', replyText: 'Give me one 25m block.' },
+        ],
+      },
+    },
+  ]);
+  assert.equal(sanitized.length, 1);
+  assert.deepEqual(sanitized[0].autoSkills, ['late-night-triage', 'resistance-decoder']);
+  assert.equal(sanitized[0].clarifyingCheck?.options.length, 2);
+});
+

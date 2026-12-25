@@ -11,8 +11,10 @@ import {
   type MistakeCoachSkillId,
 } from './mistake-coach-skills.ts';
 import {
+  sanitizeClarifyingCheck,
   sanitizeCoachActionProposals,
   type CoachActionProposal,
+  type CoachClarifyingCheck,
 } from './coach-memory.ts';
 import {
   getMistakeCategoryMeta,
@@ -1434,6 +1436,8 @@ export interface MistakeCoachChatMessage {
   modelUsed?: string;
   toolsUsed?: MistakeCoachChatToolTrace[];
   actions?: CoachActionProposal[];
+  clarifyingCheck?: CoachClarifyingCheck;
+  autoSkills?: MistakeCoachSkillId[];
   agentSteps?: CoachAgentStep[];
   elapsedMs?: number;
 }
@@ -1507,6 +1511,18 @@ export function sanitizeMistakeCoachChatMessages(
       const cleanActions = sanitizeCoachActionProposals(obj.actions);
       if (cleanActions.length > 0) {
         msg.actions = cleanActions;
+      }
+    }
+    if (obj.clarifyingCheck) {
+      const cleanCheck = sanitizeClarifyingCheck(obj.clarifyingCheck);
+      if (cleanCheck) {
+        msg.clarifyingCheck = cleanCheck;
+      }
+    }
+    if (Array.isArray(obj.autoSkills) && obj.autoSkills.length > 0) {
+      const validIds = sanitizeMistakeCoachSkills(obj.autoSkills).slice(0, 6);
+      if (validIds.length > 0) {
+        msg.autoSkills = validIds;
       }
     }
     if (Array.isArray(obj.agentSteps) && obj.agentSteps.length > 0) {

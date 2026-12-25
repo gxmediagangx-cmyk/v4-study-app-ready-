@@ -186,9 +186,21 @@ test('composeProblemSolverSystemInstruction enforces non-dogmatic trade-off reas
   const guardrails = composeProblemSolverSystemInstruction({
     language: 'en',
     perspective: 'guardrails',
+    activeSkills: [
+      'resistance-decoder',
+      'exam-mistake-autopsy',
+      'late-night-triage',
+      'spaced-revision-radar',
+    ],
+    hasLiveTools: true,
   });
   assert.ok(guardrails.includes('WATCH OLD TRAPS'));
   assert.ok(guardrails.includes('ENGLISH ONLY'));
+  assert.ok(guardrails.includes('20 TOOLS'));
+  assert.ok(guardrails.includes('SKILL [RESISTANCE DECODER]'));
+  assert.ok(guardrails.includes('SKILL [EXAM MISTAKE AUTOPSY]'));
+  assert.ok(guardrails.includes('SKILL [LATE-NIGHT TRIAGE]'));
+  assert.ok(guardrails.includes('SKILL [SPACED REVISION RADAR]'));
 });
 
 test('all three coach prompt builders frame Daily Notes and Schedule as neutral open context', () => {

@@ -544,6 +544,33 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMistakeCoachThreadMessageMap(msg) {
+      return msg is map
+        && msg.keys().hasAll(['id', 'role', 'text'])
+        && msg.id is string && msg.id.size() >= 1 && msg.id.size() <= 128
+        && msg.role is string && msg.role in ['user', 'assistant']
+        && msg.text is string && msg.text.size() >= 1 && msg.text.size() <= 20000;
+    }
+
+    function isValidMistakeCoachThread(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'workspace', 'title', 'messages', 'messageCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && data.workspace is string && data.workspace in ['chat', 'problem-solver']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 1000
+        && data.messages is list
+        && data.messages.size() >= 1
+        && data.messages.size() <= 60
+        && isValidMistakeCoachThreadMessageMap(data.messages[0])
+        && data.messageCount is number && data.messageCount >= 1
+        && (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 1))
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 1))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId}/private/{docId} {
       allow get: if isOwner(userId) && isValidId(userId) && docId in ['profile', 'preferences'];
@@ -761,6 +788,25 @@ service cloud.firestore {
         && isCreatedAtPreservedOrBackfilled()
         && incoming().updatedAt == request.time;
       allow delete: if isOwner(userId) && isValidId(userId) && isValidId(summaryId);
+    }
+
+    match /users/{userId}/mistakeCoachThreads/{threadId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(threadId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(threadId)
+        && isValidMistakeCoachThread(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(threadId)
+        && isValidMistakeCoachThread(incoming(), userId)
+        && isOwnerPreservedOrBackfilled(userId)
+        && isCreatedAtPreservedOrBackfilled()
+        && incoming().updatedAt == request.time;
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(threadId);
     }
   }
 }

@@ -1012,6 +1012,66 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MistakeCoachChatThread": {
+      "title": "MistakeCoachChatThread",
+      "description": "Saved conversation history thread from Mistake Coach Chat & Voice or Solve a Problem.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspace": {
+          "type": "string",
+          "enum": ["chat", "problem-solver"],
+          "description": "Coach tab workspace where the thread was created."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short conversation title derived from the first user message (rules allow <= 1000 UTF-8 bytes).",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "messages": {
+          "type": "array",
+          "description": "Ordered list of up to 40 conversation messages (rules allow <= 60)."
+        },
+        "messageCount": {
+          "type": "number",
+          "description": "Total number of messages in this thread (>= 1)."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in epoch milliseconds."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client last-message/update timestamp in epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "workspace",
+        "title",
+        "messages",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1062,6 +1122,10 @@
     "/users/{userId}/mistakeCoachSummaries/{summaryId}": {
       "schema": { "$ref": "#/entities/MistakeCoachSummary" },
       "description": "Saved AI Mistake Coach Do & Don't summaries generated from the user's logged mistakes."
+    },
+    "/users/{userId}/mistakeCoachThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/MistakeCoachChatThread" },
+      "description": "Saved Mistake Coach Chat & Voice and Solve a Problem conversation history threads."
     }
   }
 }

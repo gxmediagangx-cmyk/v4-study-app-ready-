@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   countCoachMemoryItems,
   createEmptyCoachMemory,
+  extractClarifyingChoices,
   extractCoachActionProposals,
   formatCoachMemoryForPrompt,
   getExamCountdownLabel,
@@ -152,3 +153,87 @@ test('extractCoachActionProposals ignores malformed JSON blocks gracefully', () 
   ]);
   assert.equal(sanitized[0].applied, true);
 });
+
+test('sanitizeCoachActionProposals supports resolve_mistake, complete_memory_promise, and validated update_schedule_override', () => {
+  const res = sanitizeCoachActionProposals([
+    {
+      kind: 'resolve_mistake',
+      targetId: 'mk_12',
+      title: 'Skipped unit conversion',
+      subject: 'Physics',
+      summary: 'Did not repeat for 7 days',
+    },
+    {
+      kind: 'complete_memory_promise',
+      targetId: 'prom_4',
+      title: 'Sleep before midnight',
+      summary: 'Kept it 3 nights straight',
+    },
+    {
+      kind: 'update_schedule_override',
+      targetId: 'ev_wed_phys',
+      title: 'Physics Lecture',
+      targetDateKey: '2026-12-30',
+      startTime: '16:30',
+      endTime: '18:00',
+      notes: 'Moved by teacher',
+    },
+    {
+      kind: 'update_schedule_override',
+      title: 'Missing date should be dropped',
+      startTime: '16:30',
+    },
+    {
+      kind: 'update_schedule_override',
+      title: 'No changes should be dropped',
+      targetDateKey: '2026-12-30',
+    },
+    {
+      kind: 'update_schedule_override',
+      title: 'Skip Math Friday',
+      targetDateKey: '2026-12-26',
+      cancelled: true,
+    },
+  ]);
+
+  assert.equal(res.length, 4);
+  assert.equal(res[0].kind, 'resolve_mistake');
+  assert.equal(res[0].targetId, 'mk_12');
+  assert.equal(res[1].kind, 'complete_memory_promise');
+  assert.equal(res[1].targetId, 'prom_4');
+  assert.equal(res[2].kind, 'update_schedule_override');
+  assert.equal(res[2].startTime, '16:30');
+  assert.equal(res[2].endTime, '18:00');
+  assert.equal(res[3].kind, 'update_schedule_override');
+  assert.equal(res[3].cancelled, true);
+});
+
+test('extractClarifyingChoices parses valid English/Arabic options and safely ignores malformed or tiny blocks', () => {
+  const validRaw = [
+    'Before picking tonight’s plan:',
+    '```ruvo-choices',
+    JSON.stringify({
+      question: 'What matters most right now? / إيه الأهم دلوقتي؟',
+      options: [
+        { label: 'Protect sleep (30m)', replyText: 'Keep it under 30 minutes and protect sleep.' },
+        { label: 'Exam push tonight', replyText: 'Focus on the exam tomorrow night.' },
+      ],
+    }),
+    '```',
+  ].join('\n');
+
+  const parsed = extractClarifyingChoices(validRaw);
+  assert.equal(parsed.cleanText, 'Before picking tonight’s plan:');
+  assert.ok(parsed.clarifyingCheck);
+  assert.equal(parsed.clarifyingCheck?.options.length, 2);
+
+  const malformed = extractClarifyingChoices('Short answer.\n```ruvo-choices\n{broken\n```');
+  assert.equal(malformed.cleanText, 'Short answer.');
+  assert.equal(malformed.clarifyingCheck, undefined);
+
+  const singleOption = extractClarifyingChoices(
+    'Pick one:\n```ruvo-choices\n{"question":"Only one?","options":[{"label":"Yes"}]}\n```'
+  );
+  assert.equal(singleOption.clarifyingCheck, undefined);
+});
+

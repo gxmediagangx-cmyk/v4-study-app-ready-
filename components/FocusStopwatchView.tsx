@@ -42,9 +42,15 @@ import {
   type StudyTask,
 } from '@/lib/daily-tracker';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
-import { DoctorDoomStopwatchFX } from './DoctorDoomEffects';
+import { DoctorDoomStopwatchFX, useIsDoctorDoomTheme } from './DoctorDoomEffects';
+import { DoctorDoomArmorWatch, DoctorDoomWatchSwitcher } from './DoctorDoomWatch';
 import { IronManStopwatchDial, useIronManThemeState } from './IronManStopwatch';
 import { getIronManPalette } from '@/lib/iron-man-fx';
+import {
+  DOCTOR_DOOM_STORAGE_KEYS,
+  normalizeDoomWatchStyle,
+  type DoctorDoomWatchStyle,
+} from '@/lib/doctor-doom-fx';
 import { StopwatchHistorySection } from './StopwatchHistorySection';
 import { getSubjectIcon } from './subject-icons';
 
@@ -197,6 +203,28 @@ export function FocusStopwatchView({
 }: FocusStopwatchViewProps) {
   const { suitVariant: ironManSuit } = useIronManThemeState();
   const ironManPalette = ironManSuit ? getIronManPalette(ironManSuit) : null;
+  const { isDoom } = useIsDoctorDoomTheme();
+  const [doomWatchStyle, setDoomWatchStyle] = useState<DoctorDoomWatchStyle>('chronometer');
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(DOCTOR_DOOM_STORAGE_KEYS.WATCH_STYLE);
+      if (saved) {
+        Promise.resolve().then(() => setDoomWatchStyle(normalizeDoomWatchStyle(saved)));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleSelectDoomWatchStyle = (next: DoctorDoomWatchStyle) => {
+    setDoomWatchStyle(next);
+    try {
+      window.localStorage.setItem(DOCTOR_DOOM_STORAGE_KEYS.WATCH_STYLE, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
   const [localPreferredSubtasks, setLocalPreferredSubtasks] = useState<
     Record<string, string | null>
   >({});
@@ -905,7 +933,15 @@ export function FocusStopwatchView({
           )}
         </div>
 
-        {/* Circular Stopwatch Dial (Realistic 3-style watch strictly inside Iron Man themes) */}
+        {/* Doctor Doom Watch Style Switcher (Chronometer + Doom Armor 2nd Watch) */}
+        {isDoom && (
+          <DoctorDoomWatchSwitcher
+            watchStyle={doomWatchStyle}
+            onSelectStyle={handleSelectDoomWatchStyle}
+          />
+        )}
+
+        {/* Circular Stopwatch Dial */}
         {ironManSuit ? (
           <IronManStopwatchDial
             suitVariant={ironManSuit}
@@ -924,6 +960,19 @@ export function FocusStopwatchView({
             isSavedStopped={isSavedStopped}
             isOverTarget={watchOverTarget}
             splitCount={currentTask.focusSplits?.length ?? 0}
+          />
+        ) : isDoom && doomWatchStyle === 'armor' ? (
+          <DoctorDoomArmorWatch
+            watchFocusLabel={watchFocusLabel}
+            watchFocusSec={watchFocusSec}
+            watchFocusClockText={formatLiveTimerClock(watchFocusSec)}
+            sharedElapsedClockText={formatLiveTimerClock(sharedSession.sharedElapsedSec)}
+            focusedRatio={focusedRatio}
+            focusedHoursCompleted={focusedHoursCompleted}
+            isRunning={isRunning}
+            isPaused={isPaused}
+            isFinished={isFinished}
+            isOverTarget={watchOverTarget}
           />
         ) : (
         <div className="doom-dial-shell relative mt-6 w-[292px] h-[292px] sm:w-[356px] sm:h-[356px] flex items-center justify-center select-none">
@@ -1250,17 +1299,58 @@ export function FocusStopwatchView({
 
         {/* Dial Ring Key */}
         <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-          {(() => {
+          {isDoom && doomWatchStyle === 'armor' ? (
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                style={{
+                  backgroundColor: isPaused || watchOverTarget ? '#D49A2A' : '#1EE868',
+                }}
+                className="w-2.5 h-2.5 rounded-full"
+                aria-hidden="true"
+              />
+              <span>
+                Focused Time loop{' '}
+                <span
+                  style={{
+                    color: isPaused || watchOverTarget ? '#E7B64C' : '#35EE78',
+                  }}
+                  className="font-medium"
+                >
+                  (
+                  {isPaused
+                    ? 'Paused'
+                    : isRunning
+                    ? 'Active'
+                    : isSavedStopped
+                    ? 'Saved'
+                    : isFinished
+                    ? 'Done'
+                    : 'Ready'}
+                  )
+                </span>
+              </span>
+            </span>
+          ) : (() => {
             const ironOuterColor = ironManPalette
               ? isFinished
-                ? ironManPalette.doneEmerald
+                ? ironManPalette.ringFocusedFinished
                 : watchOverTarget || isPaused
-                ? ironManPalette.pausedAmber
+                ? ironManPalette.ringFocusedPaused
                 : isRunning
-                ? ironManPalette.arcCyan
-                : ironManPalette.armorGold
+                ? ironManPalette.ringFocusedRunning
+                : ironManPalette.ringFocusedIdle
               : null;
-            const ironInnerColor = ironManPalette ? ironManPalette.armorGold : null;
+            const ironOuterTextColor = ironManPalette
+              ? isFinished
+                ? ironManPalette.ringFocusedFinishedCore
+                : watchOverTarget || isPaused
+                ? ironManPalette.ringFocusedPausedCore
+                : isRunning
+                ? ironManPalette.ringFocusedRunningCore
+                : ironManPalette.ringFocusedIdleCore
+              : null;
+            const ironInnerColor = ironManPalette ? ironManPalette.ringElapsed : null;
+            const ironInnerTextColor = ironManPalette ? ironManPalette.ringElapsedCore : null;
             return (
               <>
                 <span className="inline-flex items-center gap-1.5">
@@ -1272,8 +1362,8 @@ export function FocusStopwatchView({
                   <span>
                     Outer ring: Focused{' '}
                     <span
-                      style={ironOuterColor ? { color: ironOuterColor } : undefined}
-                      className={ironOuterColor ? undefined : focusedTextClass}
+                      style={ironOuterTextColor ? { color: ironOuterTextColor } : undefined}
+                      className={ironOuterTextColor ? 'font-medium' : focusedTextClass}
                     >
                       (
                       {isPaused
@@ -1299,8 +1389,8 @@ export function FocusStopwatchView({
                   <span>
                     Inner ring:{' '}
                     <span
-                      style={ironManPalette ? { color: ironManPalette.armorGoldBright } : undefined}
-                      className={ironManPalette ? undefined : 'text-sky-700 dark:text-sky-400'}
+                      style={ironInnerTextColor ? { color: ironInnerTextColor } : undefined}
+                      className={ironInnerTextColor ? 'font-medium' : 'text-sky-700 dark:text-sky-400'}
                     >
                       Elapsed{isSharedElapsedRunning ? ' (Running)' : ''}
                     </span>

@@ -36,6 +36,7 @@ import {
   saveBacklogJobToCloud,
   saveDailyState,
   saveMistakeCoachSummaryToCloud,
+  saveMistakeCoachThreadToCloud,
   saveMistakeToCloud,
   saveOtherStuffToCloud,
   saveQuestionMissionToCloud,
@@ -47,6 +48,7 @@ import {
   subscribeToBacklogJobs,
   subscribeToDailyState,
   subscribeToMistakeCoachSummaries,
+  subscribeToMistakeCoachThreads,
   subscribeToMistakes,
   subscribeToOtherStuff,
   subscribeToQuestionMissions,
@@ -58,6 +60,12 @@ import {
   subscribeToUserPreferences,
   upsertUserProfile,
 } from '@/lib/firestore-sync';
+import {
+  clearLocalCoachChatThreadsCopy,
+  loadLocalCoachChatThreads,
+  mergeCoachChatThreads,
+  type MistakeCoachChatThread,
+} from '@/lib/coach-chat-history';
 import {
   createEmptyNextStudyFocus,
   createHydrationSafeState,
@@ -221,6 +229,7 @@ export function useRuvoAuthAndSync() {
   const [questionMissions, setQuestionMissions] = useState<QuestionMission[]>([]);
   const [questionTemplates, setQuestionTemplates] = useState<QuestionMissionTemplate[]>([]);
   const [mistakeCoachSummaries, setMistakeCoachSummaries] = useState<MistakeCoachSummary[]>([]);
+  const [mistakeCoachThreads, setMistakeCoachThreads] = useState<MistakeCoachChatThread[]>([]);
   const [stopwatchLogs, setStopwatchLogs] = useState<StopwatchLogEntry[]>([]);
   const [selectedAvatarId, setSelectedAvatarId] = useState<string | null>(null);
   const [nextFocus, setNextFocus] = useState<NextStudyFocusState>(() =>
@@ -478,6 +487,7 @@ export function useRuvoAuthAndSync() {
       setQuestionMissions(loadLocalQuestionMissions());
       setQuestionTemplates(loadLocalQuestionTemplates());
       setMistakeCoachSummaries(loadLocalMistakeCoachSummaries());
+      setMistakeCoachThreads(loadLocalCoachChatThreads());
       setStopwatchLogs(loadLocalStopwatchLogs());
       setSelectedAvatarId(loadSelectedAvatarId());
       setNextFocus(loadLocalNextFocus(loadedState.dateKey));
@@ -536,6 +546,7 @@ export function useRuvoAuthAndSync() {
         setQuestionMissions(loadLocalQuestionMissions());
         setQuestionTemplates(loadLocalQuestionTemplates());
         setMistakeCoachSummaries(loadLocalMistakeCoachSummaries());
+        setMistakeCoachThreads(loadLocalCoachChatThreads());
         setStopwatchLogs(loadLocalStopwatchLogs());
       } else if (!nextUser.emailVerified) {
         setSyncError(
@@ -577,6 +588,7 @@ export function useRuvoAuthAndSync() {
     let questionMissionsMerged = false;
     let questionTemplatesMerged = false;
     let mistakeCoachMerged = false;
+    let mistakeCoachThreadsMerged = false;
     let stopwatchLogsMerged = false;
     const attemptedClearedLogIds = new Set<string>();
     let prefsMerged = false;
@@ -1011,6 +1023,51 @@ export function useRuvoAuthAndSync() {
       }
     );
 
+    const unsubMistakeCoachThreads = subscribeToMistakeCoachThreads(
+      user.uid,
+      (cloudThreads, fromCache) => {
+        if (cancelled) return;
+        if (!fromCache) markTargetSynced('mistakeCoachThreads');
+        const localThreads = loadLocalCoachChatThreads();
+        const combined =
+          localThreads.length > 0
+            ? mergeCoachChatThreads(localThreads, cloudThreads)
+            : cloudThreads;
+        setMistakeCoachThreads(combined);
+        if (!mistakeCoachThreadsMerged && !fromCache) {
+          mistakeCoachThreadsMerged = true;
+          const cloudById = new Map(cloudThreads.map((t) => [t.id, t]));
+          const toSync = combined.filter((t) => {
+            const c = cloudById.get(t.id);
+            return !c || t.updatedAtMs > c.updatedAtMs || t.messageCount > c.messageCount;
+          });
+          if (toSync.length > 0) {
+            Promise.all(
+              toSync.map((t) =>
+                saveMistakeCoachThreadToCloud(user.uid, t, cloudById.has(t.id))
+              )
+            )
+              .then(() => {
+                if (!cancelled) clearLocalCoachChatThreadsCopy();
+              })
+              .catch((err) => {
+                if (!cancelled) reportTargetSyncError('mistakeCoachThreads', err);
+              });
+          } else {
+            clearLocalCoachChatThreadsCopy();
+          }
+        }
+      },
+      (err) => {
+        if (!cancelled) {
+          setMistakeCoachThreads((prev) =>
+            prev.length > 0 ? prev : loadLocalCoachChatThreads()
+          );
+          reportTargetSyncError('mistakeCoachThreads', err);
+        }
+      }
+    );
+
     const unsubPrefs = subscribeToUserPreferences(
       user.uid,
       (cloudPrefs, exists, fromCache) => {
@@ -1263,6 +1320,7 @@ export function useRuvoAuthAndSync() {
       unsubQuestionMissions();
       unsubQuestionTemplates();
       unsubMistakeCoach();
+      unsubMistakeCoachThreads();
       unsubStopwatchLogs();
       unsubPrefs();
     };
@@ -1438,6 +1496,8 @@ export function useRuvoAuthAndSync() {
     setQuestionTemplates,
     mistakeCoachSummaries,
     setMistakeCoachSummaries,
+    mistakeCoachThreads,
+    setMistakeCoachThreads,
     stopwatchLogs,
     setStopwatchLogs,
     selectedAvatarId,

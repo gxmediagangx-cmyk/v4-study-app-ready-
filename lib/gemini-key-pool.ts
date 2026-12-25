@@ -154,6 +154,18 @@ export function isModelUnavailableError(err: unknown): boolean {
   return /model.*not found|unsupported model/i.test(msg);
 }
 
+export function isPoolTimeoutError(err: unknown): boolean {
+  if (err && typeof err === 'object' && 'timedOut' in err && (err as { timedOut?: unknown }).timedOut === true) {
+    return true;
+  }
+  const status = getUpstreamStatus(err);
+  if (status === 504 || status === 408) return true;
+  const msg = getErrorMessage(err);
+  return /timeout|timed\s*out|deadline[-_ ]?exceeded|ETIMEDOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT/i.test(
+    msg
+  );
+}
+
 export function isRetryableServerError(err: unknown): boolean {
   const status = getUpstreamStatus(err);
   if (status === 500 || status === 502 || status === 503 || status === 504) return true;
@@ -502,7 +514,7 @@ export async function runWithGeminiKeyPool<T>(options: {
         throw err;
       }
 
-      if (typedErr.timedOut) {
+      if (isPoolTimeoutError(err)) {
         sawTimeout = true;
         markSlotCooldown(slot.apiKey, slot.model, 15 * 1000, nowFn());
         options.onEvent?.({
@@ -513,7 +525,7 @@ export async function runWithGeminiKeyPool<T>(options: {
           keyIndex: slot.keyIndex,
           durationMs,
           reason: 'timeout',
-          statusCode: 504,
+          statusCode: statusCode ?? 504,
           message: safeMsg(err) || 'Timed out waiting for model reply.',
         });
         continue;
@@ -608,11 +620,17 @@ export async function runWithGeminiKeyPool<T>(options: {
 
   const finalErr: GeminiPoolError =
     lastError instanceof Error ? lastError : new Error('All Gemini API slots failed.');
-  if (sawQuota && !sawTimeout) {
+  if (sawQuota) {
     finalErr.allQuotaExhausted = true;
-    finalErr.status = 429;
-  } else if (sawTimeout && !sawQuota) {
+  }
+  if (sawTimeout) {
     finalErr.timedOut = true;
+  }
+  if (sawQuota && sawTimeout) {
+    finalErr.status = isPoolTimeoutError(lastError) ? 504 : 429;
+  } else if (sawQuota) {
+    finalErr.status = 429;
+  } else if (sawTimeout) {
     finalErr.status = 504;
   }
   throw finalErr;

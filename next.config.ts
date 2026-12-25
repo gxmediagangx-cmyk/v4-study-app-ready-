@@ -26,6 +26,7 @@ export default function createNextConfig(phase: string): NextConfig {
     },
     // Allow access to remote image placeholder.
     images: {
+      qualities: [75, 100],
       remotePatterns: [
         {
           protocol: 'https',

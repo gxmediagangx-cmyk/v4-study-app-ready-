@@ -28,6 +28,8 @@ import {
   generateGearTeeth,
   generateLightningBolt,
   isDoctorDoomSurface,
+  normalizeDoomWatchStyle,
+  computeDoomArcDashOffset,
 } from './doctor-doom-fx.ts';
 
 function relativeLuminance(hex: string): number {
@@ -315,4 +317,14 @@ test('Doctor Doom lightning generator produces valid branching bolts and flicker
 
   assert.equal(computeBezelReflectionAngle(100, 100, 100, 100, 1.25), 1.25);
   assert.ok(Math.abs(computeBezelReflectionAngle(200, 100, 100, 100, 1.25)) < 1e-6);
+
+  assert.equal(normalizeDoomWatchStyle('chronometer'), 'chronometer');
+  assert.equal(normalizeDoomWatchStyle('armor'), 'armor');
+  assert.equal(normalizeDoomWatchStyle('invalid'), 'chronometer');
+  assert.equal(normalizeDoomWatchStyle(null), 'chronometer');
+
+  assert.equal(computeDoomArcDashOffset(0, 1000), 1000);
+  assert.equal(computeDoomArcDashOffset(0.42, 1000), 580);
+  assert.equal(computeDoomArcDashOffset(1, 1000), 0);
+  assert.equal(computeDoomArcDashOffset(1.4, 1000), 0);
 });
