@@ -168,15 +168,16 @@ import {
 } from '@/lib/daily-tracker';
 import {
   addPendingClearedStopwatchLogIds,
+  clearAllSyncedLocalCopies,
   clearLocalBacklogCopy,
   clearLocalMistakeCoachSummariesCopy,
   clearLocalMistakesCopy,
   clearLocalOtherStuffCopy,
-  clearLocalPhoneCopy,
   clearLocalQuestionMissionsCopy,
   clearLocalQuestionTemplatesCopy,
   clearLocalRecordsCopy,
   clearLocalScheduleCopy,
+  clearLocalStateOnly,
   clearLocalStopwatchLogsCopy,
   clearLocalTemplatesCopy,
   clearPendingClearedStopwatchLogIds,
@@ -223,7 +224,6 @@ import {
 import { useCodexBridge } from '@/hooks/useCodexBridge';
 import {
   FIRESTORE_RULES_CONSOLE_URL,
-  formatCloudErrorMessage,
   useRuvoAuthAndSync,
 } from '@/hooks/useRuvoAuthAndSync';
 import { AchievementsPanel } from './AchievementsPanel';
@@ -449,6 +449,8 @@ function MizanWorkspace() {
     hydrated,
     syncError,
     setSyncError,
+    clearLocalIfSynced,
+    reportTargetSyncError,
     flushPendingNoteSave,
     persistState,
     syncUserPreferences,
@@ -548,14 +550,14 @@ function MizanWorkspace() {
       if (canCloudSync && user) {
         saveStopwatchLogToCloud(user.uid, clean)
           .then(() => {
-            clearLocalStopwatchLogsCopy();
+            clearLocalIfSynced('stopwatchLogs', clearLocalStopwatchLogsCopy);
           })
           .catch((err) => {
-            setSyncError(formatCloudErrorMessage(err));
+            reportTargetSyncError('stopwatchLogs', err);
           });
       }
     },
-    [canCloudSync, dailyState.dateKey, setStopwatchLogs, setSyncError, user]
+    [canCloudSync, clearLocalIfSynced, dailyState.dateKey, reportTargetSyncError, setStopwatchLogs, user]
   );
 
   const clearFocusFromTaskStopwatchLogs = useCallback(
@@ -593,12 +595,12 @@ function MizanWorkspace() {
               }
             })
             .catch((err) => {
-              setSyncError(formatCloudErrorMessage(err));
+              reportTargetSyncError('stopwatchLogs', err);
             });
         }
       }
     },
-    [canCloudSync, setStopwatchLogs, setSyncError, stopwatchLogs, user]
+    [canCloudSync, reportTargetSyncError, setStopwatchLogs, stopwatchLogs, user]
   );
 
   const handleDeleteStopwatchLog = async (logId: string) => {
@@ -610,9 +612,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await deleteStopwatchLogFromCloud(user.uid, logId);
-        clearLocalStopwatchLogsCopy();
+        clearLocalIfSynced('stopwatchLogs', clearLocalStopwatchLogsCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('stopwatchLogs', err);
       }
     }
   };
@@ -627,9 +629,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await clearAllStopwatchLogsFromCloud(user.uid, ids);
-        clearLocalStopwatchLogsCopy();
+        clearLocalIfSynced('stopwatchLogs', clearLocalStopwatchLogsCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('stopwatchLogs', err);
       }
     }
     showToast('Cleared saved stopwatch history.');
@@ -2952,9 +2954,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await saveTemplateToCloud(user.uid, clean, Boolean(existing));
-        clearLocalTemplatesCopy();
+        clearLocalIfSynced('templates', clearLocalTemplatesCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('templates', err);
       }
     }
 
@@ -2973,9 +2975,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await deleteTemplateFromCloud(user.uid, templateId);
-        clearLocalTemplatesCopy();
+        clearLocalIfSynced('templates', clearLocalTemplatesCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('templates', err);
       }
     }
   };
@@ -3013,9 +3015,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await saveScheduleEventToCloud(user.uid, clean, Boolean(existing));
-        clearLocalScheduleCopy();
+        clearLocalIfSynced('schedule', clearLocalScheduleCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('schedule', err);
       }
     }
 
@@ -3046,9 +3048,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await saveScheduleEventToCloud(user.uid, updated, true);
-        clearLocalScheduleCopy();
+        clearLocalIfSynced('schedule', clearLocalScheduleCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('schedule', err);
       }
     }
 
@@ -3082,9 +3084,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await deleteScheduleEventFromCloud(user.uid, eventId);
-        clearLocalScheduleCopy();
+        clearLocalIfSynced('schedule', clearLocalScheduleCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('schedule', err);
       }
     }
   };
@@ -3132,9 +3134,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await saveMistakeToCloud(user.uid, clean, Boolean(existing));
-        clearLocalMistakesCopy();
+        clearLocalIfSynced('mistakes', clearLocalMistakesCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('mistakes', err);
       }
     }
 
@@ -3156,9 +3158,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await saveMistakeToCloud(user.uid, updated, true);
-        clearLocalMistakesCopy();
+        clearLocalIfSynced('mistakes', clearLocalMistakesCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('mistakes', err);
       }
     }
   };
@@ -3171,9 +3173,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await deleteMistakeFromCloud(user.uid, id);
-        clearLocalMistakesCopy();
+        clearLocalIfSynced('mistakes', clearLocalMistakesCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('mistakes', err);
       }
     }
   };
@@ -3219,9 +3221,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await saveOtherStuffToCloud(user.uid, clean, false);
-        clearLocalOtherStuffCopy();
+        clearLocalIfSynced('otherStuff', clearLocalOtherStuffCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('otherStuff', err);
       }
     }
   };
@@ -3243,9 +3245,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await saveOtherStuffToCloud(user.uid, updated, true);
-        clearLocalOtherStuffCopy();
+        clearLocalIfSynced('otherStuff', clearLocalOtherStuffCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('otherStuff', err);
       }
     }
   };
@@ -3285,9 +3287,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await saveOtherStuffToCloud(user.uid, clean, true);
-        clearLocalOtherStuffCopy();
+        clearLocalIfSynced('otherStuff', clearLocalOtherStuffCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('otherStuff', err);
       }
     }
   };
@@ -3303,9 +3305,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await deleteOtherStuffFromCloud(user.uid, id);
-        clearLocalOtherStuffCopy();
+        clearLocalIfSynced('otherStuff', clearLocalOtherStuffCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('otherStuff', err);
       }
     }
   };
@@ -3315,13 +3317,13 @@ function MizanWorkspace() {
       if (canCloudSync && user) {
         try {
           await saveBacklogJobToCloud(user.uid, job, !isNew);
-          clearLocalBacklogCopy();
+          clearLocalIfSynced('backlog', clearLocalBacklogCopy);
         } catch (err) {
-          setSyncError(formatCloudErrorMessage(err));
+          reportTargetSyncError('backlog', err);
         }
       }
     },
-    [canCloudSync, user, setSyncError]
+    [canCloudSync, clearLocalIfSynced, reportTargetSyncError, user]
   );
 
   const syncBacklogFromStudyTask = (
@@ -3519,8 +3521,8 @@ function MizanWorkspace() {
     saveLocalBacklogJobs(nextList);
     if (canCloudSync && user) {
       deleteBacklogJobFromCloud(user.uid, jobId)
-        .then(() => clearLocalBacklogCopy())
-        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+        .then(() => clearLocalIfSynced('backlog', clearLocalBacklogCopy))
+        .catch((err) => reportTargetSyncError('backlog', err));
     }
     showToast('Removed backlog job.');
   };
@@ -3829,9 +3831,9 @@ function MizanWorkspace() {
             result.resetRoutineItems,
             result.clearedCompletedTodos.map((i) => i.id)
           );
-          clearLocalOtherStuffCopy();
+          clearLocalIfSynced('otherStuff', clearLocalOtherStuffCopy);
         } catch (err) {
-          setSyncError(formatCloudErrorMessage(err));
+          reportTargetSyncError('otherStuff', err);
         }
       }
 
@@ -3840,7 +3842,7 @@ function MizanWorkspace() {
         clearedCount: result.clearedCompletedTodos.length,
       };
     },
-    [canCloudSync, user, commitMissionHistoryEntry, setOtherStuff, setSyncError]
+    [canCloudSync, clearLocalIfSynced, commitMissionHistoryEntry, reportTargetSyncError, setOtherStuff, user]
   );
 
   useEffect(() => {
@@ -3914,9 +3916,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await syncOtherStuffChangesToCloud(user.uid, updatedItems, []);
-        clearLocalOtherStuffCopy();
+        clearLocalIfSynced('otherStuff', clearLocalOtherStuffCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('otherStuff', err);
       }
     }
 
@@ -3946,9 +3948,9 @@ function MizanWorkspace() {
           [],
           deletedItems.map((i) => i.id)
         );
-        clearLocalOtherStuffCopy();
+        clearLocalIfSynced('otherStuff', clearLocalOtherStuffCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('otherStuff', err);
       }
     }
 
@@ -4020,9 +4022,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await Promise.all(addedItems.map((item) => saveOtherStuffToCloud(user.uid, item, false)));
-        clearLocalOtherStuffCopy();
+        clearLocalIfSynced('otherStuff', clearLocalOtherStuffCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('otherStuff', err);
       }
     }
 
@@ -4062,9 +4064,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await saveOtherStuffToCloud(user.uid, clean, false);
-        clearLocalOtherStuffCopy();
+        clearLocalIfSynced('otherStuff', clearLocalOtherStuffCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('otherStuff', err);
       }
     }
 
@@ -4439,9 +4441,9 @@ function MizanWorkspace() {
       if (canCloudSync && user) {
         try {
           await Promise.all(removed.map((m) => deleteQuestionMissionFromCloud(user.uid, m.id)));
-          clearLocalQuestionMissionsCopy();
+          clearLocalIfSynced('questionMissions', clearLocalQuestionMissionsCopy);
         } catch (err) {
-          setSyncError(formatCloudErrorMessage(err));
+          reportTargetSyncError('questionMissions', err);
         }
       }
     }
@@ -4481,7 +4483,8 @@ function MizanWorkspace() {
         );
         stateExistsRef.current = true;
         cloudBlockedRef.current = false;
-        clearLocalPhoneCopy();
+        clearLocalIfSynced('state/current', clearLocalStateOnly);
+        clearLocalIfSynced('records', clearLocalRecordsCopy);
       } catch (err) {
         cloudArchived = false;
         const msg = err instanceof Error ? err.message : String(err);
@@ -4491,7 +4494,8 @@ function MizanWorkspace() {
         ) {
           cloudBlockedRef.current = true;
         }
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('records', err);
+        reportTargetSyncError('state/current', err);
       }
     }
 
@@ -4533,9 +4537,17 @@ function MizanWorkspace() {
       try {
         await saveDailyState(user.uid, nextDayState, stateExistsRef.current);
         stateExistsRef.current = true;
-        clearLocalPhoneCopy();
+        cloudBlockedRef.current = false;
+        clearLocalIfSynced('state/current', clearLocalStateOnly);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          msg.includes('Missing or insufficient permissions') ||
+          msg.includes('PERMISSION_DENIED')
+        ) {
+          cloudBlockedRef.current = true;
+        }
+        reportTargetSyncError('state/current', err);
       }
     }
 
@@ -4556,9 +4568,9 @@ function MizanWorkspace() {
     if (canCloudSync && user) {
       try {
         await deleteArchivedRecord(user.uid, recordId);
-        clearLocalRecordsCopy();
+        clearLocalIfSynced('records', clearLocalRecordsCopy);
       } catch (err) {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('records', err);
       }
     }
   };
@@ -4664,10 +4676,10 @@ function MizanWorkspace() {
     if (!canCloudSync || !user) return;
     void saveQuestionMissionToCloud(user.uid, mission, !isNew)
       .then(() => {
-        clearLocalQuestionMissionsCopy();
+        clearLocalIfSynced('questionMissions', clearLocalQuestionMissionsCopy);
       })
       .catch((err) => {
-        setSyncError(formatCloudErrorMessage(err));
+        reportTargetSyncError('questionMissions', err);
       });
   };
 
@@ -4710,8 +4722,8 @@ function MizanWorkspace() {
     commitQuestionMissions(nextList);
     if (canCloudSync && user) {
       void deleteQuestionMissionFromCloud(user.uid, missionId)
-        .then(() => clearLocalQuestionMissionsCopy())
-        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+        .then(() => clearLocalIfSynced('questionMissions', clearLocalQuestionMissionsCopy))
+        .catch((err) => reportTargetSyncError('questionMissions', err));
     }
   };
 
@@ -4723,8 +4735,8 @@ function MizanWorkspace() {
     commitQuestionMissions(remaining);
     if (canCloudSync && user) {
       void Promise.all(completed.map((m) => deleteQuestionMissionFromCloud(user.uid, m.id)))
-        .then(() => clearLocalQuestionMissionsCopy())
-        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+        .then(() => clearLocalIfSynced('questionMissions', clearLocalQuestionMissionsCopy))
+        .catch((err) => reportTargetSyncError('questionMissions', err));
     }
     showToast(`Cleared ${completed.length} completed ${completed.length === 1 ? 'mission' : 'missions'}.`);
   };
@@ -4891,8 +4903,8 @@ function MizanWorkspace() {
     saveLocalQuestionTemplates(nextTemplates);
     if (canCloudSync && user) {
       void saveQuestionTemplateToCloud(user.uid, created, false)
-        .then(() => clearLocalQuestionTemplatesCopy())
-        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+        .then(() => clearLocalIfSynced('questionTemplates', clearLocalQuestionTemplatesCopy))
+        .catch((err) => reportTargetSyncError('questionTemplates', err));
     }
     showToast(`Saved template "${created.name}".`);
     return created;
@@ -4920,8 +4932,8 @@ function MizanWorkspace() {
     commitQuestionMissions([...current, ...created]);
     if (canCloudSync && user) {
       void Promise.all(created.map((m) => saveQuestionMissionToCloud(user.uid, m, false)))
-        .then(() => clearLocalQuestionMissionsCopy())
-        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+        .then(() => clearLocalIfSynced('questionMissions', clearLocalQuestionMissionsCopy))
+        .catch((err) => reportTargetSyncError('questionMissions', err));
     }
     showToast(
       `Loaded ${created.length} ${created.length === 1 ? 'mission' : 'missions'} from "${template.name}".`
@@ -4935,8 +4947,8 @@ function MizanWorkspace() {
     saveLocalQuestionTemplates(nextTemplates);
     if (canCloudSync && user) {
       void deleteQuestionTemplateFromCloud(user.uid, templateId)
-        .then(() => clearLocalQuestionTemplatesCopy())
-        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+        .then(() => clearLocalIfSynced('questionTemplates', clearLocalQuestionTemplatesCopy))
+        .catch((err) => reportTargetSyncError('questionTemplates', err));
     }
   };
 
@@ -5019,8 +5031,8 @@ function MizanWorkspace() {
     saveLocalMistakeCoachSummaries(nextList);
     if (canCloudSync && user) {
       void saveMistakeCoachSummaryToCloud(user.uid, summary, false)
-        .then(() => clearLocalMistakeCoachSummariesCopy())
-        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+        .then(() => clearLocalIfSynced('mistakeCoachSummaries', clearLocalMistakeCoachSummariesCopy))
+        .catch((err) => reportTargetSyncError('mistakeCoachSummaries', err));
     }
     showToast('Saved Mistake Coach summary.');
   };
@@ -5032,8 +5044,8 @@ function MizanWorkspace() {
     saveLocalMistakeCoachSummaries(nextList);
     if (canCloudSync && user) {
       void deleteMistakeCoachSummaryFromCloud(user.uid, summaryId)
-        .then(() => clearLocalMistakeCoachSummariesCopy())
-        .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+        .then(() => clearLocalIfSynced('mistakeCoachSummaries', clearLocalMistakeCoachSummariesCopy))
+        .catch((err) => reportTargetSyncError('mistakeCoachSummaries', err));
     }
     if (coachChecklistStateRef.current.pinnedSummaryId === summaryId) {
       const todayKey = dailyState.dateKey;
@@ -5059,11 +5071,11 @@ function MizanWorkspace() {
       saveLocalCoachChatThreads(nextList);
       if (canCloudSync && user) {
         void saveMistakeCoachThreadToCloud(user.uid, thread, existed)
-          .then(() => clearLocalCoachChatThreadsCopy())
-          .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+          .then(() => clearLocalIfSynced('mistakeCoachThreads', clearLocalCoachChatThreadsCopy))
+          .catch((err) => reportTargetSyncError('mistakeCoachThreads', err));
       }
     },
-    [canCloudSync, setMistakeCoachThreads, setSyncError, user]
+    [canCloudSync, clearLocalIfSynced, reportTargetSyncError, setMistakeCoachThreads, user]
   );
 
   const handleDeleteMistakeCoachThread = useCallback(
@@ -5074,11 +5086,11 @@ function MizanWorkspace() {
       saveLocalCoachChatThreads(nextList);
       if (canCloudSync && user) {
         void deleteMistakeCoachThreadFromCloud(user.uid, threadId)
-          .then(() => clearLocalCoachChatThreadsCopy())
-          .catch((err) => setSyncError(formatCloudErrorMessage(err)));
+          .then(() => clearLocalIfSynced('mistakeCoachThreads', clearLocalCoachChatThreadsCopy))
+          .catch((err) => reportTargetSyncError('mistakeCoachThreads', err));
       }
     },
-    [canCloudSync, setMistakeCoachThreads, setSyncError, user]
+    [canCloudSync, clearLocalIfSynced, reportTargetSyncError, setMistakeCoachThreads, user]
   );
 
   const handleMoveSubject = useCallback(
@@ -5992,6 +6004,10 @@ function MizanWorkspace() {
                   unlinkBacklogOnTaskDelete={backlogPrefs.unlinkBacklogOnTaskDelete}
                   onToggleAutoLoadBacklog={handleToggleAutoLoadBacklog}
                   onToggleUnlinkBacklogOnDelete={handleToggleUnlinkBacklogOnDelete}
+                  onClearSyncedLocalData={() => {
+                    clearAllSyncedLocalCopies();
+                    showToast('Cleared synced local copies from this device. Your Firebase data stays safe.');
+                  }}
                 />
               )}
             </motion.div>

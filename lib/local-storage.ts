@@ -893,3 +893,165 @@ export function saveLocalCoachChecklistState(
   }
 }
 
+export function hasStoredLocalState(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return (
+      window.localStorage.getItem(STORAGE_STATE_KEY) !== null ||
+      window.localStorage.getItem(LEGACY_STORAGE_STATE_KEY) !== null
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface LocalStorageCategoryUsage {
+  id: string;
+  label: string;
+  bytes: number;
+  keys: string[];
+}
+
+export interface LocalStorageUsageReport {
+  totalBytes: number;
+  syncedCopyBytes: number;
+  preferenceBytes: number;
+  estimatedQuotaBytes: number;
+  percentOfQuota: number;
+  keyCount: number;
+  categories: LocalStorageCategoryUsage[];
+}
+
+const SYNCED_LOCAL_DATA_KEYS: ReadonlyArray<{
+  id: string;
+  label: string;
+  keys: readonly string[];
+}> = [
+  { id: 'state', label: 'Active Day', keys: [STORAGE_STATE_KEY, LEGACY_STORAGE_STATE_KEY] },
+  { id: 'records', label: 'Archived Days', keys: [STORAGE_RECORDS_KEY, LEGACY_STORAGE_RECORDS_KEY] },
+  { id: 'templates', label: 'Study Templates', keys: [STORAGE_TEMPLATES_KEY] },
+  { id: 'schedule', label: 'Weekly Schedule', keys: [STORAGE_SCHEDULE_KEY] },
+  { id: 'mistakes', label: 'Mistakes Log', keys: [STORAGE_MISTAKES_KEY] },
+  { id: 'otherStuff', label: 'Other Stuff', keys: [STORAGE_OTHER_STUFF_KEY] },
+  { id: 'backlog', label: 'Backlog Jobs', keys: [STORAGE_BACKLOG_KEY] },
+  { id: 'stopwatchLogs', label: 'Stopwatch Logs', keys: [STORAGE_STOPWATCH_LOGS_KEY] },
+  { id: 'questionMissions', label: 'Question Missions', keys: [STORAGE_QUESTION_MISSIONS_KEY] },
+  { id: 'questionTemplates', label: 'Question Templates', keys: [STORAGE_QUESTION_TEMPLATES_KEY] },
+  { id: 'mistakeCoachSummaries', label: 'Coach Summaries', keys: [STORAGE_MISTAKE_COACH_KEY] },
+  { id: 'coachChatThreads', label: 'Coach Chat History', keys: ['ruvo_mistake_coach_threads_v1'] },
+];
+
+const ESTIMATED_LOCAL_STORAGE_QUOTA_BYTES = 5 * 1024 * 1024;
+
+function utf8ByteLength(str: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(str).length;
+  }
+  return str.length;
+}
+
+export function getLocalStorageUsageReport(): LocalStorageUsageReport {
+  if (typeof window === 'undefined') {
+    return {
+      totalBytes: 0,
+      syncedCopyBytes: 0,
+      preferenceBytes: 0,
+      estimatedQuotaBytes: ESTIMATED_LOCAL_STORAGE_QUOTA_BYTES,
+      percentOfQuota: 0,
+      keyCount: 0,
+      categories: [],
+    };
+  }
+
+  try {
+    const syncedKeySet = new Set<string>();
+    const categories: LocalStorageCategoryUsage[] = [];
+    let syncedCopyBytes = 0;
+
+    for (const def of SYNCED_LOCAL_DATA_KEYS) {
+      let categoryBytes = 0;
+      const presentKeys: string[] = [];
+      for (const k of def.keys) {
+        syncedKeySet.add(k);
+        const val = window.localStorage.getItem(k);
+        if (val !== null) {
+          categoryBytes += utf8ByteLength(k) + utf8ByteLength(val);
+          presentKeys.push(k);
+        }
+      }
+      if (categoryBytes > 0) {
+        syncedCopyBytes += categoryBytes;
+        categories.push({
+          id: def.id,
+          label: def.label,
+          bytes: categoryBytes,
+          keys: presentKeys,
+        });
+      }
+    }
+
+    let totalBytes = 0;
+    let keyCount = 0;
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (!k) continue;
+      if (!k.startsWith('ruvo_') && !k.startsWith('mizan_')) continue;
+      const val = window.localStorage.getItem(k) ?? '';
+      totalBytes += utf8ByteLength(k) + utf8ByteLength(val);
+      keyCount += 1;
+    }
+
+    const preferenceBytes = Math.max(0, totalBytes - syncedCopyBytes);
+    const percentOfQuota = Math.min(
+      100,
+      Number(((totalBytes / ESTIMATED_LOCAL_STORAGE_QUOTA_BYTES) * 100).toFixed(2))
+    );
+
+    return {
+      totalBytes,
+      syncedCopyBytes,
+      preferenceBytes,
+      estimatedQuotaBytes: ESTIMATED_LOCAL_STORAGE_QUOTA_BYTES,
+      percentOfQuota,
+      keyCount,
+      categories,
+    };
+  } catch {
+    return {
+      totalBytes: 0,
+      syncedCopyBytes: 0,
+      preferenceBytes: 0,
+      estimatedQuotaBytes: ESTIMATED_LOCAL_STORAGE_QUOTA_BYTES,
+      percentOfQuota: 0,
+      keyCount: 0,
+      categories: [],
+    };
+  }
+}
+
+export function clearAllSyncedLocalCopies(options?: { keepStateAndRecords?: boolean }): void {
+  if (typeof window === 'undefined') return;
+  try {
+    for (const def of SYNCED_LOCAL_DATA_KEYS) {
+      if (options?.keepStateAndRecords && (def.id === 'state' || def.id === 'records')) {
+        continue;
+      }
+      for (const k of def.keys) {
+        window.localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  const mb = kb / 1024;
+  return `${mb.toFixed(2)} MB`;
+}
+
+

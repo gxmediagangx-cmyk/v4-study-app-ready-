@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {
   computeStableTimestampFallback,
   findLocalItemsMissingFromCloud,
+  findLocalItemsToSyncToCloud,
   findLocalRecordsMissingFromCloud,
   hasMeaningfulDailyState,
+  isAutoClearableSyncErrorMessage,
   mergeDailyStatesForSignIn,
 } from './cloud-merge.ts';
 import { createInitialDailyState, type DailyRecord } from './daily-tracker.ts';
@@ -303,4 +305,173 @@ describe('cloud-merge helpers', () => {
     assert.equal(newerResumeWins.mergedState.sharedElapsedStartedAt, t0);
     assert.equal('sharedElapsedStoppedAt' in newerResumeWins.mergedState, false);
   });
+
+  it('preserves unsynced local edits on existing same-day study tasks (timers, splits, labels, subtasks)', () => {
+    const now = new Date(2026, 11, 25, 18, 0, 0);
+    const tStart = now.getTime() - 3_600_000;
+    const tResume = now.getTime() - 60_000;
+
+    const cloud = createInitialDailyState(now);
+    cloud.studyTasks = [
+      {
+        id: 'task_phys',
+        title: 'Physics Ch 3',
+        completed: false,
+        subject: 'Physics',
+        subtasks: [{ id: 's1', title: 'Watch lecture', completed: false, actualMinutes: 20 }],
+        timerStartedAt: tStart + 120_000,
+        focusAccumulatedSec: 1200,
+        focusCheckpointSec: 1200,
+        focusSplits: [1200],
+      },
+    ];
+
+    const local = createInitialDailyState(now);
+    local.studyTasks = [
+      {
+        id: 'task_phys',
+        title: 'Physics Ch 3',
+        completed: false,
+        subject: 'Physics',
+        subtasks: [
+          { id: 's1', title: 'Watch lecture', completed: true, actualMinutes: 48 },
+          { id: 's2', title: 'Solve problems', completed: false },
+        ],
+        timerStartedAt: tStart,
+        focusAccumulatedSec: 2880,
+        focusCheckpointSec: 2880,
+        focusResumedAt: tResume,
+        focusSplits: [1200, 1680],
+        focusSplitLabels: ['Part 1', 'Part 2'],
+        focusSplitSubtaskIds: ['s1', 's2'],
+      },
+    ];
+
+    const res = mergeDailyStatesForSignIn({
+      cloudState: cloud,
+      cloudExists: true,
+      localState: local,
+      now,
+    });
+
+    assert.equal(res.needsCloudSave, true);
+    const merged = res.mergedState.studyTasks[0];
+    assert.equal(merged.timerStartedAt, tStart);
+    assert.equal(merged.focusAccumulatedSec, 2880);
+    assert.equal(merged.focusCheckpointSec, 2880);
+    assert.equal(merged.focusResumedAt, tResume);
+    assert.deepEqual(merged.focusSplits, [1200, 1680]);
+    assert.deepEqual(merged.focusSplitLabels, ['Part 1', 'Part 2']);
+    assert.deepEqual(merged.focusSplitSubtaskIds, ['s1', 's2']);
+    assert.equal(merged.subtasks?.length, 2);
+    assert.equal(merged.subtasks?.[0].completed, true);
+    assert.equal(merged.subtasks?.[0].actualMinutes, 48);
+    assert.equal(merged.subtasks?.[1].id, 's2');
+  });
+
+  it('finds both missing items and newer local edits on existing IDs within headroom', () => {
+    const cloud = [
+      { id: 'm1', updatedAtMs: 1000, label: 'old cloud' },
+      { id: 'm2', updatedAtMs: 5000, label: 'newer cloud' },
+    ];
+    const local = [
+      { id: 'm1', updatedAtMs: 2500, label: 'edited offline' },
+      { id: 'm2', updatedAtMs: 2000, label: 'stale local' },
+      { id: 'm3', updatedAtMs: 3000, label: 'brand new offline' },
+      { id: 'm4', updatedAtMs: 4000, label: 'over cap' },
+    ];
+
+    const candidates = findLocalItemsToSyncToCloud(local, cloud, 3);
+    assert.deepEqual(
+      candidates.map((c) => ({ id: c.item.id, existsInCloud: c.existsInCloud })),
+      [
+        { id: 'm1', existsInCloud: true },
+        { id: 'm3', existsInCloud: false },
+      ]
+    );
+  });
+
+  it('auto-clears all blocked/permission/local-check sync error banners but keeps unrelated errors', () => {
+    assert.equal(
+      isAutoClearableSyncErrorMessage(
+        'Cloud sync was blocked by Firestore security rules (write state/current)...'
+      ),
+      true
+    );
+    assert.equal(
+      isAutoClearableSyncErrorMessage(
+        'Cloud sync was blocked because your Google sign-in token is not marked email-verified...'
+      ),
+      true
+    );
+    assert.equal(
+      isAutoClearableSyncErrorMessage(
+        'Cloud sync was blocked by an account ownership mismatch...'
+      ),
+      true
+    );
+    assert.equal(
+      isAutoClearableSyncErrorMessage(
+        'Cloud sync was blocked by a data check before reaching Firestore rules...'
+      ),
+      true
+    );
+    assert.equal(
+      isAutoClearableSyncErrorMessage('Firebase Firestore quota was exceeded...'),
+      false
+    );
+    assert.equal(isAutoClearableSyncErrorMessage(null), false);
+  });
+
+  it('keeps a newer meaningful offline day active and archives the older cloud day instead of rolling back', () => {
+    const cloudDate = new Date(2026, 11, 25, 22, 0, 0);
+    const localDate = new Date(2026, 11, 26, 8, 0, 0);
+
+    const cloud = createInitialDailyState(cloudDate);
+    cloud.studyTasks = [{ id: 'old_1', title: 'Yesterday physics', completed: true }];
+
+    const local = createInitialDailyState(localDate);
+    local.studyTasks = [{ id: 'new_1', title: 'Today math', completed: false }];
+
+    const res = mergeDailyStatesForSignIn({
+      cloudState: cloud,
+      cloudExists: true,
+      localState: local,
+      hasLocalState: true,
+      now: localDate,
+    });
+
+    assert.equal(res.needsCloudSave, true);
+    assert.equal(res.mergedState.dateKey, local.dateKey);
+    assert.equal(res.mergedState.studyTasks[0].title, 'Today math');
+    assert.equal(res.archivedLocalRecord, null);
+    assert.ok(res.archivedCloudRecord);
+    assert.equal(res.archivedCloudRecord?.dateKey, cloud.dateKey);
+    assert.equal(res.archivedCloudRecord?.studyTasks[0].title, 'Yesterday physics');
+  });
+
+  it('keeps an explicitly saved empty NEW day active offline instead of snapping back to yesterday on Firebase', () => {
+    const cloudDate = new Date(2026, 11, 25, 22, 0, 0);
+    const localDate = new Date(2026, 11, 26, 7, 30, 0);
+
+    const cloud = createInitialDailyState(cloudDate);
+    cloud.studyTasks = [{ id: 'old_1', title: 'Yesterday chemistry', completed: true }];
+
+    const freshLocalNewDay = createInitialDailyState(localDate);
+
+    const res = mergeDailyStatesForSignIn({
+      cloudState: cloud,
+      cloudExists: true,
+      localState: freshLocalNewDay,
+      hasLocalState: true,
+      now: localDate,
+    });
+
+    assert.equal(res.needsCloudSave, true);
+    assert.equal(res.mergedState.dateKey, freshLocalNewDay.dateKey);
+    assert.equal(res.mergedState.studyTasks.length, 0);
+    assert.ok(res.archivedCloudRecord);
+    assert.equal(res.archivedCloudRecord?.dateKey, cloud.dateKey);
+  });
 });
+

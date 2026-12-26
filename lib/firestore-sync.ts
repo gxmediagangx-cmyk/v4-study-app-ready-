@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   limit,
   onSnapshot,
   query,
@@ -13,12 +14,13 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type DocumentSnapshot,
   type Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { computeStableTimestampFallback } from './cloud-merge';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   computeDaySummary,
   createEmptyNextStudyFocus,
@@ -109,6 +111,105 @@ function isValidFirestoreTimestamp(value: unknown): boolean {
   );
 }
 
+function isOfflineReadError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code;
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    code === 'unavailable' ||
+    msg.includes('client is offline') ||
+    msg.includes('offline')
+  );
+}
+
+async function readDocServerOrCache(
+  ref: ReturnType<typeof doc>
+): Promise<{ snap: DocumentSnapshot; source: 'server' | 'cache' }> {
+  try {
+    return { snap: await getDocFromServer(ref), source: 'server' };
+  } catch (err) {
+    if (isOfflineReadError(err)) {
+      return { snap: await getDoc(ref), source: 'cache' };
+    }
+    throw err;
+  }
+}
+
+async function tryRefreshAuthTokenOnce(): Promise<boolean> {
+  const current = auth.currentUser;
+  if (!current) return false;
+  try {
+    await current.getIdToken(true);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function diagnoseGenericRuleIssues(
+  uid: string,
+  ref: ReturnType<typeof doc>,
+  payload?: unknown
+): Promise<string> {
+  let tokenInfo = 'token:none';
+  if (auth.currentUser) {
+    try {
+      const tokenRes = await auth.currentUser.getIdTokenResult();
+      const claimVerified = tokenRes.claims?.email_verified === true;
+      const claimSubMatch =
+        typeof tokenRes.claims?.user_id === 'string'
+          ? tokenRes.claims.user_id === uid
+          : tokenRes.claims?.sub === uid;
+      tokenInfo = `token:{verified:${claimVerified},uidMatch:${claimSubMatch},provider:${String(tokenRes.signInProvider ?? 'unknown')}}`;
+    } catch (tokErr) {
+      tokenInfo = `token:err=${tokErr instanceof Error ? tokErr.message : String(tokErr)}`;
+    }
+  }
+
+  let existingInfo = 'server:unchecked';
+  try {
+    const { snap, source } = await readDocServerOrCache(ref);
+    if (!snap.exists()) {
+      existingInfo = `${source}:MISSING`;
+    } else {
+      const raw = snap.data() ?? {};
+      const ownerOk = raw.ownerId === uid;
+      const createdAtTsOk = isValidFirestoreTimestamp(raw.createdAt);
+      const updatedAtTsOk = isValidFirestoreTimestamp(raw.updatedAt);
+      const rawKeys = Object.keys(raw).sort().join(',');
+      existingInfo = `${source}:ownerOk=${ownerOk},createdAtTs=${createdAtTsOk},updatedAtTs=${updatedAtTsOk},keys=${rawKeys}`;
+    }
+  } catch (readErr) {
+    existingInfo = `server:readErr=${readErr instanceof Error ? readErr.message : String(readErr)}`;
+  }
+
+  let payloadBytes = -1;
+  if (payload !== undefined) {
+    try {
+      payloadBytes = new TextEncoder().encode(JSON.stringify(payload)).length;
+    } catch {
+      payloadBytes = -1;
+    }
+  }
+
+  return `${payloadBytes >= 0 ? `bytes=${payloadBytes}, ` : ''}${tokenInfo}, ${existingInfo}`;
+}
+
+async function handleDiagnosedWriteError(
+  error: unknown,
+  uid: string,
+  ref: ReturnType<typeof doc>,
+  path: string,
+  operationType: OperationType,
+  payload?: unknown
+): Promise<never> {
+  if (isPermissionDeniedError(error)) {
+    const detail = await diagnoseGenericRuleIssues(uid, ref, payload);
+    const baseMsg = error instanceof Error ? error.message : String(error);
+    handleFirestoreError(new Error(`${baseMsg} | Detail: ${detail}`), operationType, path);
+  }
+  handleFirestoreError(error, operationType, path);
+}
+
 async function writeOwnedDocument(
   ref: ReturnType<typeof doc>,
   uid: string,
@@ -137,12 +238,27 @@ async function writeOwnedDocument(
         return;
       }
       if (isPermissionDeniedError(updateErr)) {
-        const snap = await getDoc(ref);
+        const refreshed = await tryRefreshAuthTokenOnce();
+        if (refreshed) {
+          try {
+            await updateDoc(ref, updatePayload);
+            return;
+          } catch (retryErr) {
+            if (isNotFoundError(retryErr)) {
+              await setDoc(ref, createPayload);
+              return;
+            }
+            if (!isPermissionDeniedError(retryErr)) {
+              throw retryErr;
+            }
+          }
+        }
+        const { snap } = await readDocServerOrCache(ref);
         if (!snap.exists()) {
           await setDoc(ref, createPayload);
           return;
         }
-        const raw = snap.data();
+        const raw = snap.data() ?? {};
         const hasValidCreatedAt = isValidFirestoreTimestamp(raw.createdAt);
         if (!raw.ownerId || !hasValidCreatedAt) {
           await setDoc(ref, {
@@ -157,9 +273,9 @@ async function writeOwnedDocument(
     }
   }
 
-  const existingSnap = await getDoc(ref);
+  const { snap: existingSnap } = await readDocServerOrCache(ref);
   if (existingSnap.exists()) {
-    const raw = existingSnap.data();
+    const raw = existingSnap.data() ?? {};
     const hasValidCreatedAt = isValidFirestoreTimestamp(raw.createdAt);
     if (!raw.ownerId || !hasValidCreatedAt) {
       await setDoc(ref, {
@@ -288,37 +404,51 @@ export async function upsertUserProfile(user: User): Promise<void> {
   const ref = doc(db, 'users', user.uid, 'private', 'profile');
   const displayName = sanitizeText(user.displayName ?? 'Ruvo User', 120) || 'Ruvo User';
   const email = sanitizeText(user.email ?? '', 200);
+  const mutableFields = { displayName, email };
 
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
-        ownerId: user.uid,
-        displayName,
-        email,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      const raw = snap.data();
-      if (!raw.ownerId || !raw.createdAt) {
+    const writeProfile = async () => {
+      const { snap } = await readDocServerOrCache(ref);
+      if (!snap.exists()) {
         await setDoc(ref, {
           ownerId: user.uid,
           displayName,
           email,
-          createdAt: raw.createdAt ?? serverTimestamp(),
+          createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } else {
-        await updateDoc(ref, {
-          displayName,
-          email,
-          updatedAt: serverTimestamp(),
-        });
+        const raw = snap.data() ?? {};
+        const hasValidCreatedAt = isValidFirestoreTimestamp(raw.createdAt);
+        if (!raw.ownerId || !hasValidCreatedAt) {
+          await setDoc(ref, {
+            ownerId: user.uid,
+            displayName,
+            email,
+            createdAt: hasValidCreatedAt ? raw.createdAt : serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(ref, {
+            displayName,
+            email,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
+    };
+
+    try {
+      await writeProfile();
+    } catch (err) {
+      if (isPermissionDeniedError(err) && (await tryRefreshAuthTokenOnce())) {
+        await writeProfile();
+        return;
+      }
+      throw err;
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, user.uid, ref, path, OperationType.WRITE, mutableFields);
   }
 }
 
@@ -572,7 +702,7 @@ export async function saveUserPreferences(
   try {
     await writeOwnedDocument(ref, uid, mutableFields, mutableFields, existsInCloud);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.WRITE, mutableFields);
   }
 }
 
@@ -656,13 +786,13 @@ async function diagnoseDailyStateRuleIssues(
   };
 
   if (!isValidId(uid)) issues.push(`invalid uid`);
-  if (typeof payload.dayLabel !== 'string' || utf8Len(payload.dayLabel) < 1 || utf8Len(payload.dayLabel) > 1024) {
+  if (typeof payload.dayLabel !== 'string' || utf8Len(payload.dayLabel) > 1024) {
     issues.push(`dayLabel bytes=${utf8Len(payload.dayLabel)}`);
   }
   if (typeof payload.dateKey !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(payload.dateKey)) {
     issues.push(`dateKey="${String(payload.dateKey)}"`);
   }
-  if (typeof payload.dayNote !== 'string' || utf8Len(payload.dayNote) > 40000) {
+  if (typeof payload.dayNote !== 'string' || utf8Len(payload.dayNote) > 100000) {
     issues.push(`dayNote bytes=${utf8Len(payload.dayNote)}`);
   }
 
@@ -675,13 +805,13 @@ async function diagnoseDailyStateRuleIssues(
   // Habits
   if (checkMapKeys('physicalActivity', payload.physicalActivity, ['completed', 'note'], ['completed', 'note'], false)) {
     if (typeof payload.physicalActivity.completed !== 'boolean') issues.push('physicalActivity.completed');
-    if (typeof payload.physicalActivity.note !== 'string' || utf8Len(payload.physicalActivity.note) > 1000) {
+    if (typeof payload.physicalActivity.note !== 'string' || utf8Len(payload.physicalActivity.note) > 2000) {
       issues.push(`physicalActivity.note bytes=${utf8Len(payload.physicalActivity.note)}`);
     }
   }
   if (checkMapKeys('reviewVideo', payload.reviewVideo, ['completed', 'note'], ['completed', 'note'], false)) {
     if (typeof payload.reviewVideo.completed !== 'boolean') issues.push('reviewVideo.completed');
-    if (typeof payload.reviewVideo.note !== 'string' || utf8Len(payload.reviewVideo.note) > 1000) {
+    if (typeof payload.reviewVideo.note !== 'string' || utf8Len(payload.reviewVideo.note) > 2000) {
       issues.push(`reviewVideo.note bytes=${utf8Len(payload.reviewVideo.note)}`);
     }
   }
@@ -690,7 +820,7 @@ async function diagnoseDailyStateRuleIssues(
     const t5 = payload.socialConnections.talkedFiveFriends;
     if (checkMapKeys('talkedFiveFriends', t5, ['completed', 'note'], ['completed', 'note', 'count'], false)) {
       if (typeof t5.completed !== 'boolean') issues.push('talkedFiveFriends.completed');
-      if (typeof t5.note !== 'string' || utf8Len(t5.note) > 1000) {
+      if (typeof t5.note !== 'string' || utf8Len(t5.note) > 2000) {
         issues.push(`talkedFiveFriends.note bytes=${utf8Len(t5.note)}`);
       }
       if (t5.count !== undefined && (typeof t5.count !== 'number' || !Number.isFinite(t5.count) || t5.count < 0)) {
@@ -700,7 +830,7 @@ async function diagnoseDailyStateRuleIssues(
     const cf = payload.socialConnections.calledFriend;
     if (checkMapKeys('calledFriend', cf, ['completed', 'note'], ['completed', 'note'], false)) {
       if (typeof cf.completed !== 'boolean') issues.push('calledFriend.completed');
-      if (typeof cf.note !== 'string' || utf8Len(cf.note) > 1000) {
+      if (typeof cf.note !== 'string' || utf8Len(cf.note) > 2000) {
         issues.push(`calledFriend.note bytes=${utf8Len(cf.note)}`);
       }
     }
@@ -709,80 +839,20 @@ async function diagnoseDailyStateRuleIssues(
   if (!Array.isArray(payload.studyTasks)) {
     issues.push(`studyTasks not array`);
   } else {
-    if (payload.studyTasks.length > 200) {
-      issues.push(`studyTasks.length=${payload.studyTasks.length}>200`);
+    if (payload.studyTasks.length > 250) {
+      issues.push(`studyTasks.length=${payload.studyTasks.length}>250`);
     }
     const t0 = payload.studyTasks[0];
     if (t0) {
-      const allowedTaskKeys = [
-        'id', 'title', 'completed', 'subject', 'subtasks', 'isBonus', 'plannedMinutes', 'actualMinutes',
-        'timerStartedAt', 'focusAccumulatedSec', 'focusResumedAt', 'timerFinishedAt',
-        'focusCheckpointSec', 'focusSplits', 'focusSplitLabels', 'focusSplitSubtaskIds', 'backlogJobId',
-      ];
-      checkMapKeys('tasks[0]', t0, ['id', 'title', 'completed'], allowedTaskKeys, false);
+      checkMapKeys('tasks[0]', t0, ['id', 'title', 'completed'], [], false);
       if (typeof t0.id !== 'string' || t0.id.length < 1 || t0.id.length > 128) issues.push(`tasks[0].id="${String(t0.id)}"`);
-      if (typeof t0.title !== 'string' || utf8Len(t0.title) < 1 || utf8Len(t0.title) > 1000) issues.push(`tasks[0].title bytes=${utf8Len(t0.title)}`);
+      if (typeof t0.title !== 'string' || utf8Len(t0.title) > 1000) issues.push(`tasks[0].title bytes=${utf8Len(t0.title)}`);
       if (typeof t0.completed !== 'boolean') issues.push(`tasks[0].completed`);
-      if (t0.subject !== undefined && (typeof t0.subject !== 'string' || utf8Len(t0.subject) > 256)) issues.push(`tasks[0].subject bytes=${utf8Len(t0.subject)}`);
-      if (t0.isBonus !== undefined && typeof t0.isBonus !== 'boolean') issues.push(`tasks[0].isBonus`);
-      if (t0.plannedMinutes !== undefined && !isNumInRange(t0.plannedMinutes, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].plannedMinutes=${String(t0.plannedMinutes)}`);
-      if (t0.actualMinutes !== undefined && !isNumInRange(t0.actualMinutes, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].actualMinutes=${String(t0.actualMinutes)}`);
-      if (t0.timerStartedAt !== undefined && !isNumInRange(t0.timerStartedAt, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].timerStartedAt=${String(t0.timerStartedAt)}`);
-      if (t0.focusAccumulatedSec !== undefined && !isNumInRange(t0.focusAccumulatedSec, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].focusAccumulatedSec=${String(t0.focusAccumulatedSec)}`);
-      if (t0.focusResumedAt !== undefined && !isNumInRange(t0.focusResumedAt, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].focusResumedAt=${String(t0.focusResumedAt)}`);
-      if (t0.timerFinishedAt !== undefined && !isNumInRange(t0.timerFinishedAt, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].timerFinishedAt=${String(t0.timerFinishedAt)}`);
-      if (t0.focusCheckpointSec !== undefined && !isNumInRange(t0.focusCheckpointSec, 0, Number.MAX_SAFE_INTEGER)) issues.push(`tasks[0].focusCheckpointSec=${String(t0.focusCheckpointSec)}`);
-      if (t0.focusSplits !== undefined) {
-        if (!Array.isArray(t0.focusSplits) || t0.focusSplits.length > 250) {
-          issues.push(`tasks[0].focusSplits len=${Array.isArray(t0.focusSplits) ? t0.focusSplits.length : -1}`);
-        } else if (t0.focusSplits.length > 0 && !isNumInRange(t0.focusSplits[0], 0, Number.MAX_SAFE_INTEGER)) {
-          issues.push(`tasks[0].focusSplits[0]=${String(t0.focusSplits[0])}`);
-        }
+      if (t0.focusSplits !== undefined && (!Array.isArray(t0.focusSplits) || t0.focusSplits.length > 500)) {
+        issues.push(`tasks[0].focusSplits len=${Array.isArray(t0.focusSplits) ? t0.focusSplits.length : -1}`);
       }
-      if (t0.focusSplitLabels !== undefined) {
-        if (
-          !Array.isArray(t0.focusSplitLabels) ||
-          t0.focusSplitLabels.length > 250
-        ) {
-          issues.push(`tasks[0].focusSplitLabels len`);
-        } else if (
-          t0.focusSplitLabels.length > 0 &&
-          (typeof t0.focusSplitLabels[0] !== 'string' || utf8Len(t0.focusSplitLabels[0]) > 1000)
-        ) {
-          issues.push(`tasks[0].focusSplitLabels[0]`);
-        }
-      }
-      if (t0.focusSplitSubtaskIds !== undefined) {
-        if (
-          !Array.isArray(t0.focusSplitSubtaskIds) ||
-          t0.focusSplitSubtaskIds.length > 250
-        ) {
-          issues.push(`tasks[0].focusSplitSubtaskIds len`);
-        } else if (
-          t0.focusSplitSubtaskIds.length > 0 &&
-          (typeof t0.focusSplitSubtaskIds[0] !== 'string' || t0.focusSplitSubtaskIds[0].length > 128)
-        ) {
-          issues.push(`tasks[0].focusSplitSubtaskIds[0]`);
-        }
-      }
-      if (Array.isArray(t0.subtasks)) {
-        if (t0.subtasks.length > 200) issues.push(`tasks[0].subtasks.length=${t0.subtasks.length}>200`);
-        const s0 = t0.subtasks[0];
-        if (s0) {
-          checkMapKeys('subtasks[0]', s0, ['id', 'title', 'completed'], [
-            'id', 'title', 'completed', 'cancelled', 'isBonus', 'plannedMinutes', 'actualMinutes',
-            'focusAccumulatedSec', 'focusResumedAt', 'backlogStepId',
-          ], false);
-          if (typeof s0.id !== 'string' || s0.id.length < 1 || s0.id.length > 128) issues.push(`subtasks[0].id`);
-          if (typeof s0.title !== 'string' || utf8Len(s0.title) < 1 || utf8Len(s0.title) > 1000) issues.push(`subtasks[0].title bytes=${utf8Len(s0.title)}`);
-          if (typeof s0.completed !== 'boolean') issues.push(`subtasks[0].completed`);
-          if (s0.cancelled !== undefined && typeof s0.cancelled !== 'boolean') issues.push(`subtasks[0].cancelled`);
-          if (s0.isBonus !== undefined && typeof s0.isBonus !== 'boolean') issues.push(`subtasks[0].isBonus`);
-          if (s0.plannedMinutes !== undefined && !isNumInRange(s0.plannedMinutes, 0, Number.MAX_SAFE_INTEGER)) issues.push(`subtasks[0].plannedMinutes=${String(s0.plannedMinutes)}`);
-          if (s0.actualMinutes !== undefined && !isNumInRange(s0.actualMinutes, 0, Number.MAX_SAFE_INTEGER)) issues.push(`subtasks[0].actualMinutes=${String(s0.actualMinutes)}`);
-          if (s0.focusAccumulatedSec !== undefined && !isNumInRange(s0.focusAccumulatedSec, 0, Number.MAX_SAFE_INTEGER)) issues.push(`subtasks[0].focusAccumulatedSec=${String(s0.focusAccumulatedSec)}`);
-          if (s0.focusResumedAt !== undefined && !isNumInRange(s0.focusResumedAt, 0, Number.MAX_SAFE_INTEGER)) issues.push(`subtasks[0].focusResumedAt=${String(s0.focusResumedAt)}`);
-        }
+      if (t0.focusSplitLabels !== undefined && (!Array.isArray(t0.focusSplitLabels) || t0.focusSplitLabels.length > 500)) {
+        issues.push(`tasks[0].focusSplitLabels len`);
       }
     }
   }
@@ -799,52 +869,32 @@ async function diagnoseDailyStateRuleIssues(
   ) {
     issues.push(`sharedElapsedStoppedAt=${String(payload.sharedElapsedStoppedAt)}`);
   }
-  if (Array.isArray(payload.retainedTaskTimers)) {
-    if (payload.retainedTaskTimers.length > 200) {
-      issues.push(`retainedTaskTimers.length=${payload.retainedTaskTimers.length}>200`);
-    } else if (payload.retainedTaskTimers.length > 0) {
-      const r0 = payload.retainedTaskTimers[0];
-      checkMapKeys(
-        'retainedTaskTimers[0]',
-        r0,
-        ['taskId', 'taskTitle', 'subject', 'timerStartedAt', 'focusedSec', 'deletedAtMs'],
-        ['taskId', 'taskTitle', 'subject', 'timerStartedAt', 'timerFinishedAt', 'focusedSec', 'deletedAtMs'],
-        false
-      );
-      if (typeof r0.taskId !== 'string' || r0.taskId.length < 1 || r0.taskId.length > 128) {
-        issues.push(`retainedTaskTimers[0].taskId`);
-      }
-      if (typeof r0.taskTitle !== 'string' || utf8Len(r0.taskTitle) < 1 || utf8Len(r0.taskTitle) > 1000) {
-        issues.push(`retainedTaskTimers[0].taskTitle bytes=${utf8Len(r0.taskTitle)}`);
-      }
-      if (typeof r0.subject !== 'string' || utf8Len(r0.subject) < 1 || utf8Len(r0.subject) > 256) {
-        issues.push(`retainedTaskTimers[0].subject bytes=${utf8Len(r0.subject)}`);
-      }
-      if (typeof r0.timerStartedAt !== 'number' || !isNumInRange(r0.timerStartedAt, 1, Number.MAX_SAFE_INTEGER)) {
-        issues.push(`retainedTaskTimers[0].timerStartedAt=${String(r0.timerStartedAt)}`);
-      }
-      if (
-        r0.timerFinishedAt !== undefined &&
-        (typeof r0.timerFinishedAt !== 'number' || !isNumInRange(r0.timerFinishedAt, 0, Number.MAX_SAFE_INTEGER))
-      ) {
-        issues.push(`retainedTaskTimers[0].timerFinishedAt=${String(r0.timerFinishedAt)}`);
-      }
-      if (typeof r0.focusedSec !== 'number' || !isNumInRange(r0.focusedSec, 0, Number.MAX_SAFE_INTEGER)) {
-        issues.push(`retainedTaskTimers[0].focusedSec=${String(r0.focusedSec)}`);
-      }
-      if (typeof r0.deletedAtMs !== 'number' || !isNumInRange(r0.deletedAtMs, 1, Number.MAX_SAFE_INTEGER)) {
-        issues.push(`retainedTaskTimers[0].deletedAtMs=${String(r0.deletedAtMs)}`);
-      }
+  if (Array.isArray(payload.retainedTaskTimers) && payload.retainedTaskTimers.length > 250) {
+    issues.push(`retainedTaskTimers.length=${payload.retainedTaskTimers.length}>250`);
+  }
+
+  let tokenInfo = 'token:none';
+  if (auth.currentUser) {
+    try {
+      const tokenRes = await auth.currentUser.getIdTokenResult();
+      const claimVerified = tokenRes.claims?.email_verified === true;
+      const claimSubMatch =
+        typeof tokenRes.claims?.user_id === 'string'
+          ? tokenRes.claims.user_id === uid
+          : tokenRes.claims?.sub === uid;
+      tokenInfo = `token:{verified:${claimVerified},uidMatch:${claimSubMatch},provider:${String(tokenRes.signInProvider ?? 'unknown')}}`;
+    } catch (tokErr) {
+      tokenInfo = `token:err=${tokErr instanceof Error ? tokErr.message : String(tokErr)}`;
     }
   }
 
-  let existingInfo = 'existing:unchecked';
+  let existingInfo = 'server:unchecked';
   try {
-    const snap = await getDoc(ref);
+    const { snap, source } = await readDocServerOrCache(ref);
     if (!snap.exists()) {
-      existingInfo = 'existing:MISSING';
+      existingInfo = `${source}:MISSING`;
     } else {
-      const raw = snap.data();
+      const raw = snap.data() ?? {};
       const rawKeys = Object.keys(raw).sort().join(',');
       const allowedTop = new Set([
         'ownerId', 'dayLabel', 'dateKey', 'studyTasks', 'retainedTaskTimers',
@@ -853,16 +903,12 @@ async function diagnoseDailyStateRuleIssues(
       ]);
       const extraKeys = Object.keys(raw).filter((k) => !allowedTop.has(k));
       const ownerOk = raw.ownerId === uid;
-      const createdAtTsOk =
-        Boolean(raw.createdAt) &&
-        typeof (raw.createdAt as { toMillis?: unknown })?.toMillis === 'function';
-      const updatedAtTsOk =
-        Boolean(raw.updatedAt) &&
-        typeof (raw.updatedAt as { toMillis?: unknown })?.toMillis === 'function';
-      existingInfo = `existing:ownerOk=${ownerOk},createdAtTs=${createdAtTsOk},updatedAtTs=${updatedAtTsOk}${extraKeys.length ? `,extra=[${extraKeys.join(',')}]` : ''},keys=${rawKeys}`;
+      const createdAtTsOk = isValidFirestoreTimestamp(raw.createdAt);
+      const updatedAtTsOk = isValidFirestoreTimestamp(raw.updatedAt);
+      existingInfo = `${source}:ownerOk=${ownerOk},createdAtTs=${createdAtTsOk},updatedAtTs=${updatedAtTsOk}${extraKeys.length ? `,extra=[${extraKeys.join(',')}]` : ''},keys=${rawKeys}`;
     }
   } catch (readErr) {
-    existingInfo = `existing:readErr=${readErr instanceof Error ? readErr.message : String(readErr)}`;
+    existingInfo = `server:readErr=${readErr instanceof Error ? readErr.message : String(readErr)}`;
   }
 
   let payloadBytes = -1;
@@ -873,18 +919,18 @@ async function diagnoseDailyStateRuleIssues(
   }
 
   if (issues.length > 0) {
-    return `Local check failed: ${issues.join(', ')} (bytes=${payloadBytes}) | ${existingInfo}`;
+    return `Local check failed: ${issues.join(', ')} (bytes=${payloadBytes}) | ${tokenInfo} | ${existingInfo}`;
   }
   const t0 = payload.studyTasks[0];
-  const s0 = t0?.subtasks?.[0];
+  const r0 = payload.retainedTaskTimers?.[0];
   const t0Vals = t0
-    ? `t0={started:${String(t0.timerStartedAt)},acc:${String(t0.focusAccumulatedSec)},resumed:${String(t0.focusResumedAt)},finished:${String(t0.timerFinishedAt)},ckpt:${String(t0.focusCheckpointSec)},splits:${Array.isArray(t0.focusSplits) ? `${t0.focusSplits.length}(s0=${String(t0.focusSplits[0])})` : '-'},labels:${Array.isArray(t0.focusSplitLabels) ? `${t0.focusSplitLabels.length}(b0=${utf8Len(t0.focusSplitLabels[0])})` : '-'},subIds:${Array.isArray(t0.focusSplitSubtaskIds) ? `${t0.focusSplitSubtaskIds.length}(l0=${typeof t0.focusSplitSubtaskIds[0] === 'string' ? t0.focusSplitSubtaskIds[0].length : -1})` : '-'}}`
+    ? `t0={started:${String(t0.timerStartedAt)},acc:${String(t0.focusAccumulatedSec)},resumed:${String(t0.focusResumedAt)},finished:${String(t0.timerFinishedAt)},ckpt:${String(t0.focusCheckpointSec)},splits:${Array.isArray(t0.focusSplits) ? `${t0.focusSplits.length}(s0=${String(t0.focusSplits[0])})` : '-'}}`
     : 't0=none';
-  const s0Vals = s0
-    ? `s0={planned:${String(s0.plannedMinutes)},actual:${String(s0.actualMinutes)}}`
-    : 's0=none';
+  const r0Vals = r0
+    ? `r0={started:${String(r0.timerStartedAt)},finished:${String(r0.timerFinishedAt)},focused:${String(r0.focusedSec)},deleted:${String(r0.deletedAtMs)},titleBytes:${utf8Len(r0.taskTitle)},subjBytes:${utf8Len(r0.subject)}}`
+    : 'r0=none';
   const retCount = Array.isArray(payload.retainedTaskTimers) ? payload.retainedTaskTimers.length : 0;
-  return `ALL local checks passed (bytes=${payloadBytes},tasks=${payload.studyTasks.length},retained=${retCount}); ${t0Vals}, ${s0Vals}, t0Keys=[${t0 ? Object.keys(t0).join(',') : ''}], s0Keys=[${s0 ? Object.keys(s0).join(',') : ''}], ${existingInfo}`;
+  return `ALL local checks passed (bytes=${payloadBytes},tasks=${payload.studyTasks.length},retained=${retCount},dateKey=${payload.dateKey},dayLabelBytes=${utf8Len(payload.dayLabel)},dayNoteBytes=${utf8Len(payload.dayNote)},sharedStart=${String(payload.sharedElapsedStartedAt)},sharedStop=${String(payload.sharedElapsedStoppedAt)}); ${t0Vals}, ${r0Vals}, ${tokenInfo}, ${existingInfo}`;
 }
 
 export async function saveDailyState(
@@ -1010,14 +1056,30 @@ export async function saveArchivedRecordToCloud(
     `rec_${Date.now()}`;
   const recordPath = `users/${uid}/records/${safeRecordId}`;
   const recordRef = doc(db, 'users', uid, 'records', safeRecordId);
+  const payload = serializeRecordCreatePayload(uid, archivedRecord);
   try {
-    const existing = await getDoc(recordRef);
-    if (existing.exists()) {
-      return;
+    const writeRecord = async () => {
+      const { snap: existing } = await readDocServerOrCache(recordRef);
+      if (existing.exists()) {
+        return;
+      }
+      await setDoc(recordRef, payload);
+    };
+
+    try {
+      await writeRecord();
+    } catch (err) {
+      if (isPermissionDeniedError(err) && (await tryRefreshAuthTokenOnce())) {
+        await writeRecord();
+        return;
+      }
+      throw err;
     }
-    await setDoc(recordRef, serializeRecordCreatePayload(uid, archivedRecord));
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, recordPath);
+    await handleDiagnosedWriteError(error, uid, recordRef, recordPath, OperationType.WRITE, {
+      ...payload,
+      archivedAt: 'serverTimestamp',
+    });
   }
 }
 
@@ -1031,18 +1093,20 @@ export async function archiveDayAtomic(
     archivedRecord.id.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128) ||
     `rec_${Date.now()}`;
   const recordPath = `users/${uid}/records/${safeRecordId}`;
+  const statePath = `users/${uid}/state/current`;
   const stateRef = doc(db, 'users', uid, 'state', 'current');
   const recordRef = doc(db, 'users', uid, 'records', safeRecordId);
 
   const nextPayload = serializeDailyStatePayload(uid, nextDayState);
 
-  try {
-    const stateSnap = await getDoc(stateRef);
-    const stateRaw = stateSnap.exists() ? stateSnap.data() : null;
+  const commitArchiveBatch = async () => {
+    const { snap: stateSnap } = await readDocServerOrCache(stateRef);
+    const stateRaw = stateSnap.exists() ? (stateSnap.data() ?? null) : null;
+    const hasValidCreatedAt = isValidFirestoreTimestamp(stateRaw?.createdAt);
     const canUpdateExistingState = Boolean(
-      stateSnap.exists() && stateRaw?.ownerId && stateRaw?.createdAt
+      stateSnap.exists() && stateRaw?.ownerId && hasValidCreatedAt
     );
-    const recordSnap = await getDoc(recordRef);
+    const { snap: recordSnap } = await readDocServerOrCache(recordRef);
     const batch = writeBatch(db);
     if (!recordSnap.exists()) {
       batch.set(recordRef, serializeRecordCreatePayload(uid, archivedRecord));
@@ -1051,7 +1115,7 @@ export async function archiveDayAtomic(
     if (!canUpdateExistingState) {
       batch.set(stateRef, {
         ...nextPayload,
-        createdAt: stateRaw?.createdAt ?? serverTimestamp(),
+        createdAt: hasValidCreatedAt ? stateRaw?.createdAt : serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -1072,8 +1136,32 @@ export async function archiveDayAtomic(
     }
 
     await batch.commit();
+  };
+
+  try {
+    await commitArchiveBatch();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, recordPath);
+    if (isPermissionDeniedError(error)) {
+      const refreshed = await tryRefreshAuthTokenOnce();
+      if (refreshed) {
+        try {
+          await commitArchiveBatch();
+          return;
+        } catch (retryError) {
+          if (!isPermissionDeniedError(retryError)) {
+            handleFirestoreError(retryError, OperationType.WRITE, `${recordPath} + ${statePath}`);
+          }
+        }
+      }
+      const detail = await diagnoseDailyStateRuleIssues(uid, stateRef, nextPayload);
+      const baseMsg = error instanceof Error ? error.message : String(error);
+      handleFirestoreError(
+        new Error(`${baseMsg} | Detail: archive=true, stateExistsInCloud=${stateExistsInCloud}, ${detail}`),
+        OperationType.WRITE,
+        `${recordPath} + ${statePath}`
+      );
+    }
+    handleFirestoreError(error, OperationType.WRITE, `${recordPath} + ${statePath}`);
   }
 }
 
@@ -1171,7 +1259,7 @@ export async function saveTemplateToCloud(
   try {
     await writeOwnedDocument(ref, uid, createFields, updateFields, existsInCloud);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.WRITE, updateFields);
   }
 }
 
@@ -1285,7 +1373,7 @@ export async function saveScheduleEventToCloud(
   try {
     await writeOwnedDocument(ref, uid, createFields, updateFields, existsInCloud);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.WRITE, updateFields);
   }
 }
 
@@ -1400,7 +1488,7 @@ export async function saveMistakeToCloud(
   try {
     await writeOwnedDocument(ref, uid, createFields, mutableFields, existsInCloud);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.WRITE, mutableFields);
   }
 }
 
@@ -1534,7 +1622,7 @@ export async function saveOtherStuffToCloud(
   try {
     await writeOwnedDocument(ref, uid, createFields, mutableFields, existsInCloud);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.WRITE, mutableFields);
   }
 }
 
@@ -1652,33 +1740,49 @@ export async function saveStopwatchLogToCloud(
   const path = `users/${uid}/stopwatchLogs/${safeId}`;
   const ref = doc(db, 'users', uid, 'stopwatchLogs', safeId);
 
+  const payload = {
+    ownerId: uid,
+    dateKey: clean.dateKey,
+    recordedAtMs: clean.recordedAtMs,
+    action: clean.action,
+    taskId: clean.taskId,
+    taskTitle: clean.taskTitle,
+    subject: clean.subject,
+    subtaskTitle: clean.subtaskTitle ?? '',
+    ...(clean.splitName ? { splitName: clean.splitName } : {}),
+    focusedSec: clean.focusedSec,
+    elapsedSec: clean.elapsedSec,
+    splitSec: clean.splitSec ?? 0,
+    loggedMinutes: clean.loggedMinutes ?? 0,
+    splits: clean.splits ?? [],
+    ...(clean.splitLabels && clean.splitLabels.some(Boolean)
+      ? { splitLabels: clean.splitLabels }
+      : {}),
+  };
+
   try {
-    const existing = await getDoc(ref);
-    if (existing.exists()) {
-      return;
+    const writeLog = async () => {
+      const { snap: existing } = await readDocServerOrCache(ref);
+      if (existing.exists()) {
+        return;
+      }
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    };
+
+    try {
+      await writeLog();
+    } catch (err) {
+      if (isPermissionDeniedError(err) && (await tryRefreshAuthTokenOnce())) {
+        await writeLog();
+        return;
+      }
+      throw err;
     }
-    await setDoc(ref, {
-      ownerId: uid,
-      dateKey: clean.dateKey,
-      recordedAtMs: clean.recordedAtMs,
-      action: clean.action,
-      taskId: clean.taskId,
-      taskTitle: clean.taskTitle,
-      subject: clean.subject,
-      subtaskTitle: clean.subtaskTitle ?? '',
-      ...(clean.splitName ? { splitName: clean.splitName } : {}),
-      focusedSec: clean.focusedSec,
-      elapsedSec: clean.elapsedSec,
-      splitSec: clean.splitSec ?? 0,
-      loggedMinutes: clean.loggedMinutes ?? 0,
-      splits: clean.splits ?? [],
-      ...(clean.splitLabels && clean.splitLabels.some(Boolean)
-        ? { splitLabels: clean.splitLabels }
-        : {}),
-      createdAt: serverTimestamp(),
-    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.WRITE, payload);
   }
 }
 
@@ -1691,20 +1795,30 @@ export async function clearStopwatchLogFocusInCloud(
   if (!safeId) return true;
   const path = `users/${uid}/stopwatchLogs/${safeId}`;
   const ref = doc(db, 'users', uid, 'stopwatchLogs', safeId);
+  const updatePayload = {
+    focusedSec: 0,
+    splitSec: 0,
+    loggedMinutes: 0,
+    splits: [],
+    ...(options?.clearSplitMeta ? { splitName: '', splitLabels: [] } : {}),
+  };
   try {
-    await updateDoc(ref, {
-      focusedSec: 0,
-      splitSec: 0,
-      loggedMinutes: 0,
-      splits: [],
-      ...(options?.clearSplitMeta ? { splitName: '', splitLabels: [] } : {}),
-    });
+    await updateDoc(ref, updatePayload);
     return true;
   } catch (error) {
     if (isNotFoundError(error)) {
       return false;
     }
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    if (isPermissionDeniedError(error) && (await tryRefreshAuthTokenOnce())) {
+      try {
+        await updateDoc(ref, updatePayload);
+        return true;
+      } catch (retryErr) {
+        if (isNotFoundError(retryErr)) return false;
+        await handleDiagnosedWriteError(retryErr, uid, ref, path, OperationType.UPDATE, updatePayload);
+      }
+    }
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.UPDATE, updatePayload);
     return false;
   }
 }
@@ -1885,7 +1999,7 @@ export async function saveBacklogJobToCloud(
       existsInCloud
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.WRITE, payload);
   }
 }
 
@@ -2016,7 +2130,7 @@ export async function saveQuestionMissionToCloud(
       existsInCloud
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.WRITE, payload);
   }
 }
 
@@ -2133,7 +2247,7 @@ export async function saveQuestionTemplateToCloud(
       existsInCloud
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.WRITE, payload);
   }
 }
 
@@ -2304,7 +2418,7 @@ export async function saveMistakeCoachSummaryToCloud(
       existsInCloud
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.WRITE, payload);
   }
 }
 
@@ -2416,7 +2530,7 @@ export async function saveMistakeCoachThreadToCloud(
       existsInCloud
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    await handleDiagnosedWriteError(error, uid, ref, path, OperationType.WRITE, payload);
   }
 }
 

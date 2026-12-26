@@ -118,11 +118,11 @@
         },
         "studyTasks": {
           "type": "array",
-          "description": "Bounded list of up to 200 daily study tasks, each with optional subject (<= 256 UTF-8 bytes), optional isBonus bool, optional plannedMinutes/actualMinutes (>= 0), optional dual-timer numbers (timerStartedAt, focusAccumulatedSec, focusResumedAt, timerFinishedAt, focusCheckpointSec, focusSplits up to 250, optional parallel focusSplitLabels up to 250 strings <= 1000 UTF-8 bytes, optional parallel focusSplitSubtaskIds up to 250 strings <= 128 chars), and up to 200 subtasks (with optional cancelled/isBonus bools, optional plannedMinutes/actualMinutes >= 0, optional independent focusAccumulatedSec/focusResumedAt timer numbers, and optional backlogStepId)."
+          "description": "Bounded list of up to 250 daily study tasks (app caps at 200), each with id, title, completed, and optional subject, isBonus, plannedMinutes/actualMinutes, dual-timer numbers, focusSplits/labels/subtaskIds, and subtasks."
         },
         "retainedTaskTimers": {
           "type": "array",
-          "description": "Optional bounded list of up to 200 timer snapshots preserved for deleted study tasks (taskId, taskTitle, subject, timerStartedAt, optional timerFinishedAt omitted while the shared elapsed timer keeps running independently, focusedSec, deletedAtMs) so the shared elapsed clock and retained focus totals are never lost."
+          "description": "Optional bounded list of up to 250 timer snapshots preserved for deleted study tasks (taskId, taskTitle, subject, timerStartedAt, optional timerFinishedAt omitted while the shared elapsed timer keeps running independently, focusedSec, deletedAtMs)."
         },
         "sharedElapsedStartedAt": {
           "type": "number",
@@ -138,11 +138,11 @@
         },
         "physicalActivity": {
           "type": "object",
-          "description": "Physical activity completion flag and optional note (<= 1000 UTF-8 bytes); extra optional keys allowed."
+          "description": "Physical activity completion flag and optional note (<= 2000 UTF-8 bytes in rules); extra optional keys allowed."
         },
         "reviewVideo": {
           "type": "object",
-          "description": "Daily review video completion flag and optional note (<= 1000 UTF-8 bytes); extra optional keys allowed."
+          "description": "Daily review video completion flag and optional note (<= 2000 UTF-8 bytes in rules); extra optional keys allowed."
         },
         "socialConnections": {
           "type": "object",
@@ -150,8 +150,8 @@
         },
         "dayNote": {
           "type": "string",
-          "description": "Optional daily reflection note.",
-          "maxLength": 40000
+          "description": "Optional daily reflection note (<= 100,000 UTF-8 bytes in rules).",
+          "maxLength": 100000
         },
         "createdAt": {
           "type": "string",
@@ -257,28 +257,28 @@
         },
         "physicalNote": {
           "type": "string",
-          "description": "Optional note about physical activity.",
-          "maxLength": 200
+          "description": "Optional note about physical activity (<= 2000 UTF-8 bytes in rules).",
+          "maxLength": 2000
         },
         "videoNote": {
           "type": "string",
-          "description": "Optional note about the daily review video.",
-          "maxLength": 200
+          "description": "Optional note about the daily review video (<= 2000 UTF-8 bytes in rules).",
+          "maxLength": 2000
         },
         "friendsTalkedNote": {
           "type": "string",
-          "description": "Optional note about messaging friends.",
-          "maxLength": 200
+          "description": "Optional note about messaging friends (<= 2000 UTF-8 bytes in rules).",
+          "maxLength": 2000
         },
         "friendsCalledNote": {
           "type": "string",
-          "description": "Optional note about calling a friend.",
-          "maxLength": 200
+          "description": "Optional note about calling a friend (<= 2000 UTF-8 bytes in rules).",
+          "maxLength": 2000
         },
         "dayNote": {
           "type": "string",
-          "description": "Optional daily reflection / yap journal note (up to 40,000 UTF-8 bytes).",
-          "maxLength": 40000
+          "description": "Optional daily reflection / yap journal note (up to 100,000 UTF-8 bytes in rules).",
+          "maxLength": 100000
         },
         "archivedAt": {
           "type": "string",
@@ -335,11 +335,11 @@
         },
         "steps": {
           "type": "array",
-          "description": "Bounded list of 1 to 100 ordered subtask titles."
+          "description": "Bounded list of up to 250 ordered subtask titles."
         },
         "stepPlannedMinutes": {
           "type": "array",
-          "description": "Optional bounded list of target minutes (0..1440, decimals allowed) parallel to steps."
+          "description": "Optional bounded list of up to 250 target minutes (0..1440, decimals allowed) parallel to steps."
         },
         "createdAt": {
           "type": "string",
@@ -409,11 +409,11 @@
         },
         "overrides": {
           "type": "object",
-          "description": "Optional map of up to 60 YYYY-MM-DD per-date exceptions (cancelled bool or single-date startTime/endTime overrides) for repeating weekly lessons."
+          "description": "Optional map of up to 500 YYYY-MM-DD per-date exceptions (cancelled bool or single-date startTime/endTime overrides) for repeating weekly lessons."
         },
         "backlogRules": {
           "type": "array",
-          "description": "Optional list of up to 20 configured Backlog job rules auto-generated when this recurring lesson arrives."
+          "description": "Optional list of up to 100 configured Backlog job rules auto-generated when this recurring lesson arrives."
         },
         "createdAt": {
           "type": "string",
@@ -471,17 +471,17 @@
         },
         "mistake": {
           "type": "string",
-          "description": "Detailed description of what went wrong (supports long-form writing up to 20,000 chars).",
+          "description": "Detailed description of what went wrong (<= 120,000 UTF-8 bytes in rules).",
           "maxLength": 20000
         },
         "lesson": {
           "type": "string",
-          "description": "What was learned from this mistake (up to 20,000 chars).",
+          "description": "What was learned from this mistake (<= 120,000 UTF-8 bytes in rules).",
           "maxLength": 20000
         },
         "avoidRepeat": {
           "type": "string",
-          "description": "Concrete rule or action not to repeat this mistake (up to 20,000 chars).",
+          "description": "Concrete rule or action not to repeat this mistake (<= 120,000 UTF-8 bytes in rules).",
           "maxLength": 20000
         },
         "resolved": {
@@ -696,11 +696,11 @@
         },
         "splits": {
           "type": "array",
-          "description": "Bounded list of up to 100 session split durations in seconds."
+          "description": "Bounded list of up to 500 session split durations in seconds."
         },
         "splitLabels": {
           "type": "array",
-          "description": "Optional parallel list of up to 100 labels (<= 200 chars each, empty string when unnamed) matching splits."
+          "description": "Optional parallel list of up to 500 labels matching splits."
         },
         "createdAt": {
           "type": "string",
@@ -797,12 +797,12 @@
         },
         "notes": {
           "type": "string",
-          "description": "Optional longer notes.",
+          "description": "Optional longer notes (<= 100,000 UTF-8 bytes in rules).",
           "maxLength": 16000
         },
         "steps": {
           "type": "array",
-          "description": "Optional ordered checklist of up to 60 source-grouped steps with required/bonus flags."
+          "description": "Optional ordered checklist of up to 250 source-grouped steps with required/bonus flags."
         },
         "order": {
           "type": "number",
@@ -810,7 +810,7 @@
         },
         "linkedStudyDates": {
           "type": "array",
-          "description": "Study dates linked to this job (up to 120 YYYY-MM-DD keys)."
+          "description": "Study dates linked to this job (up to 1000 YYYY-MM-DD keys)."
         },
         "createdAt": {
           "type": "string",
@@ -861,7 +861,7 @@
         },
         "waves": {
           "type": "array",
-          "description": "Ordered list of 1 to 30 open question steps (id, subject, targetCount >= 1, 0 <= answeredCount <= sentCount <= targetCount, optional label, optional notes list with id/text/status)."
+          "description": "Ordered list of up to 150 open question steps (id, subject, targetCount, sentCount, answeredCount, optional label, optional notes list)."
         },
         "createdAtMs": {
           "type": "number",
@@ -904,7 +904,7 @@
         },
         "missions": {
           "type": "array",
-          "description": "Bounded list of 1 to 30 mission definitions (title and ordered waves of subject, targetCount >= 1, optional label)."
+          "description": "Bounded list of up to 150 mission definitions (title and ordered waves)."
         },
         "createdAtMs": {
           "type": "number",
@@ -956,11 +956,11 @@
         },
         "dos": {
           "type": "array",
-          "description": "Up to 12 concrete rules to follow (rules allow <= 25), each with category, text, and optional why."
+          "description": "Up to 100 concrete rules to follow, each with category, text, and optional why."
         },
         "donts": {
           "type": "array",
-          "description": "Up to 12 concrete traps to avoid (rules allow <= 25), each with category, text, and optional why."
+          "description": "Up to 100 concrete traps to avoid, each with category, text, and optional why."
         },
         "mistakesAnalyzed": {
           "type": "number",
@@ -1038,11 +1038,11 @@
         },
         "messages": {
           "type": "array",
-          "description": "Ordered list of up to 40 conversation messages (rules allow <= 60)."
+          "description": "Ordered list of up to 100 conversation messages."
         },
         "messageCount": {
           "type": "number",
-          "description": "Total number of messages in this thread (>= 1)."
+          "description": "Total number of messages in this thread (>= 0)."
         },
         "createdAtMs": {
           "type": "number",
