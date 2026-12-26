@@ -221,7 +221,11 @@ import {
   type MistakeCoachChatThread,
 } from '@/lib/coach-chat-history';
 import { useCodexBridge } from '@/hooks/useCodexBridge';
-import { formatCloudErrorMessage, useRuvoAuthAndSync } from '@/hooks/useRuvoAuthAndSync';
+import {
+  FIRESTORE_RULES_CONSOLE_URL,
+  formatCloudErrorMessage,
+  useRuvoAuthAndSync,
+} from '@/hooks/useRuvoAuthAndSync';
 import { AchievementsPanel } from './AchievementsPanel';
 import { DashboardQuestionsCard } from './DashboardQuestionsCard';
 import {
@@ -5364,6 +5368,7 @@ function MizanWorkspace() {
             const fallbackMarker = splitMarker === -1 ? syncError.indexOf(' (Local check failed:') : splitMarker;
             const tailIdx = fallbackMarker !== -1 ? syncError.indexOf('. All edits are saved locally', fallbackMarker) : -1;
             const hasDetails = fallbackMarker !== -1 && tailIdx !== -1;
+            const isRulesBlocked = syncError.includes('blocked by Firestore security rules');
             const summaryText = hasDetails
               ? `${syncError.slice(0, fallbackMarker)}${syncError.slice(tailIdx)}`
               : syncError;
@@ -5377,7 +5382,17 @@ function MizanWorkspace() {
                   <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                     {summaryText}
                   </span>
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    {isRulesBlocked && (
+                      <a
+                        href={FIRESTORE_RULES_CONSOLE_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-semibold text-amber-900 dark:text-amber-200 underline whitespace-nowrap"
+                      >
+                        Open Rules Editor
+                      </a>
+                    )}
                     {hasDetails && (
                       <button
                         type="button"

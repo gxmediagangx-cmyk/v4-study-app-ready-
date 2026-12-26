@@ -186,6 +186,11 @@ function isPermissionDeniedSyncError(err: unknown): boolean {
   return raw.includes('Missing or insufficient permissions') || raw.includes('PERMISSION_DENIED');
 }
 
+export const FIRESTORE_RULES_CONSOLE_URL =
+  FIREBASE_DATABASE_ID && FIREBASE_DATABASE_ID !== '(default)'
+    ? `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${FIREBASE_DATABASE_ID}/rules`
+    : `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/rules`;
+
 export function formatCloudErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   const parsed = parseFirestoreErrorJson(raw);
@@ -201,7 +206,11 @@ export function formatCloudErrorMessage(err: unknown): string {
     const detailIdx = innerMessage.indexOf(' | Detail: ');
     const detailSuffix =
       detailIdx !== -1 ? ` (${innerMessage.slice(detailIdx + 11)})` : '';
-    return `Cloud sync was blocked by Firestore security rules (${opLabel}) on project "${FIREBASE_PROJECT_ID}" (database "${FIREBASE_DATABASE_ID}")${detailSuffix}. All edits are saved locally — publish the latest firestore.rules in Firebase Console → Firestore Database → Rules, then click Retry Sync.`;
+    const dbHint =
+      FIREBASE_DATABASE_ID && FIREBASE_DATABASE_ID !== '(default)'
+        ? `database "${FIREBASE_DATABASE_ID}" (NOT "(default)")`
+        : `database "(default)"`;
+    return `Cloud sync was blocked by Firestore security rules (${opLabel}) on project "${FIREBASE_PROJECT_ID}" (${dbHint})${detailSuffix}. All edits are saved locally — open the Rules editor for this exact database, paste the latest firestore.rules, click Publish, then click Retry Sync.`;
   }
 
   if (

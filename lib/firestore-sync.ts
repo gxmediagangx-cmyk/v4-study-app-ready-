@@ -101,6 +101,14 @@ function isPermissionDeniedError(err: unknown): boolean {
   );
 }
 
+function isValidFirestoreTimestamp(value: unknown): boolean {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      typeof (value as { toMillis?: unknown }).toMillis === 'function'
+  );
+}
+
 async function writeOwnedDocument(
   ref: ReturnType<typeof doc>,
   uid: string,
@@ -135,10 +143,11 @@ async function writeOwnedDocument(
           return;
         }
         const raw = snap.data();
-        if (!raw.ownerId || !raw.createdAt) {
+        const hasValidCreatedAt = isValidFirestoreTimestamp(raw.createdAt);
+        if (!raw.ownerId || !hasValidCreatedAt) {
           await setDoc(ref, {
             ...createPayload,
-            ...(raw.createdAt ? { createdAt: raw.createdAt } : {}),
+            ...(hasValidCreatedAt ? { createdAt: raw.createdAt } : {}),
             ...(typeof raw.createdAtMs === 'number' ? { createdAtMs: raw.createdAtMs } : {}),
           });
           return;
@@ -151,10 +160,11 @@ async function writeOwnedDocument(
   const existingSnap = await getDoc(ref);
   if (existingSnap.exists()) {
     const raw = existingSnap.data();
-    if (!raw.ownerId || !raw.createdAt) {
+    const hasValidCreatedAt = isValidFirestoreTimestamp(raw.createdAt);
+    if (!raw.ownerId || !hasValidCreatedAt) {
       await setDoc(ref, {
         ...createPayload,
-        ...(raw.createdAt ? { createdAt: raw.createdAt } : {}),
+        ...(hasValidCreatedAt ? { createdAt: raw.createdAt } : {}),
         ...(typeof raw.createdAtMs === 'number' ? { createdAtMs: raw.createdAtMs } : {}),
       });
       return;
@@ -801,8 +811,23 @@ async function diagnoseDailyStateRuleIssues(
         ['taskId', 'taskTitle', 'subject', 'timerStartedAt', 'timerFinishedAt', 'focusedSec', 'deletedAtMs'],
         false
       );
+      if (typeof r0.taskId !== 'string' || r0.taskId.length < 1 || r0.taskId.length > 128) {
+        issues.push(`retainedTaskTimers[0].taskId`);
+      }
+      if (typeof r0.taskTitle !== 'string' || utf8Len(r0.taskTitle) < 1 || utf8Len(r0.taskTitle) > 1000) {
+        issues.push(`retainedTaskTimers[0].taskTitle bytes=${utf8Len(r0.taskTitle)}`);
+      }
+      if (typeof r0.subject !== 'string' || utf8Len(r0.subject) < 1 || utf8Len(r0.subject) > 256) {
+        issues.push(`retainedTaskTimers[0].subject bytes=${utf8Len(r0.subject)}`);
+      }
       if (typeof r0.timerStartedAt !== 'number' || !isNumInRange(r0.timerStartedAt, 1, Number.MAX_SAFE_INTEGER)) {
         issues.push(`retainedTaskTimers[0].timerStartedAt=${String(r0.timerStartedAt)}`);
+      }
+      if (
+        r0.timerFinishedAt !== undefined &&
+        (typeof r0.timerFinishedAt !== 'number' || !isNumInRange(r0.timerFinishedAt, 0, Number.MAX_SAFE_INTEGER))
+      ) {
+        issues.push(`retainedTaskTimers[0].timerFinishedAt=${String(r0.timerFinishedAt)}`);
       }
       if (typeof r0.focusedSec !== 'number' || !isNumInRange(r0.focusedSec, 0, Number.MAX_SAFE_INTEGER)) {
         issues.push(`retainedTaskTimers[0].focusedSec=${String(r0.focusedSec)}`);
@@ -853,12 +878,13 @@ async function diagnoseDailyStateRuleIssues(
   const t0 = payload.studyTasks[0];
   const s0 = t0?.subtasks?.[0];
   const t0Vals = t0
-    ? `t0={started:${String(t0.timerStartedAt)},acc:${String(t0.focusAccumulatedSec)},resumed:${String(t0.focusResumedAt)},finished:${String(t0.timerFinishedAt)},ckpt:${String(t0.focusCheckpointSec)},splits:${Array.isArray(t0.focusSplits) ? `${t0.focusSplits.length}(s0=${String(t0.focusSplits[0])})` : '-'}}`
+    ? `t0={started:${String(t0.timerStartedAt)},acc:${String(t0.focusAccumulatedSec)},resumed:${String(t0.focusResumedAt)},finished:${String(t0.timerFinishedAt)},ckpt:${String(t0.focusCheckpointSec)},splits:${Array.isArray(t0.focusSplits) ? `${t0.focusSplits.length}(s0=${String(t0.focusSplits[0])})` : '-'},labels:${Array.isArray(t0.focusSplitLabels) ? `${t0.focusSplitLabels.length}(b0=${utf8Len(t0.focusSplitLabels[0])})` : '-'},subIds:${Array.isArray(t0.focusSplitSubtaskIds) ? `${t0.focusSplitSubtaskIds.length}(l0=${typeof t0.focusSplitSubtaskIds[0] === 'string' ? t0.focusSplitSubtaskIds[0].length : -1})` : '-'}}`
     : 't0=none';
   const s0Vals = s0
     ? `s0={planned:${String(s0.plannedMinutes)},actual:${String(s0.actualMinutes)}}`
     : 's0=none';
-  return `ALL local checks passed (bytes=${payloadBytes}); ${t0Vals}, ${s0Vals}, t0Keys=[${t0 ? Object.keys(t0).join(',') : ''}], s0Keys=[${s0 ? Object.keys(s0).join(',') : ''}], ${existingInfo}`;
+  const retCount = Array.isArray(payload.retainedTaskTimers) ? payload.retainedTaskTimers.length : 0;
+  return `ALL local checks passed (bytes=${payloadBytes},tasks=${payload.studyTasks.length},retained=${retCount}); ${t0Vals}, ${s0Vals}, t0Keys=[${t0 ? Object.keys(t0).join(',') : ''}], s0Keys=[${s0 ? Object.keys(s0).join(',') : ''}], ${existingInfo}`;
 }
 
 export async function saveDailyState(
