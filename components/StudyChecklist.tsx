@@ -44,6 +44,7 @@ import {
   computeStudyProgressRatio,
   computeStudyTaskTimings,
   computeSubjectTimeStats,
+  computeSubtaskFocusBreakdown,
   computeSubtaskStats,
   computeTaskProgress,
   evaluateDurationPerformance,
@@ -55,6 +56,7 @@ import {
   LESSON_SUBTASK_PRESET,
   LIMITS,
   normalizeSubject,
+  resolveDisplayedActualMinutes,
   resolveTaskDuration,
   roundMinutesValue,
   sanitizeMinutes,
@@ -101,7 +103,7 @@ interface StudyChecklistProps {
   onUpdateTaskTitle: (id: string, title: string) => void;
   onUpdateTaskTiming: (
     id: string,
-    timing: { plannedMinutes?: number; actualMinutes?: number }
+    timing: { plannedMinutes?: number; actualMinutes?: number; targetOnly?: boolean }
   ) => void;
   onDeleteTask: (id: string) => void;
   onStartTaskTimer: (id: string) => void;
@@ -125,7 +127,7 @@ interface StudyChecklistProps {
   onUpdateSubtaskTiming: (
     taskId: string,
     subtaskId: string,
-    timing: { plannedMinutes?: number; actualMinutes?: number }
+    timing: { plannedMinutes?: number; actualMinutes?: number; targetOnly?: boolean }
   ) => void;
   onAddLessonSteps: (taskId: string) => void;
   onApplyTemplateToTask: (taskId: string, templateId: string) => void;
@@ -904,6 +906,14 @@ export function StudyChecklist({
                       const canReorderTask = subjectTasks.length >= 2 && !isEditing;
                       const isTaskDropTarget = dropTargetTaskId === task.id;
                       const resolvedDur = resolveTaskDuration(task);
+                      const taskTiming = computeStudyTaskTimings(task, safeNowMs);
+                      const subtaskBreakdown = hasSubtasks
+                        ? computeSubtaskFocusBreakdown(task, safeNowMs)
+                        : null;
+                      const displayedTaskActual = resolveDisplayedActualMinutes(
+                        task.actualMinutes,
+                        taskTiming.focusedSec
+                      );
                       const isAutoDuration =
                         resolvedDur.plannedFromSubtasks || resolvedDur.actualFromSubtasks;
                       const durationEval = evaluateDurationPerformance(
@@ -1484,7 +1494,8 @@ export function StudyChecklist({
                               resolvedDur.actualMinutes !== undefined ||
                                 task.actualMinutes !== undefined ||
                                 (task.subtasks ?? []).some((s) => s.actualMinutes !== undefined) ||
-                                focusSplits.length > 0
+                                focusSplits.length > 0 ||
+                                timing.focusedSec > 0
                             );
                             const hasAnyProgress = Boolean(
                               hasLoggedTime ||
@@ -1517,9 +1528,14 @@ export function StudyChecklist({
                                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
                                         <span>
                                           {hasLoggedTime
-                                            ? `Logged ${resolvedDur.actualMinutes ?? task.actualMinutes ?? 0}m · ready for more focus`
+                                            ? `Logged ${resolvedDur.actualMinutes ?? displayedTaskActual ?? 0}m · ready for more focus`
                                             : 'Ready to study · tracks Focused & Elapsed time'}
                                         </span>
+                                        {timing.focusedSec > 0 && (
+                                          <span className="font-mono text-emerald-700 dark:text-emerald-400 font-medium tabular-nums">
+                                            Focused: {formatSavedStudyDuration(timing.focusedSec)}
+                                          </span>
+                                        )}
                                         {sharedSession.sharedElapsedSec > 0 && (
                                           <span className="font-mono text-sky-700 dark:text-sky-400 font-medium tabular-nums">
                                             Elapsed: {formatLiveTimerClock(sharedSession.sharedElapsedSec)}
@@ -1527,7 +1543,9 @@ export function StudyChecklist({
                                         )}
                                       </div>
                                       <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-                                        {onResetTaskTimer && sharedSession.sharedElapsedSec > 0 && (
+                                        {onResetTaskTimer &&
+                                          (sharedSession.sharedElapsedSec > 0 ||
+                                            timing.focusedSec > 0) && (
                                           <ConfirmDeleteButton
                                             key={`sc-reset-watch-idle-${task.id}`}
                                             onConfirm={() => onResetTaskTimer(task.id, 'watch')}
@@ -2021,6 +2039,7 @@ export function StudyChecklist({
                                       onUpdateTaskTiming(task.id, {
                                         plannedMinutes: nextVal,
                                         actualMinutes: task.actualMinutes,
+                                        targetOnly: true,
                                       })
                                     }
                                     ariaLabel={`Target minutes for ${task.title}`}
@@ -2041,7 +2060,7 @@ export function StudyChecklist({
                                 <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
                                   <span>Actual (min):</span>
                                   <DecimalMinutesInput
-                                    value={task.actualMinutes}
+                                    value={displayedTaskActual}
                                     commitOnBlurOrEnter
                                     onCommit={(nextVal) =>
                                       onUpdateTaskTiming(task.id, {
@@ -2057,7 +2076,8 @@ export function StudyChecklist({
                                 </label>
                               )}
                               {((!resolvedDur.plannedFromSubtasks && task.plannedMinutes) ||
-                                (!resolvedDur.actualFromSubtasks && task.actualMinutes)) && (
+                                (!resolvedDur.actualFromSubtasks &&
+                                  (task.actualMinutes || displayedTaskActual !== undefined))) && (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2153,6 +2173,13 @@ export function StudyChecklist({
                                     const isSubTimingOpen = openTimingSubtaskKey === subTimingKey;
                                     const canReorderSub = subtasks.length >= 2 && !isEditingSub;
                                     const isSubDropTarget = dropTargetSubtaskId === sub.id;
+                                    const subBreakItem =
+                                      subtaskBreakdown?.items.find((item) => item.id === sub.id) ??
+                                      null;
+                                    const displayedSubActual = resolveDisplayedActualMinutes(
+                                      sub.actualMinutes,
+                                      subBreakItem?.focusSec ?? 0
+                                    );
                                     const subDur = evaluateDurationPerformance(
                                       sub.plannedMinutes,
                                       sub.actualMinutes,
@@ -2452,7 +2479,8 @@ export function StudyChecklist({
                                                       className={`p-1 rounded transition-colors ${
                                                         isSubTimingOpen ||
                                                         sub.plannedMinutes ||
-                                                        sub.actualMinutes
+                                                        sub.actualMinutes ||
+                                                        displayedSubActual !== undefined
                                                           ? 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
                                                           : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-[#1B223B]'
                                                       }`}
@@ -2546,6 +2574,7 @@ export function StudyChecklist({
                                                     onUpdateSubtaskTiming(task.id, sub.id, {
                                                       plannedMinutes: nextVal,
                                                       actualMinutes: sub.actualMinutes,
+                                                      targetOnly: true,
                                                     })
                                                   }
                                                   ariaLabel={`Target minutes for subtask ${sub.title}`}
@@ -2557,7 +2586,7 @@ export function StudyChecklist({
                                               <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
                                                 <span>Actual (m):</span>
                                                 <DecimalMinutesInput
-                                                  value={sub.actualMinutes}
+                                                  value={displayedSubActual}
                                                   commitOnBlurOrEnter
                                                   onCommit={(nextVal) =>
                                                     onUpdateSubtaskTiming(task.id, sub.id, {
@@ -2602,7 +2631,9 @@ export function StudyChecklist({
                                                   })}
                                               </div>
                                             )}
-                                            {(sub.plannedMinutes || sub.actualMinutes) && (
+                                            {(sub.plannedMinutes ||
+                                              sub.actualMinutes ||
+                                              displayedSubActual !== undefined) && (
                                               <button
                                                 type="button"
                                                 onClick={() =>

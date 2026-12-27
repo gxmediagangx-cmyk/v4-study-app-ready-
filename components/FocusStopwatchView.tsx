@@ -32,12 +32,15 @@ import {
   formatLiveTimerClock,
   formatSavedStudyDuration,
   isSharedElapsedActive,
+  normalizeStopwatchDialDisplayMode,
   normalizeSubject,
   pickStopwatchTask,
   resolveCurrentStopwatchSubtask,
+  resolveStopwatchDialDisplay,
   resolveTaskDuration,
   splitSecondsToLoggedMinutes,
   type RetainedDeletedTaskTimer,
+  type StopwatchDialDisplayMode,
   type StopwatchLogEntry,
   type StudyTask,
 } from '@/lib/daily-tracker';
@@ -67,6 +70,7 @@ type StopwatchButtonKey =
   | 'buttonGuide';
 
 const STOPWATCH_BUTTONS_KEY = 'ruvo_stopwatch_visible_buttons_v1';
+const STOPWATCH_DIAL_MODE_KEY = 'ruvo_stopwatch_dial_display_mode_v1';
 
 const DEFAULT_VISIBLE_BUTTONS: Record<StopwatchButtonKey, boolean> = {
   finishSubtask: true,
@@ -221,6 +225,28 @@ export function FocusStopwatchView({
     setDoomWatchStyle(next);
     try {
       window.localStorage.setItem(DOCTOR_DOOM_STORAGE_KEYS.WATCH_STYLE, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const [dialDisplayMode, setDialDisplayMode] = useState<StopwatchDialDisplayMode>('default');
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(STOPWATCH_DIAL_MODE_KEY);
+      if (saved) {
+        Promise.resolve().then(() => setDialDisplayMode(normalizeStopwatchDialDisplayMode(saved)));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleSelectDialDisplayMode = (next: StopwatchDialDisplayMode) => {
+    setDialDisplayMode(next);
+    try {
+      window.localStorage.setItem(STOPWATCH_DIAL_MODE_KEY, next);
     } catch {
       // Ignore storage errors
     }
@@ -550,12 +576,29 @@ export function FocusStopwatchView({
   // subtask's own independent focus clock and goal so switching steps updates
   // both the watch face and the step card together.
   const showSubtaskOnWatch = Boolean(currentSub && activeSubBreakdown);
-  const watchFocusSec = showSubtaskOnWatch ? activeSubFocusSec : timing.focusedSec;
-  const watchPlannedSec = showSubtaskOnWatch ? subtaskPlannedSec : plannedSec;
-  const watchOverTarget = showSubtaskOnWatch ? isStepOverTarget : isOverTarget;
-  const watchFocusLabel = showSubtaskOnWatch
-    ? `Step ${currentSubtaskInfo.stepNumber} Focus`
-    : 'Focused Time';
+  const dialDisplay = resolveStopwatchDialDisplay({
+    displayMode: dialDisplayMode,
+    taskFocusedSec: timing.focusedSec,
+    taskPlannedSec: plannedSec,
+    taskOverTarget: isOverTarget,
+    currentSplitSec,
+    subtaskInfo: showSubtaskOnWatch
+      ? {
+          stepNumber: currentSubtaskInfo.stepNumber,
+          focusSec: activeSubFocusSec,
+          plannedSec: subtaskPlannedSec,
+          isOverTarget: isStepOverTarget,
+        }
+      : null,
+  });
+  const {
+    watchFocusSec,
+    watchPlannedSec,
+    watchOverTarget,
+    watchFocusLabel,
+    ringKeyPrefix,
+    isShowingCurrentSplit,
+  } = dialDisplay;
 
   const dialScaleSec = watchPlannedSec ?? 3600;
   const computeFocusedRingProgress = (sec: number): number => {
@@ -933,13 +976,98 @@ export function FocusStopwatchView({
           )}
         </div>
 
-        {/* Doctor Doom Watch Style Switcher (Chronometer + Doom Armor 2nd Watch) */}
-        {isDoom && (
-          <DoctorDoomWatchSwitcher
-            watchStyle={doomWatchStyle}
-            onSelectStyle={handleSelectDoomWatchStyle}
-          />
-        )}
+        {/* Watch Controls Next to Clock (Doctor Doom Style Switcher + Universal Default / Current Split Toggle) */}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+          {isDoom && (
+            <div className="[&>div]:mt-0">
+              <DoctorDoomWatchSwitcher
+                watchStyle={doomWatchStyle}
+                onSelectStyle={handleSelectDoomWatchStyle}
+              />
+            </div>
+          )}
+
+          <div
+            role="radiogroup"
+            aria-label="Watch clock display"
+            data-testid="stopwatch-dial-mode-switcher"
+            className={`inline-flex items-center gap-0.5 p-1 rounded-xl border ${
+              ironManPalette
+                ? 'border-[#3D2125] bg-[#120A0C]'
+                : isDoom
+                ? 'border-[#2D3A34] bg-[#0B100E]'
+                : 'border-slate-200 dark:border-[#242B45] bg-slate-100/90 dark:bg-[#111629]'
+            }`}
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!isShowingCurrentSplit}
+              data-testid="stopwatch-dial-mode-default"
+              title="Show full task or active subtask focus time on the watch"
+              onClick={() => handleSelectDialDisplayMode('default')}
+              style={
+                !isShowingCurrentSplit && ironManPalette
+                  ? { backgroundColor: ironManPalette.armorGold, color: ironManPalette.canvas }
+                  : !isShowingCurrentSplit && isDoom
+                  ? {
+                      backgroundColor: '#193527',
+                      color: '#E7F5EC',
+                      boxShadow: 'inset 0 0 0 1px rgba(40, 199, 111, 0.48)',
+                    }
+                  : undefined
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                !isShowingCurrentSplit
+                  ? ironManPalette || isDoom
+                    ? 'font-semibold'
+                    : 'font-semibold bg-white dark:bg-[#1D2542] text-slate-900 dark:text-white shadow-sm'
+                  : ironManPalette
+                  ? 'font-medium text-[#C8B8AD] hover:text-[#FBF4EC] hover:bg-white/5'
+                  : isDoom
+                  ? 'font-medium text-[#9EB0A6] hover:text-[#EAF3ED] hover:bg-white/5'
+                  : 'font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Default</span>
+            </button>
+
+            <button
+              type="button"
+              role="radio"
+              aria-checked={isShowingCurrentSplit}
+              data-testid="stopwatch-dial-mode-split"
+              title="Show the focus time of the current split starting from 00:00 after your last split"
+              onClick={() => handleSelectDialDisplayMode('split')}
+              style={
+                isShowingCurrentSplit && ironManPalette
+                  ? { backgroundColor: ironManPalette.armorGold, color: ironManPalette.canvas }
+                  : isShowingCurrentSplit && isDoom
+                  ? {
+                      backgroundColor: '#193527',
+                      color: '#E7F5EC',
+                      boxShadow: 'inset 0 0 0 1px rgba(40, 199, 111, 0.48)',
+                    }
+                  : undefined
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isShowingCurrentSplit
+                  ? ironManPalette || isDoom
+                    ? 'font-semibold'
+                    : 'font-semibold bg-violet-600 text-white shadow-sm'
+                  : ironManPalette
+                  ? 'font-medium text-[#C8B8AD] hover:text-[#FBF4EC] hover:bg-white/5'
+                  : isDoom
+                  ? 'font-medium text-[#9EB0A6] hover:text-[#EAF3ED] hover:bg-white/5'
+                  : 'font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Split className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Current Split</span>
+            </button>
+          </div>
+        </div>
 
         {/* Circular Stopwatch Dial */}
         {ironManSuit ? (
@@ -1309,7 +1437,7 @@ export function FocusStopwatchView({
                 aria-hidden="true"
               />
               <span>
-                Focused Time loop{' '}
+                {isShowingCurrentSplit ? 'Current Split loop' : 'Focused Time loop'}{' '}
                 <span
                   style={{
                     color: isPaused || watchOverTarget ? '#E7B64C' : '#35EE78',
@@ -1360,7 +1488,7 @@ export function FocusStopwatchView({
                     aria-hidden="true"
                   />
                   <span>
-                    Outer ring: Focused{' '}
+                    Outer ring: {ringKeyPrefix}{' '}
                     <span
                       style={ironOuterTextColor ? { color: ironOuterTextColor } : undefined}
                       className={ironOuterTextColor ? 'font-medium' : focusedTextClass}

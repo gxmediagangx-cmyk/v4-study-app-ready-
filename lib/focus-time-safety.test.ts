@@ -2,7 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeBreakTimerState,
+  computeCurrentFocusSplitSec,
+  computeSharedStudySessionStats,
   computeStudyTaskTimings,
+  computeSubjectTimeStats,
+  computeSubtaskFocusBreakdown,
+  finishStudyTaskTimer,
+  normalizeStopwatchDialDisplayMode,
+  recordStudyTaskFocusSplit,
+  resolveDisplayedActualMinutes,
+  resolveStopwatchDialDisplay,
+  sanitizeStudyTasks,
+  startStudyTaskTimer,
   syncFocusSecondsToLoggedMinutes,
   type StudyTask,
 } from './daily-tracker.ts';
@@ -27,9 +38,14 @@ test('syncFocusSecondsToLoggedMinutes replaces focus time exactly with zero +1/+
   assert.equal(synced.focusCheckpointSec, 20 * 60);
   assert.equal(computeStudyTaskTimings(synced, t0 + 95 * 60_000).focusedSec, 20 * 60);
 
-  // Idle task without timerStartedAt stays untouched
+  // Idle task without timerStartedAt calculates into focusedSec without spawning a fake running elapsed timer
   const idle: StudyTask = { id: 'idle', title: 'Arabic', subject: 'Arabic', completed: false };
-  assert.equal(syncFocusSecondsToLoggedMinutes(idle, 25, t0).timerStartedAt, undefined);
+  const idleSynced = syncFocusSecondsToLoggedMinutes(idle, 25, t0);
+  assert.equal(idleSynced.timerStartedAt, undefined);
+  assert.equal(idleSynced.focusAccumulatedSec, 25 * 60);
+  assert.equal(idleSynced.focusCheckpointSec, 25 * 60);
+  assert.equal(computeStudyTaskTimings(idleSynced, t0).focusedSec, 25 * 60);
+  assert.equal(computeStudyTaskTimings(idleSynced, t0).elapsedSec, 0);
 });
 
 test('syncFocusSecondsToLoggedMinutes keeps independent subtask focus totals exact', () => {
@@ -175,3 +191,181 @@ test('syncFocusSecondsToLoggedMinutes uses exact integer sum even with uneven su
   assert.equal(synced.subtasks?.[2].focusResumedAt, now);
   assert.equal(synced.focusResumedAt, now);
 });
+
+test('unstarted task & subtask manual actualMinutes calculate into Focused time and survive sanitize & Start without double-counting', () => {
+  const t0 = 1_760_000_000_000;
+
+  // 1) Task with no stopwatch started yet: manual 25m updates focusedSec across task, subject, and shared stats
+  const idleTask: StudyTask = {
+    id: 'idle_task',
+    title: 'Organic Chemistry',
+    subject: 'Chemistry',
+    completed: false,
+    actualMinutes: 25,
+  };
+  const syncedIdle = sanitizeStudyTasks([
+    syncFocusSecondsToLoggedMinutes(idleTask, 25, t0),
+  ])[0];
+
+  assert.equal(syncedIdle.timerStartedAt, undefined);
+  assert.equal(syncedIdle.focusAccumulatedSec, 25 * 60);
+  assert.equal(computeStudyTaskTimings(syncedIdle, t0).status, 'idle');
+  assert.equal(computeStudyTaskTimings(syncedIdle, t0).focusedSec, 25 * 60);
+  assert.equal(computeSubjectTimeStats([syncedIdle], t0).Chemistry?.focusedSec, 25 * 60);
+  assert.equal(computeSharedStudySessionStats([syncedIdle], t0).totalFocusedSec, 25 * 60);
+  assert.equal(computeSharedStudySessionStats([syncedIdle], t0).sharedElapsedSec, 0);
+
+  // 2) Starting stopwatch later continues cleanly from 25:00 and finishing 5m later totals 30m exact (no double-count)
+  const startedLater = startStudyTaskTimer(syncedIdle, t0 + 60_000);
+  assert.equal(computeStudyTaskTimings(startedLater, t0 + 60_000).focusedSec, 25 * 60);
+  assert.equal(computeStudyTaskTimings(startedLater, t0 + 6 * 60_000).focusedSec, 30 * 60);
+  const finishedLater = finishStudyTaskTimer(startedLater, t0 + 6 * 60_000);
+  assert.equal(finishedLater.actualMinutes, 30);
+  assert.equal(computeStudyTaskTimings(finishedLater, t0 + 6 * 60_000).focusedSec, 30 * 60);
+
+  // Start Fresh on a finished task still resets watch clock to 00:00
+  const restartedFresh = startStudyTaskTimer(finishedLater, t0 + 10 * 60_000);
+  assert.equal(computeStudyTaskTimings(restartedFresh, t0 + 10 * 60_000).focusedSec, 0);
+
+  // 3) Unstarted task with subtasks: editing a single subtask sets that subtask's focus directly
+  const idleWithSubs: StudyTask = {
+    id: 'idle_subs',
+    title: 'Calc Problems',
+    subject: 'Mathematics',
+    completed: false,
+    subtasks: [
+      { id: 's1', title: 'Set A', completed: false },
+      { id: 's2', title: 'Set B', completed: false, actualMinutes: 15 },
+    ],
+  };
+  const syncedSub = syncFocusSecondsToLoggedMinutes(idleWithSubs, 15, t0, 's2');
+  const subBreakdown = computeSubtaskFocusBreakdown(syncedSub, t0);
+  assert.equal(subBreakdown.items[0].focusSec, 0);
+  assert.equal(subBreakdown.items[1].focusSec, 15 * 60);
+  assert.equal(computeStudyTaskTimings(syncedSub, t0).focusedSec, 15 * 60);
+
+  // Clearing idle task returns focusAccumulatedSec to undefined / 0 cleanly
+  const clearedIdle = syncFocusSecondsToLoggedMinutes(syncedIdle, undefined, t0);
+  assert.equal(clearedIdle.focusAccumulatedSec, undefined);
+  assert.equal(computeStudyTaskTimings(clearedIdle, t0).focusedSec, 0);
+});
+
+test('resolveDisplayedActualMinutes surfaces stopwatch focus minutes in the Actual input field', () => {
+  // Watch ran 30m before Actual was ever saved -> displays 30
+  assert.equal(resolveDisplayedActualMinutes(undefined, 30 * 60), 30);
+  // Previously saved 15m, watch continued to 30m -> displays 30
+  assert.equal(resolveDisplayedActualMinutes(15, 30 * 60), 30);
+  // Watch reset to 0 after logged 15m -> displays logged 15m
+  assert.equal(resolveDisplayedActualMinutes(15, 0), 15);
+  // Exact 2-decimal manual minutes matching focus seconds stays exact (12.25m = 735s)
+  assert.equal(resolveDisplayedActualMinutes(12.25, 735), 12.25);
+  // Nothing logged and watch at 0 -> blank (undefined)
+  assert.equal(resolveDisplayedActualMinutes(undefined, 0), undefined);
+});
+
+test('resolveStopwatchDialDisplay switches cleanly between Default and Current Split for both Just a Split and Add as Subtask', () => {
+  assert.equal(normalizeStopwatchDialDisplayMode(undefined), 'default');
+  assert.equal(normalizeStopwatchDialDisplayMode('other'), 'default');
+  assert.equal(normalizeStopwatchDialDisplayMode('split'), 'split');
+
+  const t0 = 1_760_000_000_000;
+  // 1) Task started without subtasks and focused for 15 minutes (900s)
+  const started = startStudyTaskTimer(
+    {
+      id: 't_split_watch',
+      title: 'Organic Synthesis',
+      subject: 'Chemistry',
+      plannedMinutes: 45,
+      completed: false,
+    },
+    t0
+  );
+  const tSplit1 = t0 + 15 * 60_000;
+  const splitBefore = computeCurrentFocusSplitSec(started, tSplit1);
+  assert.equal(splitBefore, 900);
+
+  // Case A: Saved as Just a Split -> new split runs for 2m 30s (150s)
+  const afterJustSplit = recordStudyTaskFocusSplit(started, tSplit1, {
+    splitName: 'Split 1',
+    addAsSubtask: false,
+  }).task;
+  const tAfter1 = tSplit1 + 150_000;
+  const totalAfter1 = computeStudyTaskTimings(afterJustSplit, tAfter1).focusedSec;
+  const currentSplit1 = computeCurrentFocusSplitSec(afterJustSplit, tAfter1);
+  assert.equal(totalAfter1, 1050);
+  assert.equal(currentSplit1, 150);
+
+  const defaultDisplay1 = resolveStopwatchDialDisplay({
+    displayMode: 'default',
+    taskFocusedSec: totalAfter1,
+    taskPlannedSec: 45 * 60,
+    taskOverTarget: false,
+    currentSplitSec: currentSplit1,
+    subtaskInfo: null,
+  });
+  assert.equal(defaultDisplay1.watchFocusSec, 1050);
+  assert.equal(defaultDisplay1.watchFocusLabel, 'Focused Time');
+  assert.equal(defaultDisplay1.watchPlannedSec, 45 * 60);
+
+  const splitDisplay1 = resolveStopwatchDialDisplay({
+    displayMode: 'split',
+    taskFocusedSec: totalAfter1,
+    taskPlannedSec: 45 * 60,
+    taskOverTarget: false,
+    currentSplitSec: currentSplit1,
+    subtaskInfo: null,
+  });
+  assert.equal(splitDisplay1.isShowingCurrentSplit, true);
+  assert.equal(splitDisplay1.watchFocusSec, 150);
+  assert.equal(splitDisplay1.watchFocusLabel, 'Current Split');
+  assert.equal(splitDisplay1.watchPlannedSec, null);
+  assert.equal(splitDisplay1.watchOverTarget, false);
+
+  // Case B: Saved as Add as Subtask at 15m -> even though a subtask now exists, Current Split mode still shows ONLY the new split starting from 00:00
+  const afterAddSubtask = recordStudyTaskFocusSplit(started, tSplit1, {
+    splitName: 'Part 1: Mechanisms',
+    addAsSubtask: true,
+  }).task;
+  assert.equal(afterAddSubtask.subtasks?.length, 1);
+  // Immediately at the moment of split, current split is 00:00
+  assert.equal(computeCurrentFocusSplitSec(afterAddSubtask, tSplit1), 0);
+
+  const tAfter2 = tSplit1 + 45_000; // 45s into the new split after creating the subtask
+  const totalAfter2 = computeStudyTaskTimings(afterAddSubtask, tAfter2).focusedSec;
+  const currentSplit2 = computeCurrentFocusSplitSec(afterAddSubtask, tAfter2);
+  assert.equal(currentSplit2, 45);
+
+  const subContext = {
+    stepNumber: 1,
+    focusSec: 945,
+    plannedSec: 15 * 60,
+    isOverTarget: true,
+  };
+
+  const splitDisplayWithSubtask = resolveStopwatchDialDisplay({
+    displayMode: 'split',
+    taskFocusedSec: totalAfter2,
+    taskPlannedSec: 45 * 60,
+    taskOverTarget: false,
+    currentSplitSec: currentSplit2,
+    subtaskInfo: subContext,
+  });
+  assert.equal(splitDisplayWithSubtask.watchFocusSec, 45);
+  assert.equal(splitDisplayWithSubtask.watchFocusLabel, 'Current Split');
+  assert.equal(splitDisplayWithSubtask.watchPlannedSec, null);
+  assert.equal(splitDisplayWithSubtask.watchOverTarget, false);
+
+  // Switching back to Default restores Step 1 Focus cleanly
+  const backToDefault = resolveStopwatchDialDisplay({
+    displayMode: 'default',
+    taskFocusedSec: totalAfter2,
+    taskPlannedSec: 45 * 60,
+    taskOverTarget: false,
+    currentSplitSec: currentSplit2,
+    subtaskInfo: subContext,
+  });
+  assert.equal(backToDefault.watchFocusSec, 945);
+  assert.equal(backToDefault.watchFocusLabel, 'Step 1 Focus');
+  assert.equal(backToDefault.watchOverTarget, true);
+});
+

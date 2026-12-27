@@ -200,17 +200,18 @@ function mergeSameDayStudyTask(cloudTask: StudyTask, localTask: StudyTask): Stud
       ? Math.min(cloudStarted, localStarted)
       : cloudStarted ?? localStarted;
 
+  const focusAccumulatedSec = maxOptionalNumber(
+    cloudTask.focusAccumulatedSec,
+    localTask.focusAccumulatedSec
+  );
+  const focusCheckpointSec = maxOptionalNumber(
+    cloudTask.focusCheckpointSec,
+    localTask.focusCheckpointSec
+  );
+
   if (timerStartedAt !== undefined) {
     merged.timerStartedAt = timerStartedAt;
-    const focusAccumulatedSec = maxOptionalNumber(
-      cloudTask.focusAccumulatedSec,
-      localTask.focusAccumulatedSec
-    );
     if (focusAccumulatedSec !== undefined) merged.focusAccumulatedSec = focusAccumulatedSec;
-    const focusCheckpointSec = maxOptionalNumber(
-      cloudTask.focusCheckpointSec,
-      localTask.focusCheckpointSec
-    );
     if (focusCheckpointSec !== undefined) merged.focusCheckpointSec = focusCheckpointSec;
 
     const splitFields = pickRicherSplits(cloudTask, localTask);
@@ -240,6 +241,11 @@ function mergeSameDayStudyTask(cloudTask: StudyTask, localTask: StudyTask): Stud
     } else {
       delete merged.timerFinishedAt;
       delete merged.focusResumedAt;
+    }
+  } else if (focusAccumulatedSec !== undefined && focusAccumulatedSec > 0) {
+    merged.focusAccumulatedSec = focusAccumulatedSec;
+    if (focusCheckpointSec !== undefined) {
+      merged.focusCheckpointSec = Math.min(focusAccumulatedSec, focusCheckpointSec);
     }
   }
 

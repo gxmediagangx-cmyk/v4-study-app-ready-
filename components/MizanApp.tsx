@@ -86,6 +86,7 @@ import {
   resetAllWatchTimers,
   resetStudyTaskTimer,
   resolveCurrentStopwatchSubtask,
+  resolveDisplayedActualMinutes,
   resolveEquippedAvatar,
   resolveTaskDuration,
   resumeStudyTaskFocus,
@@ -997,7 +998,7 @@ function MizanWorkspace() {
       else delete next.plannedMinutes;
       if (nextActual !== undefined) next.actualMinutes = nextActual;
       else delete next.actualMinutes;
-      if (syncExactFocus && next.timerStartedAt !== undefined) {
+      if (syncExactFocus) {
         // Always pass null for parent-task edits so multi-subtask timers scale proportionally
         // to exact nextActual instead of overwriting only one subtask.
         const synced = syncFocusSecondsToLoggedMinutes(next, nextActual, now, null);
@@ -1058,17 +1059,19 @@ function MizanWorkspace() {
 
   const handleUpdateTaskTiming = (
     id: string,
-    timing: { plannedMinutes?: number; actualMinutes?: number }
+    timing: { plannedMinutes?: number; actualMinutes?: number; targetOnly?: boolean }
   ) => {
     const prevTask = dailyState.studyTasks.find((t) => t.id === id);
     if (!prevTask) return;
     const prevActual = sanitizeMinutes(prevTask.actualMinutes);
     const nextActual = sanitizeMinutes(timing.actualMinutes);
-    if (nextActual !== prevActual) {
-      const now = getEventTimestampMs();
+    const now = getEventTimestampMs();
+    const taskTiming = computeStudyTaskTimings(prevTask, now);
+    const effectivePrevActual = resolveDisplayedActualMinutes(prevActual, taskTiming.focusedSec);
+    if (!timing.targetOnly && nextActual !== effectivePrevActual) {
       const currentFocusSec =
-        prevTask.timerStartedAt !== undefined
-          ? computeStudyTaskTimings(prevTask, now).focusedSec
+        taskTiming.focusedSec > 0
+          ? taskTiming.focusedSec
           : Math.round((prevActual ?? 0) * 60);
       const timedSubtaskCount = (prevTask.subtasks ?? []).filter(
         (s) => !s.cancelled && (s.focusAccumulatedSec ?? 0) > 0
@@ -1081,7 +1084,7 @@ function MizanWorkspace() {
         currentLoggedMinutes: prevActual,
         currentFocusSec,
         nextActualMinutes: nextActual,
-        hasTimer: prevTask.timerStartedAt !== undefined,
+        hasTimer: prevTask.timerStartedAt !== undefined || taskTiming.focusedSec > 0,
         ...(timedSubtaskCount > 1 ? { timedSubtaskCount } : {}),
       });
       return;
@@ -1965,14 +1968,13 @@ function MizanWorkspace() {
     if (!targetTask || !targetSub) return;
 
     const now = getEventTimestampMs();
-    const baseSec = targetSub.focusAccumulatedSec ?? 0;
-    const liveDeltaSec =
-      targetSub.focusResumedAt !== undefined && targetTask.timerFinishedAt === undefined
-        ? Math.max(0, Math.floor((now - targetSub.focusResumedAt) / 1000))
-        : 0;
+    const subBreakItem = computeSubtaskFocusBreakdown(targetTask, now).items.find(
+      (item) => item.id === subtaskId
+    );
+    const subFocusSec = subBreakItem?.focusSec ?? 0;
     const currentFocusSec =
-      targetTask.timerStartedAt !== undefined
-        ? baseSec + liveDeltaSec
+      subFocusSec > 0
+        ? subFocusSec
         : Math.round((sanitizeMinutes(targetSub.actualMinutes) ?? 0) * 60);
 
     setPendingLogTimeConfirm({
@@ -1983,7 +1985,7 @@ function MizanWorkspace() {
       currentLoggedMinutes: sanitizeMinutes(targetSub.actualMinutes),
       currentFocusSec,
       nextActualMinutes: undefined,
-      hasTimer: targetTask.timerStartedAt !== undefined,
+      hasTimer: targetTask.timerStartedAt !== undefined || subFocusSec > 0,
       actionMode: 'clear-subtask-time',
     });
   };
@@ -2733,7 +2735,7 @@ function MizanWorkspace() {
           return next;
         }),
       };
-      if (syncExactFocus && nextTask.timerStartedAt !== undefined) {
+      if (syncExactFocus) {
         const synced = syncFocusSecondsToLoggedMinutes(
           nextTask,
           nextActual,
@@ -2796,24 +2798,22 @@ function MizanWorkspace() {
   const handleUpdateSubtaskTiming = (
     taskId: string,
     subtaskId: string,
-    timing: { plannedMinutes?: number; actualMinutes?: number }
+    timing: { plannedMinutes?: number; actualMinutes?: number; targetOnly?: boolean }
   ) => {
     const parentTask = dailyState.studyTasks.find((t) => t.id === taskId);
     const prevSub = parentTask?.subtasks?.find((s) => s.id === subtaskId);
     if (!parentTask || !prevSub) return;
     const prevActual = sanitizeMinutes(prevSub.actualMinutes);
     const nextActual = sanitizeMinutes(timing.actualMinutes);
-    if (nextActual !== prevActual) {
-      const now = getEventTimestampMs();
-      const baseSec = prevSub.focusAccumulatedSec ?? 0;
-      const liveDeltaSec =
-        prevSub.focusResumedAt !== undefined && parentTask.timerFinishedAt === undefined
-          ? Math.max(0, Math.floor((now - prevSub.focusResumedAt) / 1000))
-          : 0;
+    const now = getEventTimestampMs();
+    const subBreakItem = computeSubtaskFocusBreakdown(parentTask, now).items.find(
+      (item) => item.id === subtaskId
+    );
+    const subFocusSec = subBreakItem?.focusSec ?? 0;
+    const effectivePrevActual = resolveDisplayedActualMinutes(prevActual, subFocusSec);
+    if (!timing.targetOnly && nextActual !== effectivePrevActual) {
       const currentFocusSec =
-        parentTask.timerStartedAt !== undefined
-          ? baseSec + liveDeltaSec
-          : Math.round((prevActual ?? 0) * 60);
+        subFocusSec > 0 ? subFocusSec : Math.round((prevActual ?? 0) * 60);
       setPendingLogTimeConfirm({
         kind: 'subtask',
         taskId,
@@ -2823,7 +2823,7 @@ function MizanWorkspace() {
         currentLoggedMinutes: prevActual,
         currentFocusSec,
         nextActualMinutes: nextActual,
-        hasTimer: parentTask.timerStartedAt !== undefined,
+        hasTimer: parentTask.timerStartedAt !== undefined || subFocusSec > 0,
       });
       return;
     }
