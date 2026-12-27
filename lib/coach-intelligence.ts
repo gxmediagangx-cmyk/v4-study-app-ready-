@@ -755,7 +755,9 @@ export type CoachReadToolName =
   | 'get_personal_routines_and_todos'
   | 'get_exam_readiness_pace'
   | 'audit_past_advice'
-  | 'search_past_coach_chats';
+  | 'search_past_coach_chats'
+  | 'analyze_focus_splits'
+  | 'audit_reflection_loop_gaps';
 
 export interface CoachPastChatMessageDigest {
   role: 'user' | 'assistant';
@@ -1034,6 +1036,38 @@ export const COACH_READ_TOOLS: readonly CoachReadToolDeclaration[] = [
           description: 'Filter by workspace (default all).',
         },
         limit: { type: 'integer', description: 'Max threads to return (1 to 15, default 6).' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'analyze_focus_splits',
+    description:
+      'Analyze recorded stopwatch/task focus splits across active day, archived days, and stopwatch logs to detect opening-to-late split decay, micro-split fragmentation (< 5 min), and subject split rhythm.',
+    parameters: {
+      type: 'object',
+      properties: {
+        subject: { type: 'string', description: 'Optional subject filter (case-insensitive).' },
+        minSplits: {
+          type: 'integer',
+          description: 'Minimum number of splits per session to include (2 to 10, default 2).',
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'audit_reflection_loop_gaps',
+    description:
+      'Audit every mistake entry’s 3-part reflection loop (mistake -> lesson -> avoidRepeat) to find missing lessons/rules, vague rules lacking concrete triggers or numbers (English & Arabic), and rules broken by later mistakes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        subject: { type: 'string', description: 'Optional subject filter (case-insensitive).' },
+        unresolvedOnly: {
+          type: 'boolean',
+          description: 'When true, only audit unresolved mistakes (default false).',
+        },
       },
     },
   },
@@ -2677,6 +2711,426 @@ export function executeCoachReadTool(
       };
     }
 
+    case 'analyze_focus_splits': {
+      const subjectFilter =
+        typeof args.subject === 'string' && args.subject.trim()
+          ? normalizeSubjectKey(args.subject).toLowerCase()
+          : '';
+      const minSplits = Math.min(
+        10,
+        Math.max(
+          2,
+          typeof args.minSplits === 'number' && Number.isFinite(args.minSplits)
+            ? Math.floor(args.minSplits)
+            : 2
+        )
+      );
+
+      interface RawSplitSession {
+        key: string;
+        dateKey: string;
+        subject: string;
+        taskTitle: string;
+        splits: number[];
+        labels: string[];
+      }
+
+      const byKey = new Map<string, RawSplitSession>();
+      const registerSession = (candidate: RawSplitSession) => {
+        const cleanSplits = candidate.splits.filter(
+          (s) => typeof s === 'number' && Number.isFinite(s) && s > 0
+        );
+        if (cleanSplits.length === 0) return;
+        const cleanLabels = candidate.labels.slice(0, cleanSplits.length);
+        const existing = byKey.get(candidate.key);
+        const existingNamedCount = existing ? existing.labels.filter(Boolean).length : -1;
+        const nextNamedCount = cleanLabels.filter(Boolean).length;
+        if (
+          !existing ||
+          cleanSplits.length > existing.splits.length ||
+          (cleanSplits.length === existing.splits.length && nextNamedCount > existingNamedCount)
+        ) {
+          byKey.set(candidate.key, {
+            ...candidate,
+            subject: candidate.subject.trim() || 'General',
+            taskTitle: candidate.taskTitle.trim().slice(0, 80) || 'Untitled task',
+            splits: cleanSplits,
+            labels: cleanLabels,
+          });
+        }
+      };
+
+      for (const task of snapshot.study?.tasks ?? []) {
+        if (Array.isArray(task.focusSplits) && task.focusSplits.length > 0) {
+          registerSession({
+            key: `${snapshot.activeDateKey}::${task.id}`,
+            dateKey: snapshot.activeDateKey,
+            subject: task.subject ?? 'General',
+            taskTitle: task.title,
+            splits: task.focusSplits,
+            labels: Array.isArray(task.focusSplitLabels) ? task.focusSplitLabels : [],
+          });
+        }
+      }
+
+      for (const rec of snapshot.history?.records ?? []) {
+        for (const task of rec.studyTasks ?? []) {
+          if (Array.isArray(task.focusSplits) && task.focusSplits.length > 0) {
+            registerSession({
+              key: `${rec.dateKey}::${task.id}`,
+              dateKey: rec.dateKey,
+              subject: task.subject ?? 'General',
+              taskTitle: task.title,
+              splits: task.focusSplits,
+              labels: Array.isArray(task.focusSplitLabels) ? task.focusSplitLabels : [],
+            });
+          }
+        }
+      }
+
+      for (const log of snapshot.stopwatch?.logs ?? []) {
+        if (Array.isArray(log.splits) && log.splits.length > 0) {
+          registerSession({
+            key: `${log.dateKey}::${log.taskId || log.id}`,
+            dateKey: log.dateKey,
+            subject: log.subject ?? 'General',
+            taskTitle: log.taskTitle,
+            splits: log.splits,
+            labels: Array.isArray(log.splitLabels) ? log.splitLabels : [],
+          });
+        }
+      }
+
+      const sessions = [...byKey.values()].filter((s) => {
+        if (s.splits.length < minSplits) return false;
+        if (!subjectFilter) return true;
+        const sk = normalizeSubjectKey(s.subject).toLowerCase();
+        return sk === subjectFilter || sk.includes(subjectFilter) || subjectFilter.includes(sk);
+      });
+
+      if (sessions.length === 0) {
+        return {
+          splitSessionsCount: 0,
+          totalSplitsCount: 0,
+          avgSplitsPerSession: 0,
+          avgSplitMinutes: 0,
+          microSplitCount: 0,
+          microSplitRatePct: 0,
+          avgOpeningSplitMin: 0,
+          avgLateSplitMin: 0,
+          openingToLateDropPct: 0,
+          rhythmPattern: 'insufficient_data',
+          bySubject: [],
+          sampleSessions: [],
+          message: subjectFilter
+            ? `No sessions with at least ${minSplits} recorded splits matched "${subjectFilter}".`
+            : `No sessions with at least ${minSplits} recorded splits are logged yet.`,
+        };
+      }
+
+      let totalSplits = 0;
+      let totalSplitSec = 0;
+      let microSplitCount = 0;
+      let openingSecSum = 0;
+      let lateSecSum = 0;
+
+      const subjectAgg = new Map<
+        string,
+        {
+          subject: string;
+          sessionsCount: number;
+          totalSplits: number;
+          totalSec: number;
+          microCount: number;
+          openingSum: number;
+          lateSum: number;
+        }
+      >();
+
+      const enriched = sessions.map((s) => {
+        const sumSec = s.splits.reduce((acc, v) => acc + v, 0);
+        const micro = s.splits.filter((v) => v < 300).length;
+        const firstSec = s.splits[0];
+        const lastSec = s.splits[s.splits.length - 1];
+        const dropPct =
+          firstSec > 0 ? Math.round(((firstSec - lastSec) / firstSec) * 100) : 0;
+
+        totalSplits += s.splits.length;
+        totalSplitSec += sumSec;
+        microSplitCount += micro;
+        openingSecSum += firstSec;
+        lateSecSum += lastSec;
+
+        const sk = normalizeSubjectKey(s.subject).toLowerCase() || 'general';
+        const prev = subjectAgg.get(sk) ?? {
+          subject: s.subject,
+          sessionsCount: 0,
+          totalSplits: 0,
+          totalSec: 0,
+          microCount: 0,
+          openingSum: 0,
+          lateSum: 0,
+        };
+        prev.sessionsCount += 1;
+        prev.totalSplits += s.splits.length;
+        prev.totalSec += sumSec;
+        prev.microCount += micro;
+        prev.openingSum += firstSec;
+        prev.lateSum += lastSec;
+        subjectAgg.set(sk, prev);
+
+        return {
+          dateKey: s.dateKey,
+          subject: s.subject,
+          taskTitle: s.taskTitle,
+          splitsCount: s.splits.length,
+          avgSplitMinutes: round1(sumSec / s.splits.length / 60),
+          firstSplitMin: round1(firstSec / 60),
+          lastSplitMin: round1(lastSec / 60),
+          openingToLateDropPct: dropPct,
+          microSplitCount: micro,
+          labels: s.labels.filter(Boolean).slice(0, 6),
+        };
+      });
+
+      const avgOpeningSplitMin = round1(openingSecSum / sessions.length / 60);
+      const avgLateSplitMin = round1(lateSecSum / sessions.length / 60);
+      const openingToLateDropPct =
+        openingSecSum > 0
+          ? Math.round(((openingSecSum - lateSecSum) / openingSecSum) * 100)
+          : 0;
+      const rhythmPattern =
+        openingToLateDropPct <= -15
+          ? 'warming_up'
+          : openingToLateDropPct < 20
+            ? 'steady'
+            : openingToLateDropPct < 45
+              ? 'fatiguing'
+              : 'sharp_decay';
+
+      const bySubject = [...subjectAgg.values()]
+        .map((row) => ({
+          subject: row.subject,
+          sessionsCount: row.sessionsCount,
+          totalSplits: row.totalSplits,
+          avgSplitMinutes: round1(row.totalSec / row.totalSplits / 60),
+          microSplitRatePct: Math.round((row.microCount / row.totalSplits) * 100),
+          openingToLateDropPct:
+            row.openingSum > 0
+              ? Math.round(((row.openingSum - row.lateSum) / row.openingSum) * 100)
+              : 0,
+        }))
+        .sort(
+          (a, b) =>
+            b.microSplitRatePct - a.microSplitRatePct || b.sessionsCount - a.sessionsCount
+        )
+        .slice(0, 8);
+
+      const sampleSessions = [...enriched]
+        .sort(
+          (a, b) =>
+            b.microSplitCount - a.microSplitCount ||
+            b.openingToLateDropPct - a.openingToLateDropPct ||
+            b.dateKey.localeCompare(a.dateKey)
+        )
+        .slice(0, 6);
+
+      return {
+        splitSessionsCount: sessions.length,
+        totalSplitsCount: totalSplits,
+        avgSplitsPerSession: round1(totalSplits / sessions.length),
+        avgSplitMinutes: round1(totalSplitSec / totalSplits / 60),
+        microSplitCount,
+        microSplitRatePct: Math.round((microSplitCount / totalSplits) * 100),
+        avgOpeningSplitMin,
+        avgLateSplitMin,
+        openingToLateDropPct,
+        rhythmPattern,
+        bySubject,
+        sampleSessions,
+      };
+    }
+
+    case 'audit_reflection_loop_gaps': {
+      const subjectFilter =
+        typeof args.subject === 'string' && args.subject.trim()
+          ? normalizeSubjectKey(args.subject).toLowerCase()
+          : '';
+      const unresolvedOnly = Boolean(args.unresolvedOnly);
+
+      const CONCRETE_RULE_RE =
+        /\d|min(?:ute)?s?|hrs?|hour|questions?|pages?|before|after|when|if|every|first|then|stop|write|solve|test|check|lock|put|close|set|timer|قبل|بعد|لما|عندما|لو|كل|أول|اول|دقيق|ساع|سؤال|صفح|اكتب|حل|اختبر|قفل|اقفل|ابعد|توقف|مؤقت/i;
+      const VAGUE_RULE_RE =
+        /^(?:be more careful|be careful|focus more|focus|pay attention|try harder|study harder|do better|don't rush|dont rush|stop rushing|manage time better|no mistakes|avoid this|remember this|just focus|stay focused|concentrate|don't repeat|dont repeat|will fix|fix it|انتبه|انتبه أكثر|انتبه اكثر|ركز|ركز أكثر|ركز اكثر|ذاكر أكثر|ذاكر اكثر|حاول أكثر|ماتغلطش|مش هتكررها|متستعجلش|بلاش استعجال|خد بالك|خلي بالك|هصلحها|تمام)[\s.!؟،,]*$/i;
+
+      const allEntries = [...(snapshot.mistakes?.entries ?? [])]
+        .filter((m) => {
+          if (!subjectFilter) return true;
+          const sk = normalizeSubjectKey(m.subject).toLowerCase();
+          return sk === subjectFilter || sk.includes(subjectFilter) || subjectFilter.includes(sk);
+        })
+        .sort((a, b) => {
+          const cmp = String(a.dateKey ?? '').localeCompare(String(b.dateKey ?? ''));
+          if (cmp !== 0) return cmp;
+          return (a.createdAtMs || 0) - (b.createdAtMs || 0);
+        });
+
+      const audited = unresolvedOnly ? allEntries.filter((m) => !m.resolved) : allEntries;
+
+      let missingLessonCount = 0;
+      let missingRuleCount = 0;
+      let missingBothCount = 0;
+      let vagueRuleCount = 0;
+      let completeLoopCount = 0;
+      let brokenRulesCount = 0;
+
+      const openLoopSamples: Array<{
+        dateKey: string;
+        subject: string;
+        category: string;
+        missing: string;
+        mistakeExcerpt: string;
+      }> = [];
+      const vagueRuleSamples: Array<{
+        dateKey: string;
+        subject: string;
+        category: string;
+        ruleExcerpt: string;
+      }> = [];
+      const brokenRuleSamples: Array<{
+        dateKey: string;
+        repeatedOnDateKey: string;
+        laterCount: number;
+        subject: string;
+        category: string;
+        ruleExcerpt: string;
+        laterMistakeExcerpt: string;
+      }> = [];
+
+      const subjectStats = new Map<
+        string,
+        {
+          subject: string;
+          audited: number;
+          missingRule: number;
+          vagueRule: number;
+          brokenRule: number;
+        }
+      >();
+
+      for (const m of audited) {
+        const subjectLabel = (m.subject ?? '').trim() || 'General';
+        const sk = normalizeSubjectKey(subjectLabel).toLowerCase() || 'general';
+        const stat = subjectStats.get(sk) ?? {
+          subject: subjectLabel,
+          audited: 0,
+          missingRule: 0,
+          vagueRule: 0,
+          brokenRule: 0,
+        };
+        stat.audited += 1;
+
+        const lessonText = (m.lesson ?? '').trim();
+        const ruleText = (m.avoidRepeat ?? '').trim();
+        const missingLesson = lessonText.length === 0;
+        const missingRule = ruleText.length === 0;
+
+        if (missingLesson) missingLessonCount += 1;
+        if (missingRule) {
+          missingRuleCount += 1;
+          stat.missingRule += 1;
+        }
+        if (missingLesson && missingRule) missingBothCount += 1;
+
+        if ((missingLesson || missingRule) && openLoopSamples.length < 6) {
+          openLoopSamples.push({
+            dateKey: m.dateKey,
+            subject: subjectLabel,
+            category: m.category,
+            missing: missingLesson && missingRule ? 'lesson_and_rule' : missingLesson ? 'lesson' : 'rule',
+            mistakeExcerpt: (m.mistake ?? '').trim().slice(0, 140),
+          });
+        }
+
+        const isVague =
+          !missingRule &&
+          (VAGUE_RULE_RE.test(ruleText) ||
+            ruleText.length < 18 ||
+            (!CONCRETE_RULE_RE.test(ruleText) && ruleText.split(/\s+/).filter(Boolean).length < 6));
+
+        if (isVague) {
+          vagueRuleCount += 1;
+          stat.vagueRule += 1;
+          if (vagueRuleSamples.length < 6) {
+            vagueRuleSamples.push({
+              dateKey: m.dateKey,
+              subject: subjectLabel,
+              category: m.category,
+              ruleExcerpt: ruleText.slice(0, 140),
+            });
+          }
+        }
+
+        if (!missingLesson && !missingRule && !isVague) {
+          completeLoopCount += 1;
+        }
+
+        if (!missingRule) {
+          const mTime = m.createdAtMs || 0;
+          const laterMatches = allEntries.filter(
+            (other) =>
+              other.id !== m.id &&
+              normalizeSubjectKey(other.subject || 'General').toLowerCase() === sk &&
+              other.category === m.category &&
+              (other.dateKey > m.dateKey ||
+                (other.dateKey === m.dateKey && (other.createdAtMs || 0) > mTime))
+          );
+          if (laterMatches.length > 0) {
+            brokenRulesCount += 1;
+            stat.brokenRule += 1;
+            if (brokenRuleSamples.length < 6) {
+              const latest = laterMatches[laterMatches.length - 1];
+              brokenRuleSamples.push({
+                dateKey: m.dateKey,
+                repeatedOnDateKey: latest.dateKey,
+                laterCount: laterMatches.length,
+                subject: subjectLabel,
+                category: m.category,
+                ruleExcerpt: ruleText.slice(0, 120),
+                laterMistakeExcerpt: (latest.mistake ?? '').trim().slice(0, 120),
+              });
+            }
+          }
+        }
+
+        subjectStats.set(sk, stat);
+      }
+
+      const bySubject = [...subjectStats.values()]
+        .sort(
+          (a, b) =>
+            b.missingRule + b.vagueRule + b.brokenRule -
+              (a.missingRule + a.vagueRule + a.brokenRule) || b.audited - a.audited
+        )
+        .slice(0, 8);
+
+      return {
+        auditedCount: audited.length,
+        completeLoopCount,
+        completeLoopRatePct:
+          audited.length > 0 ? Math.round((completeLoopCount / audited.length) * 100) : 0,
+        missingLessonCount,
+        missingRuleCount,
+        missingBothCount,
+        vagueRuleCount,
+        brokenRulesCount,
+        openLoopSamples,
+        vagueRuleSamples,
+        brokenRuleSamples,
+        bySubject,
+      };
+    }
+
     default:
       return { error: `Unknown tool: ${name}` };
   }
@@ -2793,6 +3247,8 @@ const TOOL_LABELS: Record<CoachReadToolName, string> = {
   get_exam_readiness_pace: 'Calculated exam readiness pace',
   audit_past_advice: 'Audited past advice & rules',
   search_past_coach_chats: 'Searched past coach chats',
+  analyze_focus_splits: 'Analyzed focus split rhythm',
+  audit_reflection_loop_gaps: 'Audited lesson-to-rule gaps',
 };
 
 export function formatToolTraceForUi(name: string, rawArgs: unknown): CoachToolTrace {
@@ -2850,6 +3306,18 @@ export function formatToolTraceForUi(name: string, rawArgs: unknown): CoachToolT
     const parts: string[] = [];
     if (typeof args.query === 'string' && args.query.trim()) parts.push(`"${args.query.trim().slice(0, 32)}"`);
     if (args.workspace === 'chat' || args.workspace === 'problem-solver') parts.push(args.workspace);
+    detail = parts.join(' · ');
+  } else if (name === 'analyze_focus_splits') {
+    const parts: string[] = [];
+    if (typeof args.subject === 'string' && args.subject.trim()) parts.push(args.subject.trim().slice(0, 24));
+    if (typeof args.minSplits === 'number' && Number.isFinite(args.minSplits)) {
+      parts.push(`>= ${Math.floor(args.minSplits)} splits`);
+    }
+    detail = parts.join(' · ');
+  } else if (name === 'audit_reflection_loop_gaps') {
+    const parts: string[] = [];
+    if (typeof args.subject === 'string' && args.subject.trim()) parts.push(args.subject.trim().slice(0, 24));
+    if (args.unresolvedOnly) parts.push('open only');
     detail = parts.join(' · ');
   } else if (name === 'compare_periods') {
     if (

@@ -1,28 +1,39 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   AlertTriangle,
   BookOpen,
   Calendar,
   CheckCircle2,
   Circle,
   Clock,
+  Globe,
   Layers,
   Lightbulb,
+  Loader2,
   MessageSquarePlus,
+  Mic,
   NotebookPen,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
+  Square,
   Target,
   X,
   Zap,
 } from 'lucide-react';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { DailyVoiceNotesCard } from './DailyVoiceNotesCard';
+import {
+  MIC_DISTANCE_OPTIONS,
+  useFarFieldDictation,
+  type MicDistanceMode,
+} from '@/hooks/useFarFieldDictation';
 import {
   addDaysToDateKey,
   getMistakeCategoryMeta,
@@ -32,8 +43,33 @@ import {
   SENIOR_3_SUBJECTS,
   WEEKDAY_NAMES,
   type MistakeCategoryId,
+  type MistakeCoachLanguage,
   type MistakeEntry,
 } from '@/lib/daily-tracker';
+
+type MistakeDictationField = 'mistake' | 'lesson' | 'avoid';
+
+const MIC_DISTANCE_STORAGE_KEY = 'ruvo_mistake_coach_mic_distance_v1';
+const NOTE_LANGUAGE_STORAGE_KEY = 'ruvo_daily_notes_language_v1';
+
+const DICTATION_LANGUAGE_CHOICES: readonly { id: MistakeCoachLanguage; label: string }[] = [
+  { id: 'en', label: 'EN' },
+  { id: 'ar', label: 'العربية' },
+  { id: 'both', label: 'عربي + EN' },
+] as const;
+
+const DICTATION_FIELD_LABELS: Record<MistakeDictationField, string> = {
+  mistake: 'What happened / Mistake made',
+  lesson: 'What I learned from this',
+  avoid: 'What I will NOT repeat again',
+};
+
+function formatDictationDuration(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(totalSec));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
 
 interface MistakesReviewProps {
   mistakes: MistakeEntry[];
@@ -119,9 +155,250 @@ export function MistakesReview({
   const [avoidText, setAvoidText] = useState<string>('');
   const [formError, setFormError] = useState<string | null>(null);
 
+  const [voiceLanguage, setVoiceLanguage] = useState<MistakeCoachLanguage>('both');
+  const [distanceMode, setDistanceMode] = useState<MicDistanceMode>('far');
+  const [activeField, setActiveField] = useState<MistakeDictationField | null>(null);
+
+  const activeFieldRef = useRef<MistakeDictationField | null>(null);
+  const mistakeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const lessonTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const avoidTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const draftRefs = useRef<Record<MistakeDictationField, string>>({
+    mistake: '',
+    lesson: '',
+    avoid: '',
+  });
+  const pendingSelectionRef = useRef<{
+    field: MistakeDictationField;
+    start: number;
+    end: number;
+  } | null>(null);
+
   const [filterCategory, setFilterCategory] = useState<MistakeCategoryId | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'resolved'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  useEffect(() => {
+    draftRefs.current.mistake = mistakeText;
+  }, [mistakeText]);
+
+  useEffect(() => {
+    draftRefs.current.lesson = lessonText;
+  }, [lessonText]);
+
+  useEffect(() => {
+    draftRefs.current.avoid = avoidText;
+  }, [avoidText]);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      try {
+        const savedDist = window.localStorage.getItem(MIC_DISTANCE_STORAGE_KEY);
+        if (savedDist === 'normal' || savedDist === 'far' || savedDist === 'very_far') {
+          setDistanceMode(savedDist);
+        }
+        const savedLang = window.localStorage.getItem(NOTE_LANGUAGE_STORAGE_KEY);
+        if (savedLang === 'en' || savedLang === 'ar' || savedLang === 'both') {
+          setVoiceLanguage(savedLang);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const getFieldTextarea = (field: MistakeDictationField): HTMLTextAreaElement | null => {
+    if (field === 'mistake') return mistakeTextareaRef.current;
+    if (field === 'lesson') return lessonTextareaRef.current;
+    return avoidTextareaRef.current;
+  };
+
+  const setFieldValue = (field: MistakeDictationField, rawValue: string) => {
+    const clean = rawValue.slice(0, LIMITS.MAX_MISTAKE_TEXT_LEN);
+    draftRefs.current[field] = clean;
+    if (field === 'mistake') setMistakeText(clean);
+    else if (field === 'lesson') setLessonText(clean);
+    else setAvoidText(clean);
+  };
+
+  useLayoutEffect(() => {
+    const pending = pendingSelectionRef.current;
+    if (!pending) return;
+    pendingSelectionRef.current = null;
+    const el =
+      pending.field === 'mistake'
+        ? mistakeTextareaRef.current
+        : pending.field === 'lesson'
+          ? lessonTextareaRef.current
+          : avoidTextareaRef.current;
+    if (!el || document.activeElement !== el) return;
+    const len = el.value.length;
+    const start = Math.max(0, Math.min(len, pending.start));
+    const end = Math.max(start, Math.min(len, pending.end));
+    try {
+      el.setSelectionRange(start, end);
+    } catch {
+      // Ignore selection range errors on unsupported inputs
+    }
+  }, [mistakeText, lessonText, avoidText]);
+
+  const resolveAuthToken = async (): Promise<string | null> => {
+    if (!getAuthToken) return null;
+    return getAuthToken();
+  };
+
+  const dictation = useFarFieldDictation({
+    languageHint: voiceLanguage,
+    distanceMode,
+    getAuthToken: resolveAuthToken,
+    getInitialDraft: () => {
+      const target = activeFieldRef.current ?? 'mistake';
+      const el = getFieldTextarea(target);
+      const focused = el !== null && document.activeElement === el;
+      return {
+        text: draftRefs.current[target],
+        selectionStart: focused ? el.selectionStart : undefined,
+        selectionEnd: focused ? el.selectionEnd : undefined,
+      };
+    },
+    getSelection: () => {
+      const target = activeFieldRef.current;
+      if (!target) return undefined;
+      const el = getFieldTextarea(target);
+      if (!el || document.activeElement !== el) return undefined;
+      return { start: el.selectionStart, end: el.selectionEnd };
+    },
+    onLiveDraftChange: (nextDraft, selectionStart, selectionEnd) => {
+      const target = activeFieldRef.current;
+      if (!target) return;
+      if (typeof selectionStart === 'number' && typeof selectionEnd === 'number') {
+        pendingSelectionRef.current = { field: target, start: selectionStart, end: selectionEnd };
+      }
+      setFieldValue(target, nextDraft);
+    },
+    onTranscript: (text) => {
+      const target = activeFieldRef.current ?? 'mistake';
+      const current = draftRefs.current[target].trim();
+      const next = current ? `${current}\n${text}` : text;
+      setFieldValue(target, next);
+      getFieldTextarea(target)?.focus();
+    },
+  });
+
+  useEffect(() => {
+    if (dictation.status === 'idle') {
+      activeFieldRef.current = null;
+      Promise.resolve().then(() => setActiveField(null));
+    }
+  }, [dictation.status]);
+
+  const handleSelectLanguage = (next: MistakeCoachLanguage) => {
+    setVoiceLanguage(next);
+    try {
+      window.localStorage.setItem(NOTE_LANGUAGE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleSelectDistance = (next: MicDistanceMode) => {
+    setDistanceMode(next);
+    try {
+      window.localStorage.setItem(MIC_DISTANCE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleFieldDictation = (field: MistakeDictationField) => {
+    if (!getAuthToken || dictation.status === 'transcribing') return;
+    if (dictation.status === 'connecting' || dictation.status === 'recording') {
+      if (activeFieldRef.current === field) {
+        dictation.stop();
+      }
+      return;
+    }
+    activeFieldRef.current = field;
+    setActiveField(field);
+    void dictation.start();
+  };
+
+  const canUseVoice = Boolean(getAuthToken);
+  const selectedDistanceSpec = useMemo(
+    () => MIC_DISTANCE_OPTIONS.find((opt) => opt.id === distanceMode) ?? MIC_DISTANCE_OPTIONS[1],
+    [distanceMode]
+  );
+
+  const renderFieldMicButton = (field: MistakeDictationField, accent: 'violet' | 'amber' | 'emerald') => {
+    const isThisActive =
+      activeField === field &&
+      (dictation.status === 'connecting' ||
+        dictation.status === 'recording' ||
+        dictation.status === 'transcribing');
+    const isOtherBusy = activeField !== null && activeField !== field && dictation.status !== 'idle';
+    const disabled = !canUseVoice || isOtherBusy || (isThisActive && dictation.status === 'transcribing');
+
+    const idleTone =
+      accent === 'amber'
+        ? 'bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+        : accent === 'emerald'
+          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
+          : 'bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/30 hover:bg-violet-500/20';
+
+    const buttonTone = isThisActive
+      ? dictation.status === 'recording'
+        ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-500'
+        : dictation.status === 'connecting'
+          ? 'bg-sky-600 hover:bg-sky-500 text-white border-sky-500'
+          : 'bg-violet-600 text-white border-violet-500'
+      : idleTone;
+
+    return (
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => handleToggleFieldDictation(field)}
+        aria-pressed={isThisActive}
+        aria-label={
+          isThisActive
+            ? `Stop voice dictation for ${DICTATION_FIELD_LABELS[field]}`
+            : `Dictate into ${DICTATION_FIELD_LABELS[field]}`
+        }
+        title={
+          !canUseVoice
+            ? 'Sign in to use live voice dictation'
+            : isOtherBusy
+              ? 'Stop the active dictation first'
+              : isThisActive
+                ? 'Stop dictating'
+                : 'Dictate with your voice (English, Arabic, or mixed)'
+        }
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors shrink-0 disabled:opacity-50 ${buttonTone}`}
+      >
+        {isThisActive && dictation.status === 'recording' ? (
+          <>
+            <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+            <span>Stop</span>
+          </>
+        ) : isThisActive && (dictation.status === 'connecting' || dictation.status === 'transcribing') ? (
+          <>
+            <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+            <span>{dictation.status === 'connecting' ? 'Connecting' : 'Writing'}</span>
+          </>
+        ) : (
+          <>
+            <Mic className="w-3 h-3" aria-hidden="true" />
+            <span>Dictate</span>
+          </>
+        )}
+      </button>
+    );
+  };
 
   const effectiveDateKey =
     customDateKey && LIMITS.DATE_KEY_REGEX.test(customDateKey) ? customDateKey : todayDateKey;
@@ -176,6 +453,11 @@ export function MistakesReview({
   const groupedDays = useMemo(() => groupMistakesByDay(filteredMistakes), [filteredMistakes]);
 
   const resetForm = () => {
+    if (dictation.status !== 'idle') {
+      dictation.cancel();
+      activeFieldRef.current = null;
+      setActiveField(null);
+    }
     setEditingId(null);
     setCustomDateKey(null);
     setCategory('studying');
@@ -187,6 +469,11 @@ export function MistakesReview({
   };
 
   const startEditing = (entry: MistakeEntry) => {
+    if (dictation.status !== 'idle') {
+      dictation.cancel();
+      activeFieldRef.current = null;
+      setActiveField(null);
+    }
     setEditingId(entry.id);
     setCustomDateKey(entry.dateKey);
     setCategory(entry.category);
@@ -403,6 +690,167 @@ export function MistakesReview({
             </div>
           </div>
 
+          {/* Shared Voice Dictation Controls & Live Status Strip for Step 3 */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 dark:bg-[#111629] border border-slate-200 dark:border-[#242B45] px-3 py-2">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                <Mic className="w-3.5 h-3.5 text-violet-500 shrink-0" aria-hidden="true" />
+                <span>
+                  Tap <strong className="text-slate-800 dark:text-slate-100">Dictate</strong> on any box below to speak directly into it.
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className="inline-flex items-center gap-0.5 rounded-lg bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#242B45] p-0.5"
+                  role="group"
+                  aria-label="Mistake dictation language"
+                >
+                  <Globe className="w-3 h-3 text-slate-400 ml-1.5 mr-0.5 shrink-0" aria-hidden="true" />
+                  {DICTATION_LANGUAGE_CHOICES.map((choice) => {
+                    const active = voiceLanguage === choice.id;
+                    return (
+                      <button
+                        key={choice.id}
+                        type="button"
+                        disabled={dictation.status !== 'idle'}
+                        onClick={() => handleSelectLanguage(choice.id)}
+                        aria-pressed={active}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors disabled:opacity-60 ${
+                          active
+                            ? 'bg-violet-600 text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {choice.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <select
+                  value={distanceMode}
+                  disabled={dictation.status !== 'idle'}
+                  onChange={(e) => handleSelectDistance(e.target.value as MicDistanceMode)}
+                  aria-label="Mistake dictation microphone distance"
+                  className="px-2 py-1 rounded-lg bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#242B45] text-[11px] font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:border-violet-500 disabled:opacity-60"
+                >
+                  {MIC_DISTANCE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      Mic: {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {dictation.status === 'connecting' && (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-800 dark:text-sky-200">
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  <span>
+                    Connecting mic for {activeField ? DICTATION_FIELD_LABELS[activeField] : 'reflection'} ({selectedDistanceSpec.label})...
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={dictation.cancel}
+                  className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/70 dark:bg-[#111629] border border-sky-500/30 hover:bg-white dark:hover:bg-[#18203A]"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+
+            {dictation.status === 'recording' && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <span className="inline-block h-2 w-2 rounded-full bg-rose-500 animate-pulse shrink-0" aria-hidden="true" />
+                  <span className="font-semibold truncate">
+                    {dictation.mode === 'live' ? 'Live' : 'Recording'} ·{' '}
+                    {activeField ? DICTATION_FIELD_LABELS[activeField] : 'Reflection'} (
+                    {formatDictationDuration(dictation.elapsedSec)})
+                  </span>
+                  <div
+                    className="h-1.5 flex-1 max-w-[140px] rounded-full bg-rose-500/20 overflow-hidden shrink-0"
+                    aria-hidden="true"
+                  >
+                    <div
+                      className="h-full bg-rose-500 transition-all duration-75"
+                      style={{ width: `${Math.max(4, dictation.levelPct)}%` }}
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={dictation.cancel}
+                    className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/70 dark:bg-[#111629] border border-rose-500/30 text-slate-700 dark:text-slate-200"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dictation.stop}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-rose-600 hover:bg-rose-500 text-white"
+                  >
+                    <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                    <span>{dictation.mode === 'live' ? 'Stop' : 'Stop & Write'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {dictation.status === 'transcribing' && (
+              <div className="flex items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs text-violet-800 dark:text-violet-200">
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                <span>Writing your voice note into {activeField ? DICTATION_FIELD_LABELS[activeField] : 'this box'}...</span>
+              </div>
+            )}
+
+            {dictation.fallbackNotice && !dictation.errorMessage && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+                <span>{dictation.fallbackNotice}</span>
+                <button
+                  type="button"
+                  onClick={dictation.clearError}
+                  aria-label="Dismiss notice"
+                  className="p-0.5 rounded hover:bg-amber-500/20"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
+            {dictation.errorMessage && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{dictation.errorMessage}</span>
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {dictation.canRetry && (
+                    <button
+                      type="button"
+                      disabled={dictation.status !== 'idle'}
+                      onClick={() => void dictation.retry()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-60"
+                    >
+                      <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                      <span>Retry</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={dictation.clearError}
+                    aria-label="Dismiss error"
+                    className="p-0.5 rounded hover:bg-rose-500/20"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* 3. Quick-Tap Mistake Blocks + Freeform Long-Form Editor */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="space-y-2.5">
@@ -413,11 +861,14 @@ export function MistakesReview({
                 >
                   3. What happened / Mistake made
                 </label>
-                {mistakeText.length > 500 && (
-                  <span className="text-[11px] font-mono text-slate-400 tabular-nums">
-                    {mistakeText.length.toLocaleString()} chars
-                  </span>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {mistakeText.length > 500 && (
+                    <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                      {mistakeText.length.toLocaleString()} chars
+                    </span>
+                  )}
+                  {renderFieldMicButton('mistake', 'violet')}
+                </div>
               </div>
 
               <div className="flex flex-wrap gap-1.5">
@@ -435,12 +886,25 @@ export function MistakesReview({
               </div>
 
               <textarea
+                ref={mistakeTextareaRef}
                 id="mistake-what-happened"
+                dir="auto"
                 rows={5}
                 value={mistakeText}
-                onChange={(e) => setMistakeText(e.target.value)}
-                placeholder="Tap any starter block above, or write freely in full detail — there is no short limit here..."
-                className="w-full rounded-xl bg-slate-50 dark:bg-[#101526] border border-slate-200 dark:border-[#242B45] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-violet-500 resize-y leading-relaxed"
+                maxLength={LIMITS.MAX_MISTAKE_TEXT_LEN}
+                onChange={(e) => {
+                  const nextValue = e.target.value;
+                  setFieldValue('mistake', nextValue);
+                  if (dictation.status === 'recording' && activeFieldRef.current === 'mistake') {
+                    dictation.notifyUserEdit(nextValue, e.target.selectionStart, e.target.selectionEnd);
+                  }
+                }}
+                placeholder="Tap any starter block above, click Dictate to speak, or write freely in full detail..."
+                className={`w-full rounded-xl bg-slate-50 dark:bg-[#101526] border px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-violet-500 resize-y leading-relaxed transition-colors ${
+                  activeField === 'mistake' && dictation.status === 'recording'
+                    ? 'border-rose-500/70 ring-1 ring-rose-500/30'
+                    : 'border-slate-200 dark:border-[#242B45]'
+                }`}
               />
             </div>
 
@@ -454,11 +918,14 @@ export function MistakesReview({
                     <Lightbulb className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
                     <span>What I learned from this</span>
                   </label>
-                  {lessonText.length > 500 && (
-                    <span className="text-[11px] font-mono text-slate-400 tabular-nums">
-                      {lessonText.length.toLocaleString()} chars
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {lessonText.length > 500 && (
+                      <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                        {lessonText.length.toLocaleString()} chars
+                      </span>
+                    )}
+                    {renderFieldMicButton('lesson', 'amber')}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
@@ -476,23 +943,46 @@ export function MistakesReview({
                 </div>
 
                 <textarea
+                  ref={lessonTextareaRef}
                   id="mistake-lesson"
+                  dir="auto"
                   rows={3}
                   value={lessonText}
-                  onChange={(e) => setLessonText(e.target.value)}
-                  placeholder="Tap an insight block above or write freely — why it happened and what you learned..."
-                  className="w-full rounded-xl bg-slate-50 dark:bg-[#101526] border border-slate-200 dark:border-[#242B45] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-violet-500 resize-y leading-relaxed"
+                  maxLength={LIMITS.MAX_MISTAKE_TEXT_LEN}
+                  onChange={(e) => {
+                    const nextValue = e.target.value;
+                    setFieldValue('lesson', nextValue);
+                    if (dictation.status === 'recording' && activeFieldRef.current === 'lesson') {
+                      dictation.notifyUserEdit(nextValue, e.target.selectionStart, e.target.selectionEnd);
+                    }
+                  }}
+                  placeholder="Tap an insight block above, click Dictate to speak, or write why it happened..."
+                  className={`w-full rounded-xl bg-slate-50 dark:bg-[#101526] border px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-violet-500 resize-y leading-relaxed transition-colors ${
+                    activeField === 'lesson' && dictation.status === 'recording'
+                      ? 'border-rose-500/70 ring-1 ring-rose-500/30'
+                      : 'border-slate-200 dark:border-[#242B45]'
+                  }`}
                 />
               </div>
 
               <div className="space-y-2">
-                <label
-                  htmlFor="mistake-avoid-repeat"
-                  className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
-                  <span>What I will NOT repeat again</span>
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="mistake-avoid-repeat"
+                    className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                    <span>What I will NOT repeat again</span>
+                  </label>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {avoidText.length > 500 && (
+                      <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                        {avoidText.length.toLocaleString()} chars
+                      </span>
+                    )}
+                    {renderFieldMicButton('avoid', 'emerald')}
+                  </div>
+                </div>
 
                 <div className="flex flex-wrap gap-1.5">
                   {selectedCategoryMeta.quickAvoidRules.map((rule) => (
@@ -509,12 +999,25 @@ export function MistakesReview({
                 </div>
 
                 <textarea
+                  ref={avoidTextareaRef}
                   id="mistake-avoid-repeat"
+                  dir="auto"
                   rows={3}
                   value={avoidText}
-                  onChange={(e) => setAvoidText(e.target.value)}
-                  placeholder="Tap a quick rule above or write your personal commitment for future days..."
-                  className="w-full rounded-xl bg-slate-50 dark:bg-[#101526] border border-slate-200 dark:border-[#242B45] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-violet-500 resize-y leading-relaxed"
+                  maxLength={LIMITS.MAX_MISTAKE_TEXT_LEN}
+                  onChange={(e) => {
+                    const nextValue = e.target.value;
+                    setFieldValue('avoid', nextValue);
+                    if (dictation.status === 'recording' && activeFieldRef.current === 'avoid') {
+                      dictation.notifyUserEdit(nextValue, e.target.selectionStart, e.target.selectionEnd);
+                    }
+                  }}
+                  placeholder="Tap a quick rule above, click Dictate to speak, or write your commitment..."
+                  className={`w-full rounded-xl bg-slate-50 dark:bg-[#101526] border px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-violet-500 resize-y leading-relaxed transition-colors ${
+                    activeField === 'avoid' && dictation.status === 'recording'
+                      ? 'border-rose-500/70 ring-1 ring-rose-500/30'
+                      : 'border-slate-200 dark:border-[#242B45]'
+                  }`}
                 />
               </div>
             </div>

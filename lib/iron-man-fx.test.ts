@@ -6,6 +6,7 @@ import {
   computeContinuousSecondAngle,
   computePusherOffset,
   computeReactorGlowEnvelope,
+  computeRingGlowGap,
   computeSubdialMinuteAngle,
   generateArcReactorSegments,
   generateRegularPolygonPoints,
@@ -14,6 +15,7 @@ import {
   getIronManSuitVariant,
   IRON_MAN_MARK_7_ID,
   IRON_MAN_MARK_85_ID,
+  IRON_MAN_RING_LAYOUTS,
   isIronManSurface,
   normalizeWatchStyle,
 } from './iron-man-fx.ts';
@@ -88,3 +90,15 @@ test('sweep angles, bezel glint, pusher travel, glow envelope, and dash offsets 
   assert.equal(computeArcDashOffset(1, 1000), 0);
   assert.equal(computeArcDashOffset(1.8, 1000), 0);
 });
+
+test('dual Focus and Elapsed ring glow halos have positive separation on both dials', () => {
+  const arcGap = computeRingGlowGap(IRON_MAN_RING_LAYOUTS.arcReactor);
+  const mechGap = computeRingGlowGap(IRON_MAN_RING_LAYOUTS.mechanical);
+  assert.ok(arcGap > 0, `Expected positive Arc Reactor glow gap, got ${arcGap}`);
+  assert.ok(mechGap > 0, `Expected positive Mechanical glow gap, got ${mechGap}`);
+  assert.ok(IRON_MAN_RING_LAYOUTS.arcReactor.outerGlowWidth > IRON_MAN_RING_LAYOUTS.arcReactor.outerArcWidth);
+  assert.ok(IRON_MAN_RING_LAYOUTS.mechanical.outerGlowWidth > IRON_MAN_RING_LAYOUTS.mechanical.outerArcWidth);
+  assert.ok(IRON_MAN_RING_LAYOUTS.arcReactor.outerSpecularWidth > 0);
+  assert.ok(IRON_MAN_RING_LAYOUTS.mechanical.outerSpecularWidth > 0);
+});
+

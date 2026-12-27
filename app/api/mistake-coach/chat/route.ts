@@ -119,6 +119,14 @@ function summarizeToolOutput(output: unknown): string {
   if (typeof obj.avoidNotesTotal === 'number') {
     return `${obj.avoidNotesTotal} notes audited`;
   }
+  if (typeof obj.splitSessionsCount === 'number') {
+    const microPct = typeof obj.microSplitRatePct === 'number' ? obj.microSplitRatePct : 0;
+    return `${obj.splitSessionsCount} split sessions · ${microPct}% micro`;
+  }
+  if (typeof obj.missingRuleCount === 'number') {
+    const vague = typeof obj.vagueRuleCount === 'number' ? obj.vagueRuleCount : 0;
+    return `${obj.missingRuleCount} missing rules, ${vague} vague`;
+  }
   if (Array.isArray(obj.tasks)) {
     return `${obj.tasks.length} ${obj.tasks.length === 1 ? 'task' : 'tasks'}`;
   }

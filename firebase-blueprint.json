@@ -78,6 +78,18 @@
           "type": "array",
           "description": "Optional standalone Daily Mission completion history entries (max 1000). Never affects Overall Progress."
         },
+        "studyViewPrefs": {
+          "type": "object",
+          "description": "Optional Study tab display preferences (subjectOrder, showBonusTasks)."
+        },
+        "coachChecklistState": {
+          "type": "object",
+          "description": "Optional pinned Mistake Coach daily checklist progress (pinnedSummaryId, dateKey, checkedIds)."
+        },
+        "coachMemory": {
+          "type": "object",
+          "description": "Optional persistent Mistake Coach memory context (exams, tough subjects, rules, promises, notes)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -943,9 +955,26 @@
           "type": "string",
           "description": "Mistake focus filter ('all' | 'studying' | 'time-management' | 'focus' | 'energy' | 'exam-strategy' | 'planning' | 'mindset' | 'other')."
         },
+        "mode": {
+          "type": "string",
+          "description": "Optional Mistake Coach generation mode used to produce this summary."
+        },
+        "activeSkills": {
+          "type": "array",
+          "description": "Optional list of active Mistake Coach skill IDs used when generating this summary."
+        },
+        "language": {
+          "type": "string",
+          "description": "Optional output language identifier used for this summary."
+        },
+        "confidenceLevel": {
+          "type": "string",
+          "enum": ["low", "medium", "high"],
+          "description": "Optional confidence rating based on volume and consistency of analyzed mistakes."
+        },
         "title": {
           "type": "string",
-          "description": "Short summary headline (UTF-8 generous rules limit <= 800 bytes).",
+          "description": "Short summary headline (UTF-8 generous rules limit <= 1500 bytes).",
           "minLength": 1,
           "maxLength": 200
         },
@@ -953,6 +982,36 @@
           "type": "string",
           "description": "Plain-language 2-3 sentence summary of key patterns.",
           "maxLength": 2000
+        },
+        "coreInsight": {
+          "type": "string",
+          "description": "Optional single headline takeaway distilled from the analyzed mistakes.",
+          "maxLength": 600
+        },
+        "trendAssessment": {
+          "type": "string",
+          "description": "Optional assessment of whether mistake patterns are improving, repeating, or shifting.",
+          "maxLength": 800
+        },
+        "rootLoops": {
+          "type": "array",
+          "description": "Optional recurring cause-and-effect loops identified across logged mistakes (max 5)."
+        },
+        "dailyChecklist": {
+          "type": "array",
+          "description": "Optional actionable daily checklist items derived from the coaching analysis (max 6)."
+        },
+        "blindSpots": {
+          "type": "array",
+          "description": "Optional blind spots the analysis highlights (max 4)."
+        },
+        "recoveryScripts": {
+          "type": "array",
+          "description": "Optional quick reset scripts for recovering when slipping into a pattern (max 4)."
+        },
+        "experiments": {
+          "type": "array",
+          "description": "Optional small behavioral experiments to test next (max 3)."
         },
         "dos": {
           "type": "array",

@@ -196,7 +196,7 @@ test('composeProblemSolverSystemInstruction enforces non-dogmatic trade-off reas
   });
   assert.ok(guardrails.includes('WATCH OLD TRAPS'));
   assert.ok(guardrails.includes('ENGLISH ONLY'));
-  assert.ok(guardrails.includes('20 TOOLS'));
+  assert.ok(guardrails.includes('22 TOOLS'));
   assert.ok(guardrails.includes('SKILL [RESISTANCE DECODER]'));
   assert.ok(guardrails.includes('SKILL [EXAM MISTAKE AUTOPSY]'));
   assert.ok(guardrails.includes('SKILL [LATE-NIGHT TRIAGE]'));

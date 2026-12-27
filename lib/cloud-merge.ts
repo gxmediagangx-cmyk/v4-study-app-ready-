@@ -567,3 +567,68 @@ export function findLocalRecordsMissingFromCloud(
   }
   return missing;
 }
+
+/**
+ * Builds a top-level repair payload for `updateDoc` when a legacy document is
+ * missing `ownerId` or a valid Firestore Timestamp `createdAt`.
+ * Using `updateDoc` with this payload preserves omitted optional top-level
+ * fields (e.g. `studyViewPrefs`, `coachMemory`, `coachChecklistState`) while
+ * still replacing any map fields explicitly included in `createFields`.
+ */
+export function buildLegacyRepairPayload(params: {
+  existingData: Record<string, unknown>;
+  uid: string;
+  createFields: Record<string, unknown>;
+  hasValidCreatedAt: boolean;
+  serverNow: unknown;
+}): Record<string, unknown> {
+  const { existingData, uid, createFields, hasValidCreatedAt, serverNow } = params;
+  const payload: Record<string, unknown> = {
+    ...createFields,
+    ownerId: uid,
+    updatedAt: serverNow,
+  };
+  if (!hasValidCreatedAt) {
+    payload.createdAt = serverNow;
+  }
+  if (
+    typeof existingData.createdAtMs === 'number' &&
+    Number.isFinite(existingData.createdAtMs) &&
+    existingData.createdAtMs >= 0
+  ) {
+    payload.createdAtMs = existingData.createdAtMs;
+  }
+  return payload;
+}
+
+/**
+ * Builds a repair payload for clearing focus fields on a legacy
+ * `stopwatchLogs` document missing `ownerId` or a valid Firestore Timestamp
+ * `createdAt`. Intentionally omits `updatedAt` to match the `stopwatchLogs`
+ * schema and rules.
+ */
+export function buildLegacyStopwatchFocusClearPayload(params: {
+  existingData: Record<string, unknown>;
+  uid: string;
+  clearSplitMeta?: boolean;
+  hasValidCreatedAt: boolean;
+  serverNow: unknown;
+}): Record<string, unknown> {
+  const { existingData, uid, clearSplitMeta, hasValidCreatedAt, serverNow } = params;
+  const payload: Record<string, unknown> = {
+    focusedSec: 0,
+    splitSec: 0,
+    loggedMinutes: 0,
+    splits: [],
+    ...(clearSplitMeta ? { splitName: '', splitLabels: [] } : {}),
+  };
+  if (!existingData.ownerId) {
+    payload.ownerId = uid;
+  }
+  if (!hasValidCreatedAt) {
+    payload.createdAt = serverNow;
+  }
+  return payload;
+}
+
+

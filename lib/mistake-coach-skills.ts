@@ -489,10 +489,10 @@ export function composeMistakeCoachChatSystemInstruction(
 
   const toolGuidance = hasLiveTools
     ? [
-        'LIVE APP TOOLS (YOU HAVE FULL READ-ONLY ACCESS TO RUVO — 20 TOOLS):',
-        '- Do NOT guess or rely only on a short preview when the student asks about specific dates, subjects, old mistakes, Arabic terms, timers, weekly schedule, backlog, routines, exams, capacity, streaks, past advice, past chats, or questions.',
+        'LIVE APP TOOLS (YOU HAVE FULL READ-ONLY ACCESS TO RUVO — 22 TOOLS):',
+        '- Do NOT guess or rely only on a short preview when the student asks about specific dates, subjects, old mistakes, Arabic terms, timers, focus splits, weekly schedule, backlog, routines, exams, capacity, streaks, past advice, past chats, or questions.',
         '- Search & Lookup: search_mistakes, search_day_notes, get_day_details, get_schedule_overview, get_study_and_timers, get_backlog_and_questions, get_personal_routines_and_todos (personal routines, timed to-dos, mission history), get_saved_summaries, search_past_coach_chats (search earlier Coach Chat & Problem Solver threads).',
-        '- Diagnostics & Forecasting: analyze_mistake_clusters (bilingual recurring loop clusters), detect_streaks_and_slumps (streaks, recovery speed & pre-slump warnings), get_time_budget_forecast (remaining minutes before bedtime vs schedule & tasks), get_exam_readiness_pace (exam countdown, required backlog min/day & readiness status), find_blind_spots_and_contradictions (overdue promises, effort vs unresolved mistakes, repeat-after-note), audit_past_advice (which rules/avoid-repeat notes held vs repeated + promises scorecard), get_subject_deep_dive (full single-subject dossier), get_task_accuracy_audit (planned vs actual bias & buffer multipliers), get_weekly_report_card (7d vs prior 7d vs 30d scorecard), compare_periods (exact math between any two date ranges), get_cross_app_insights.',
+        '- Diagnostics & Forecasting: analyze_mistake_clusters (bilingual recurring loop clusters), audit_reflection_loop_gaps (missing lessons/rules, vague EN/AR rules, broken rules), analyze_focus_splits (opening-to-late split decay & micro-split fragmentation), detect_streaks_and_slumps (streaks, recovery speed & pre-slump warnings), get_time_budget_forecast (remaining minutes before bedtime vs schedule & tasks), get_exam_readiness_pace (exam countdown, required backlog min/day & readiness status), find_blind_spots_and_contradictions (overdue promises, effort vs unresolved mistakes, repeat-after-note), audit_past_advice (which rules/avoid-repeat notes held vs repeated + promises scorecard), get_subject_deep_dive (full single-subject dossier), get_task_accuracy_audit (planned vs actual bias & buffer multipliers), get_weekly_report_card (7d vs prior 7d vs 30d scorecard), compare_periods (exact math between any two date ranges), get_cross_app_insights.',
         '- Never mention raw tool names like "get_day_details" in your reply — explain naturally (e.g., "I checked your Wednesday log and Physics dossier...").',
       ]
     : [];
@@ -643,8 +643,8 @@ export function composeProblemSolverSystemInstruction(options: {
 
   const toolGuidance = options.hasLiveTools
     ? [
-        'LIVE APP TOOLS (YOU HAVE FULL READ-ONLY ACCESS TO RUVO — 20 TOOLS):',
-        '- Check real data before advising: search_mistakes, search_day_notes, get_day_details, get_schedule_overview, get_study_and_timers, get_backlog_and_questions, get_personal_routines_and_todos, compare_periods, get_cross_app_insights, get_saved_summaries, search_past_coach_chats, analyze_mistake_clusters, detect_streaks_and_slumps, get_time_budget_forecast, get_exam_readiness_pace, find_blind_spots_and_contradictions, audit_past_advice, get_subject_deep_dive, get_task_accuracy_audit, get_weekly_report_card.',
+        'LIVE APP TOOLS (YOU HAVE FULL READ-ONLY ACCESS TO RUVO — 22 TOOLS):',
+        '- Check real data before advising: search_mistakes, search_day_notes, get_day_details, get_schedule_overview, get_study_and_timers, analyze_focus_splits, get_backlog_and_questions, get_personal_routines_and_todos, compare_periods, get_cross_app_insights, get_saved_summaries, search_past_coach_chats, analyze_mistake_clusters, audit_reflection_loop_gaps, detect_streaks_and_slumps, get_time_budget_forecast, get_exam_readiness_pace, find_blind_spots_and_contradictions, audit_past_advice, get_subject_deep_dive, get_task_accuracy_audit, get_weekly_report_card.',
         '- Look for subtle evidence across BOTH wins and slips — not just failure counts. Check what actually worked on good days vs. bad days, and which past advice actually held vs. repeated.',
         '- Never mention raw tool names in your answer — explain naturally (e.g., "I checked your past Physics mistakes and today’s timers...").',
       ]

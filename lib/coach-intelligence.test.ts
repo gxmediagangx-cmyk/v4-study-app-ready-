@@ -5,6 +5,7 @@ import {
   computeCrossAppSignals,
   executeCoachReadTool,
   formatCrossAppSignalsDigest,
+  formatToolTraceForUi,
   isValidCoachReadToolName,
 } from './coach-intelligence.ts';
 import {
@@ -401,9 +402,9 @@ test('computeCrossAppSignals handles completely empty workspace safely with zero
   assert.equal(Number.isNaN(signals.overview.avgScore), false);
 });
 
-test('all 20 read-only coach tools execute accurately including Arabic search, day notes, schedule overrides, and >80-item lookup', () => {
+test('all 22 read-only coach tools execute accurately including Arabic search, day notes, schedule overrides, and >80-item lookup', () => {
   const snapshot = makeRichSnapshot();
-  assert.equal(COACH_READ_TOOLS.length, 20);
+  assert.equal(COACH_READ_TOOLS.length, 22);
   assert.equal(isValidCoachReadToolName('search_mistakes'), true);
   assert.equal(isValidCoachReadToolName('search_day_notes'), true);
   assert.equal(isValidCoachReadToolName('analyze_mistake_clusters'), true);
@@ -412,6 +413,8 @@ test('all 20 read-only coach tools execute accurately including Arabic search, d
   assert.equal(isValidCoachReadToolName('get_exam_readiness_pace'), true);
   assert.equal(isValidCoachReadToolName('audit_past_advice'), true);
   assert.equal(isValidCoachReadToolName('search_past_coach_chats'), true);
+  assert.equal(isValidCoachReadToolName('analyze_focus_splits'), true);
+  assert.equal(isValidCoachReadToolName('audit_reflection_loop_gaps'), true);
   assert.equal(isValidCoachReadToolName('delete_everything'), false);
 
   // Arabic search works
@@ -1129,6 +1132,168 @@ test('get_schedule_overview exposes event ids and empty backlog tools add extern
   const rows = exam.exams as Array<{ readinessStatus: string; backlogNote?: string }>;
   assert.equal(rows[0]?.readinessStatus, 'no_in_app_backlog');
   assert.match(rows[0]?.backlogNote ?? '', /external paper/i);
+});
+
+test('analyze_focus_splits detects opening-to-late decay, micro-splits, deduplication, and empty data', () => {
+  const activeState = createInitialDailyState(new Date('2026-12-27T12:00:00'));
+  activeState.studyTasks = [
+    {
+      id: 't_phys_decay',
+      title: 'Physics Problems',
+      subject: 'Physics',
+      completed: false,
+      timerStartedAt: 1_766_000_000_000,
+      focusSplits: [1500, 900, 240], // 25m -> 15m -> 4m (1 micro split, 84% drop)
+      focusSplitLabels: ['Warmup', 'Laws', 'Stopped early'],
+    },
+    {
+      id: 't_chem_single',
+      title: 'Chemistry Notes',
+      subject: 'Chemistry',
+      completed: false,
+      timerStartedAt: 1_766_000_000_000,
+      focusSplits: [600], // ignored by minSplits=2
+    },
+  ];
+  const snapshot = buildRuvoCodexSnapshot({
+    dailyState: activeState,
+    records: [],
+    templates: [],
+    scheduleEvents: [],
+    mistakes: [],
+    otherStuff: [],
+    stopwatchLogs: [
+      // Duplicate of active task with shorter splits -> task version should win
+      {
+        id: 'sw_dup',
+        dateKey: activeState.dateKey,
+        recordedAtMs: 2000,
+        action: 'split',
+        taskId: 't_phys_decay',
+        taskTitle: 'Physics Problems',
+        subject: 'Physics',
+        focusedSec: 1500,
+        elapsedSec: 1500,
+        splits: [1500],
+      },
+      {
+        id: 'sw_math_micro',
+        dateKey: '2026-12-26',
+        recordedAtMs: 1500,
+        action: 'save-stop',
+        taskId: 't_math_1',
+        taskTitle: 'Calculus Drills',
+        subject: 'Mathematics',
+        focusedSec: 1200,
+        elapsedSec: 1200,
+        splits: [900, 180, 120], // 2 micro splits
+      },
+    ],
+  });
+
+  const all = executeCoachReadTool(snapshot, 'analyze_focus_splits', {});
+  assert.equal(all.splitSessionsCount, 2);
+  assert.equal(all.totalSplitsCount, 6);
+  assert.equal(all.microSplitCount, 3);
+  assert.equal(all.microSplitRatePct, 50);
+  assert.equal(all.rhythmPattern, 'sharp_decay');
+
+  const physOnly = executeCoachReadTool(snapshot, 'analyze_focus_splits', { subject: 'physics' });
+  assert.equal(physOnly.splitSessionsCount, 1);
+  assert.equal(physOnly.openingToLateDropPct, 84);
+
+  const emptySnapshot = buildRuvoCodexSnapshot({
+    dailyState: createInitialDailyState(new Date('2026-12-27T12:00:00')),
+    records: [],
+    templates: [],
+    scheduleEvents: [],
+    mistakes: [],
+    otherStuff: [],
+  });
+  const empty = executeCoachReadTool(emptySnapshot, 'analyze_focus_splits', {});
+  assert.equal(empty.splitSessionsCount, 0);
+  assert.equal(empty.rhythmPattern, 'insufficient_data');
+});
+
+test('audit_reflection_loop_gaps flags missing lessons/rules, vague EN/AR rules, and broken rules', () => {
+  const snapshot = buildRuvoCodexSnapshot({
+    dailyState: createInitialDailyState(new Date('2026-12-27T12:00:00')),
+    records: [],
+    templates: [],
+    scheduleEvents: [],
+    otherStuff: [],
+    mistakes: [
+      {
+        id: 'm1',
+        dateKey: '2026-12-20',
+        category: 'focus',
+        subject: 'Physics',
+        mistake: 'Rushed through Newton problems',
+        lesson: 'Slow down on free body diagrams',
+        avoidRepeat: 'Solve 10 questions with a 15 min timer before closing Physics',
+        resolved: false,
+        createdAtMs: 1000,
+        updatedAtMs: 1000,
+      },
+      {
+        id: 'm2',
+        dateKey: '2026-12-21',
+        category: 'focus',
+        subject: 'Physics',
+        mistake: 'Checked phone mid-session again',
+        lesson: 'Need phone away',
+        avoidRepeat: 'Be careful',
+        resolved: false,
+        createdAtMs: 2000,
+        updatedAtMs: 2000,
+      },
+      {
+        id: 'm3',
+        dateKey: '2026-12-22',
+        category: 'planning',
+        subject: 'Chemistry',
+        mistake: 'اتأخرت في بداية المذاكرة',
+        lesson: '',
+        avoidRepeat: 'انتبه أكثر',
+        resolved: false,
+        createdAtMs: 3000,
+        updatedAtMs: 3000,
+      },
+      {
+        id: 'm4',
+        dateKey: '2026-12-23',
+        category: 'planning',
+        subject: 'Arabic',
+        mistake: 'Skipped error notebook review',
+        lesson: '',
+        avoidRepeat: '',
+        resolved: true,
+        createdAtMs: 4000,
+        updatedAtMs: 4000,
+      },
+    ],
+  });
+
+  const fullAudit = executeCoachReadTool(snapshot, 'audit_reflection_loop_gaps', {});
+  assert.equal(fullAudit.auditedCount, 4);
+  assert.equal(fullAudit.missingLessonCount, 2);
+  assert.equal(fullAudit.missingRuleCount, 1);
+  assert.equal(fullAudit.missingBothCount, 1);
+  assert.equal(fullAudit.vagueRuleCount, 2); // 'Be careful' + 'انتبه أكثر'
+  assert.equal(fullAudit.completeLoopCount, 1); // m1 only
+  assert.equal(fullAudit.brokenRulesCount, 1); // m1 rule broken by m2 in Physics/focus
+
+  const openOnly = executeCoachReadTool(snapshot, 'audit_reflection_loop_gaps', {
+    unresolvedOnly: true,
+  });
+  assert.equal(openOnly.auditedCount, 3);
+  assert.equal(openOnly.missingRuleCount, 0);
+
+  const trace = formatToolTraceForUi('audit_reflection_loop_gaps', {
+    subject: 'Physics',
+    unresolvedOnly: true,
+  });
+  assert.equal(trace.detail, 'Physics · open only');
 });
 
 

@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildLegacyRepairPayload,
+  buildLegacyStopwatchFocusClearPayload,
   computeStableTimestampFallback,
   findLocalItemsMissingFromCloud,
   findLocalItemsToSyncToCloud,
@@ -473,5 +475,87 @@ describe('cloud-merge helpers', () => {
     assert.ok(res.archivedCloudRecord);
     assert.equal(res.archivedCloudRecord?.dateKey, cloud.dateKey);
   });
+
+  it('builds a legacy repair update payload that preserves omitted fields and valid timestamps', () => {
+    const serverSentinel = { __type: 'serverTimestamp' };
+
+    // Case 1: valid createdAt + valid createdAtMs -> omit createdAt so Firestore keeps exact Timestamp, preserve createdAtMs
+    const keepTs = buildLegacyRepairPayload({
+      existingData: {
+        createdAt: { seconds: 100 },
+        createdAtMs: 1700000000000,
+        studyViewPrefs: { sortBy: 'subject' },
+      },
+      uid: 'user_123',
+      createFields: {
+        themeSurface: 'iron-man-mark-85',
+        createdAtMs: 1799999999999,
+      },
+      hasValidCreatedAt: true,
+      serverNow: serverSentinel,
+    });
+    assert.equal(keepTs.ownerId, 'user_123');
+    assert.equal(keepTs.themeSurface, 'iron-man-mark-85');
+    assert.equal(keepTs.updatedAt, serverSentinel);
+    assert.equal('createdAt' in keepTs, false);
+    assert.equal(keepTs.createdAtMs, 1700000000000);
+    // Omitted existing fields are not overwritten when applied via updateDoc
+    assert.equal('studyViewPrefs' in keepTs, false);
+
+    // Case 2: missing/invalid createdAt + negative/NaN createdAtMs -> backfill createdAt and keep caller createdAtMs
+    const backfillTs = buildLegacyRepairPayload({
+      existingData: {
+        createdAt: 'legacy-string',
+        createdAtMs: -5,
+      },
+      uid: 'user_123',
+      createFields: {
+        themeSurface: 'dark',
+        createdAtMs: 1799999999999,
+      },
+      hasValidCreatedAt: false,
+      serverNow: serverSentinel,
+    });
+    assert.equal(backfillTs.ownerId, 'user_123');
+    assert.equal(backfillTs.createdAt, serverSentinel);
+    assert.equal(backfillTs.updatedAt, serverSentinel);
+    assert.equal(backfillTs.createdAtMs, 1799999999999);
+  });
+
+  it('builds a legacy stopwatch focus-clear repair payload matching stopwatchLogs rules', () => {
+    const serverSentinel = { __type: 'serverTimestamp' };
+
+    const repaired = buildLegacyStopwatchFocusClearPayload({
+      existingData: { createdAt: 'bad-timestamp' },
+      uid: 'user_abc',
+      clearSplitMeta: true,
+      hasValidCreatedAt: false,
+      serverNow: serverSentinel,
+    });
+    assert.equal(repaired.ownerId, 'user_abc');
+    assert.equal(repaired.createdAt, serverSentinel);
+    assert.equal('updatedAt' in repaired, false);
+    assert.equal(repaired.focusedSec, 0);
+    assert.equal(repaired.splitSec, 0);
+    assert.equal(repaired.loggedMinutes, 0);
+    assert.deepEqual(repaired.splits, []);
+    assert.equal(repaired.splitName, '');
+    assert.deepEqual(repaired.splitLabels, []);
+
+    const ownerOnly = buildLegacyStopwatchFocusClearPayload({
+      existingData: { createdAt: { seconds: 100 } },
+      uid: 'user_abc',
+      clearSplitMeta: false,
+      hasValidCreatedAt: true,
+      serverNow: serverSentinel,
+    });
+    assert.equal(ownerOnly.ownerId, 'user_abc');
+    assert.equal('createdAt' in ownerOnly, false);
+    assert.equal('updatedAt' in ownerOnly, false);
+    assert.equal('splitName' in ownerOnly, false);
+    assert.equal('splitLabels' in ownerOnly, false);
+  });
 });
+
+
 

@@ -15,6 +15,7 @@ import {
   generateWatchGraduations,
   getIronManPalette,
   getIronManSuitVariant,
+  IRON_MAN_RING_LAYOUTS,
   IRON_MAN_STORAGE_KEYS,
   IRON_MAN_WATCH_STYLES,
   normalizeWatchStyle,
@@ -213,17 +214,19 @@ const CARDINAL_LABELS: Array<{ label: string; x: number; y: number }> = [
 /** Coordinate system matching /public/assets/iron-man-arc-bezel.png (560x560 centered at 280,280). */
 const ARC_CX = 280;
 const ARC_CY = 280;
-const ARC_OUTER_PROGRESS_R = 147;
+const ARC_RING = IRON_MAN_RING_LAYOUTS.arcReactor;
+const ARC_OUTER_PROGRESS_R = ARC_RING.outerRadius;
 const ARC_OUTER_PROGRESS_C = 2 * Math.PI * ARC_OUTER_PROGRESS_R;
-const ARC_INNER_PROGRESS_R = 136;
+const ARC_INNER_PROGRESS_R = ARC_RING.innerRadius;
 const ARC_INNER_PROGRESS_C = 2 * Math.PI * ARC_INNER_PROGRESS_R;
 
 /** Coordinate system matching /public/assets/iron-man-mechanical-watch.png (1024x1024 centered at 512,512). */
 const MECH_CX = 512;
 const MECH_CY = 512;
-const MECH_OUTER_PROGRESS_R = 272;
+const MECH_RING = IRON_MAN_RING_LAYOUTS.mechanical;
+const MECH_OUTER_PROGRESS_R = MECH_RING.outerRadius;
 const MECH_OUTER_PROGRESS_C = 2 * Math.PI * MECH_OUTER_PROGRESS_R;
-const MECH_INNER_PROGRESS_R = 254;
+const MECH_INNER_PROGRESS_R = MECH_RING.innerRadius;
 const MECH_INNER_PROGRESS_C = 2 * Math.PI * MECH_INNER_PROGRESS_R;
 
 function generateRivetPositions(count: number, radius: number, center = CX): Array<{ x: number; y: number }> {
@@ -349,7 +352,7 @@ export function IronManStopwatchDial({
     let rafId = 0;
     const startWall = performance.now();
 
-    const frame = (now: number) => {
+    const applyFrame = (now: number) => {
       const deltaSec = Math.min(1.08, Math.max(0, (now - anchorWallMsRef.current) / 1000));
       const smoothSec = anchorSecRef.current + deltaSec;
       const secAngle = computeContinuousSecondAngle(smoothSec);
@@ -364,9 +367,15 @@ export function IronManStopwatchDial({
         const breath = computeReactorGlowEnvelope('running', (now - startWall) / 1000);
         auraCircleRef.current.style.opacity = String(0.65 + 0.35 * breath);
       }
+    };
+
+    const frame = (now: number) => {
+      applyFrame(now);
       rafId = requestAnimationFrame(frame);
     };
 
+    // Apply immediately on mount, resume, or watch-style switch so the hand never flashes at 0deg
+    applyFrame(startWall);
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
   }, [isRunning, reducedMotion, watchStyle]);
@@ -464,7 +473,6 @@ export function IronManStopwatchDial({
     : 'idle';
 
   const baseGlow = computeReactorGlowEnvelope(visualState, 0);
-  const initialSecondAngle = computeContinuousSecondAngle(watchFocusSec);
   const initialSubdialAngle = computeSubdialMinuteAngle(watchFocusSec, plannedSec);
 
   const primaryAccentHex = isFinished
@@ -918,9 +926,9 @@ export function IronManStopwatchDial({
                   r={ARC_OUTER_PROGRESS_R}
                   fill="none"
                   stroke={palette.ringOuterTrack}
-                  strokeWidth="8.5"
+                  strokeWidth={ARC_RING.outerArcWidth}
                 />
-                {/* Outer Focused Time Rich Depth Glow */}
+                {/* Outer Focused Time Rich Depth Glow (trimmed for clean gap above Elapsed ring) */}
                 {(isRunning || isFinished || focusedRatio > 0) && (
                   <circle
                     cx={ARC_CX}
@@ -929,7 +937,7 @@ export function IronManStopwatchDial({
                     fill="none"
                     stroke={primaryAccentHex}
                     strokeOpacity="0.46"
-                    strokeWidth="15"
+                    strokeWidth={ARC_RING.outerGlowWidth}
                     strokeLinecap="round"
                     strokeDasharray={ARC_OUTER_PROGRESS_C}
                     strokeDashoffset={outerOffset}
@@ -944,14 +952,14 @@ export function IronManStopwatchDial({
                   r={ARC_OUTER_PROGRESS_R}
                   fill="none"
                   stroke={primaryAccentHex}
-                  strokeWidth="8.5"
+                  strokeWidth={ARC_RING.outerArcWidth}
                   strokeLinecap="round"
                   strokeDasharray={ARC_OUTER_PROGRESS_C}
                   strokeDashoffset={outerOffset}
                   transform={`rotate(-90 ${ARC_CX} ${ARC_CY})`}
                   className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
                 />
-                {/* Crisp deeper-toned inner filament core (no white wash) */}
+                {/* Crisp inner filament core */}
                 {(isRunning || isFinished || focusedRatio > 0) && (
                   <circle
                     cx={ARC_CX}
@@ -959,13 +967,30 @@ export function IronManStopwatchDial({
                     r={ARC_OUTER_PROGRESS_R}
                     fill="none"
                     stroke={primaryCoreHex}
-                    strokeOpacity="0.88"
-                    strokeWidth="2.8"
+                    strokeOpacity="0.9"
+                    strokeWidth={ARC_RING.outerCoreWidth}
                     strokeLinecap="round"
                     strokeDasharray={ARC_OUTER_PROGRESS_C}
                     strokeDashoffset={outerOffset}
                     transform={`rotate(-90 ${ARC_CX} ${ARC_CY})`}
                     className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
+                  />
+                )}
+                {/* Subtle bright specular core filament on running blue Focus ring */}
+                {isRunning && focusedRatio > 0 && (
+                  <circle
+                    cx={ARC_CX}
+                    cy={ARC_CY}
+                    r={ARC_OUTER_PROGRESS_R}
+                    fill="none"
+                    stroke="#E6FBFF"
+                    strokeOpacity="0.62"
+                    strokeWidth={ARC_RING.outerSpecularWidth}
+                    strokeLinecap="round"
+                    strokeDasharray={ARC_OUTER_PROGRESS_C}
+                    strokeDashoffset={outerOffset}
+                    transform={`rotate(-90 ${ARC_CX} ${ARC_CY})`}
+                    className="transition-[stroke-dashoffset] duration-300 ease-out"
                   />
                 )}
 
@@ -976,9 +1001,9 @@ export function IronManStopwatchDial({
                   r={ARC_INNER_PROGRESS_R}
                   fill="none"
                   stroke={palette.ringInnerTrack}
-                  strokeWidth="4.2"
+                  strokeWidth={ARC_RING.innerArcWidth}
                 />
-                {/* Inner Elapsed Time Depth Bloom */}
+                {/* Inner Elapsed Time Depth Bloom (trimmed for clean gap below Focus ring) */}
                 {elapsedRatio > 0 && (
                   <circle
                     cx={ARC_CX}
@@ -987,7 +1012,7 @@ export function IronManStopwatchDial({
                     fill="none"
                     stroke={palette.ringElapsed}
                     strokeOpacity="0.42"
-                    strokeWidth="8.5"
+                    strokeWidth={ARC_RING.innerGlowWidth}
                     strokeLinecap="round"
                     strokeDasharray={ARC_INNER_PROGRESS_C}
                     strokeDashoffset={innerOffset}
@@ -1003,7 +1028,7 @@ export function IronManStopwatchDial({
                   fill="none"
                   stroke={palette.ringElapsed}
                   strokeOpacity="0.98"
-                  strokeWidth="4.2"
+                  strokeWidth={ARC_RING.innerArcWidth}
                   strokeLinecap="round"
                   strokeDasharray={ARC_INNER_PROGRESS_C}
                   strokeDashoffset={innerOffset}
@@ -1019,7 +1044,7 @@ export function IronManStopwatchDial({
                     fill="none"
                     stroke={palette.ringElapsedCore}
                     strokeOpacity="0.72"
-                    strokeWidth="1.4"
+                    strokeWidth={ARC_RING.innerCoreWidth}
                     strokeLinecap="round"
                     strokeDasharray={ARC_INNER_PROGRESS_C}
                     strokeDashoffset={innerOffset}
@@ -1034,7 +1059,6 @@ export function IronManStopwatchDial({
                 ref={secondHandRef}
                 aria-hidden="true"
                 style={{
-                  transform: `rotate(${initialSecondAngle}deg)`,
                   transformOrigin: `${ARC_CX}px ${ARC_CY}px`,
                   opacity: isRunning || isPaused || isFinished || focusedRatio > 0 ? 1 : 0.52,
                 }}
@@ -1078,17 +1102,17 @@ export function IronManStopwatchDial({
                 <path d="M 400,247 L 400,287" stroke="#F8E29D" strokeOpacity="0.55" strokeWidth="1.2" />
               </g>
 
-              {/* Chamfered brushed-gold hexagonal badge for Elapsed clock */}
+              {/* Chamfered brushed-gold hexagonal badge for Elapsed clock (widened for HH:MM:SS) */}
               <g aria-hidden="true">
                 <polygon
-                  points="198,334 214,319 346,319 362,334 346,349 214,349"
+                  points="180,334 196,319 364,319 380,334 364,349 196,349"
                   fill="rgba(6, 10, 18, 0.78)"
                   stroke={`url(#im-arc-bracket-gold-${suitVariant})`}
                   strokeWidth="1.9"
                   strokeLinejoin="round"
                 />
                 <polygon
-                  points="203,334 216,322 344,322 357,334 344,346 216,346"
+                  points="185,334 198,322 362,322 375,334 362,346 198,346"
                   fill="none"
                   stroke="rgba(255, 240, 186, 0.2)"
                   strokeWidth="0.8"
@@ -1131,9 +1155,9 @@ export function IronManStopwatchDial({
                   r={MECH_OUTER_PROGRESS_R}
                   fill="none"
                   stroke={palette.ringOuterTrack}
-                  strokeWidth="13"
+                  strokeWidth={MECH_RING.outerArcWidth}
                 />
-                {/* Outer Focused Time Rich Depth Glow */}
+                {/* Outer Focused Time Rich Depth Glow (trimmed for clean gap above Elapsed ring) */}
                 {(isRunning || isFinished || focusedRatio > 0) && (
                   <circle
                     cx={MECH_CX}
@@ -1142,7 +1166,7 @@ export function IronManStopwatchDial({
                     fill="none"
                     stroke={primaryAccentHex}
                     strokeOpacity="0.46"
-                    strokeWidth="24"
+                    strokeWidth={MECH_RING.outerGlowWidth}
                     strokeLinecap="round"
                     strokeDasharray={MECH_OUTER_PROGRESS_C}
                     strokeDashoffset={mechOuterOffset}
@@ -1157,14 +1181,14 @@ export function IronManStopwatchDial({
                   r={MECH_OUTER_PROGRESS_R}
                   fill="none"
                   stroke={primaryAccentHex}
-                  strokeWidth="13"
+                  strokeWidth={MECH_RING.outerArcWidth}
                   strokeLinecap="round"
                   strokeDasharray={MECH_OUTER_PROGRESS_C}
                   strokeDashoffset={mechOuterOffset}
                   transform={`rotate(-90 ${MECH_CX} ${MECH_CY})`}
                   className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
                 />
-                {/* Crisp deeper-toned inner filament core (no white wash) */}
+                {/* Crisp inner filament core */}
                 {(isRunning || isFinished || focusedRatio > 0) && (
                   <circle
                     cx={MECH_CX}
@@ -1172,13 +1196,30 @@ export function IronManStopwatchDial({
                     r={MECH_OUTER_PROGRESS_R}
                     fill="none"
                     stroke={primaryCoreHex}
-                    strokeOpacity="0.88"
-                    strokeWidth="4.2"
+                    strokeOpacity="0.9"
+                    strokeWidth={MECH_RING.outerCoreWidth}
                     strokeLinecap="round"
                     strokeDasharray={MECH_OUTER_PROGRESS_C}
                     strokeDashoffset={mechOuterOffset}
                     transform={`rotate(-90 ${MECH_CX} ${MECH_CY})`}
                     className="transition-[stroke-dashoffset,stroke] duration-300 ease-out"
+                  />
+                )}
+                {/* Subtle bright specular core filament on running blue Focus ring */}
+                {isRunning && focusedRatio > 0 && (
+                  <circle
+                    cx={MECH_CX}
+                    cy={MECH_CY}
+                    r={MECH_OUTER_PROGRESS_R}
+                    fill="none"
+                    stroke="#E6FBFF"
+                    strokeOpacity="0.62"
+                    strokeWidth={MECH_RING.outerSpecularWidth}
+                    strokeLinecap="round"
+                    strokeDasharray={MECH_OUTER_PROGRESS_C}
+                    strokeDashoffset={mechOuterOffset}
+                    transform={`rotate(-90 ${MECH_CX} ${MECH_CY})`}
+                    className="transition-[stroke-dashoffset] duration-300 ease-out"
                   />
                 )}
 
@@ -1189,9 +1230,9 @@ export function IronManStopwatchDial({
                   r={MECH_INNER_PROGRESS_R}
                   fill="none"
                   stroke={palette.ringInnerTrack}
-                  strokeWidth="6.4"
+                  strokeWidth={MECH_RING.innerArcWidth}
                 />
-                {/* Inner Elapsed Time Depth Bloom */}
+                {/* Inner Elapsed Time Depth Bloom (trimmed for clean gap below Focus ring) */}
                 {elapsedRatio > 0 && (
                   <circle
                     cx={MECH_CX}
@@ -1200,7 +1241,7 @@ export function IronManStopwatchDial({
                     fill="none"
                     stroke={palette.ringElapsed}
                     strokeOpacity="0.42"
-                    strokeWidth="13"
+                    strokeWidth={MECH_RING.innerGlowWidth}
                     strokeLinecap="round"
                     strokeDasharray={MECH_INNER_PROGRESS_C}
                     strokeDashoffset={mechInnerOffset}
@@ -1216,7 +1257,7 @@ export function IronManStopwatchDial({
                   fill="none"
                   stroke={palette.ringElapsed}
                   strokeOpacity="0.98"
-                  strokeWidth="6.4"
+                  strokeWidth={MECH_RING.innerArcWidth}
                   strokeLinecap="round"
                   strokeDasharray={MECH_INNER_PROGRESS_C}
                   strokeDashoffset={mechInnerOffset}
@@ -1232,7 +1273,7 @@ export function IronManStopwatchDial({
                     fill="none"
                     stroke={palette.ringElapsedCore}
                     strokeOpacity="0.72"
-                    strokeWidth="2.1"
+                    strokeWidth={MECH_RING.innerCoreWidth}
                     strokeLinecap="round"
                     strokeDasharray={MECH_INNER_PROGRESS_C}
                     strokeDashoffset={mechInnerOffset}
@@ -1247,7 +1288,6 @@ export function IronManStopwatchDial({
                 ref={secondHandRef}
                 aria-hidden="true"
                 style={{
-                  transform: `rotate(${initialSecondAngle}deg)`,
                   transformOrigin: `${MECH_CX}px ${MECH_CY}px`,
                   opacity: isRunning || isPaused || isFinished || focusedRatio > 0 ? 1 : 0.54,
                 }}
@@ -1288,10 +1328,10 @@ export function IronManStopwatchDial({
                 />
               </g>
 
-              {/* Subtle chamfered brushed-gold badge framing Elapsed readout */}
+              {/* Subtle chamfered brushed-gold badge framing Elapsed readout (widened for HH:MM:SS) */}
               <g aria-hidden="true">
                 <polygon
-                  points="382,612 400,593 624,593 642,612 624,631 400,631"
+                  points="352,612 370,593 654,593 672,612 654,631 370,631"
                   fill="rgba(9, 8, 8, 0.84)"
                   stroke={`url(#im-mech-gold-frame-${suitVariant})`}
                   strokeWidth="2.8"
@@ -1418,7 +1458,6 @@ export function IronManStopwatchDial({
                 ref={secondHandRef}
                 aria-hidden="true"
                 style={{
-                  transform: `rotate(${initialSecondAngle}deg)`,
                   transformOrigin: `${CX}px ${CY}px`,
                 }}
               >

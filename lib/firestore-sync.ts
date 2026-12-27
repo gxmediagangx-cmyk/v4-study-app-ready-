@@ -19,7 +19,11 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
-import { computeStableTimestampFallback } from './cloud-merge';
+import {
+  buildLegacyRepairPayload,
+  buildLegacyStopwatchFocusClearPayload,
+  computeStableTimestampFallback,
+} from './cloud-merge';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   computeDaySummary,
@@ -228,6 +232,28 @@ async function writeOwnedDocument(
     updatedAt: serverTimestamp(),
   };
 
+  const repairLegacyDocument = async (
+    raw: Record<string, unknown>,
+    hasValidCreatedAt: boolean
+  ): Promise<void> => {
+    const repairPayload = buildLegacyRepairPayload({
+      existingData: raw,
+      uid,
+      createFields,
+      hasValidCreatedAt,
+      serverNow: serverTimestamp(),
+    });
+    try {
+      await updateDoc(ref, repairPayload);
+    } catch (repairErr) {
+      if (isNotFoundError(repairErr)) {
+        await setDoc(ref, createPayload);
+        return;
+      }
+      throw repairErr;
+    }
+  };
+
   if (existsInCloud) {
     try {
       await updateDoc(ref, updatePayload);
@@ -261,11 +287,7 @@ async function writeOwnedDocument(
         const raw = snap.data() ?? {};
         const hasValidCreatedAt = isValidFirestoreTimestamp(raw.createdAt);
         if (!raw.ownerId || !hasValidCreatedAt) {
-          await setDoc(ref, {
-            ...createPayload,
-            ...(hasValidCreatedAt ? { createdAt: raw.createdAt } : {}),
-            ...(typeof raw.createdAtMs === 'number' ? { createdAtMs: raw.createdAtMs } : {}),
-          });
+          await repairLegacyDocument(raw, hasValidCreatedAt);
           return;
         }
       }
@@ -278,11 +300,7 @@ async function writeOwnedDocument(
     const raw = existingSnap.data() ?? {};
     const hasValidCreatedAt = isValidFirestoreTimestamp(raw.createdAt);
     if (!raw.ownerId || !hasValidCreatedAt) {
-      await setDoc(ref, {
-        ...createPayload,
-        ...(hasValidCreatedAt ? { createdAt: raw.createdAt } : {}),
-        ...(typeof raw.createdAtMs === 'number' ? { createdAtMs: raw.createdAtMs } : {}),
-      });
+      await repairLegacyDocument(raw, hasValidCreatedAt);
       return;
     }
     await updateDoc(ref, updatePayload);
@@ -1802,6 +1820,35 @@ export async function clearStopwatchLogFocusInCloud(
     splits: [],
     ...(options?.clearSplitMeta ? { splitName: '', splitLabels: [] } : {}),
   };
+
+  const tryRepairLegacyLog = async (): Promise<boolean | 'not-legacy'> => {
+    const { snap } = await readDocServerOrCache(ref);
+    if (!snap.exists()) {
+      return false;
+    }
+    const raw = snap.data() ?? {};
+    const hasValidCreatedAt = isValidFirestoreTimestamp(raw.createdAt);
+    if (raw.ownerId && hasValidCreatedAt) {
+      return 'not-legacy';
+    }
+    const repairPayload = buildLegacyStopwatchFocusClearPayload({
+      existingData: raw,
+      uid,
+      clearSplitMeta: options?.clearSplitMeta,
+      hasValidCreatedAt,
+      serverNow: serverTimestamp(),
+    });
+    try {
+      await updateDoc(ref, repairPayload);
+      return true;
+    } catch (repairErr) {
+      if (isNotFoundError(repairErr)) {
+        return false;
+      }
+      throw repairErr;
+    }
+  };
+
   try {
     await updateDoc(ref, updatePayload);
     return true;
@@ -1809,14 +1856,29 @@ export async function clearStopwatchLogFocusInCloud(
     if (isNotFoundError(error)) {
       return false;
     }
-    if (isPermissionDeniedError(error) && (await tryRefreshAuthTokenOnce())) {
-      try {
-        await updateDoc(ref, updatePayload);
-        return true;
-      } catch (retryErr) {
-        if (isNotFoundError(retryErr)) return false;
-        await handleDiagnosedWriteError(retryErr, uid, ref, path, OperationType.UPDATE, updatePayload);
+    if (isPermissionDeniedError(error)) {
+      let lastError: unknown = error;
+      if (await tryRefreshAuthTokenOnce()) {
+        try {
+          await updateDoc(ref, updatePayload);
+          return true;
+        } catch (retryErr) {
+          if (isNotFoundError(retryErr)) return false;
+          if (!isPermissionDeniedError(retryErr)) {
+            await handleDiagnosedWriteError(retryErr, uid, ref, path, OperationType.UPDATE, updatePayload);
+          }
+          lastError = retryErr;
+        }
       }
+      try {
+        const repaired = await tryRepairLegacyLog();
+        if (repaired !== 'not-legacy') {
+          return repaired;
+        }
+      } catch (repairErr) {
+        await handleDiagnosedWriteError(repairErr, uid, ref, path, OperationType.UPDATE, updatePayload);
+      }
+      await handleDiagnosedWriteError(lastError, uid, ref, path, OperationType.UPDATE, updatePayload);
     }
     await handleDiagnosedWriteError(error, uid, ref, path, OperationType.UPDATE, updatePayload);
     return false;

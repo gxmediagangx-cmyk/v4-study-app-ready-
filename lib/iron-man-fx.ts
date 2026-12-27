@@ -375,3 +375,56 @@ export function computeArcDashOffset(ratio: number, circumference: number): numb
   const safeC = Number.isFinite(circumference) && circumference > 0 ? circumference : 0;
   return Number((safeC * (1 - clamped)).toFixed(3));
 }
+
+export interface DualRingLayout {
+  outerRadius: number;
+  innerRadius: number;
+  outerGlowWidth: number;
+  outerArcWidth: number;
+  outerCoreWidth: number;
+  outerSpecularWidth: number;
+  innerGlowWidth: number;
+  innerArcWidth: number;
+  innerCoreWidth: number;
+}
+
+/**
+ * Dual Focus/Elapsed ring layouts tuned so the outer blue glow and inner red
+ * glow leave a crisp positive air gap on both Iron Man dials without drifting
+ * off the machined bezel artwork.
+ */
+export const IRON_MAN_RING_LAYOUTS = {
+  arcReactor: {
+    outerRadius: 147,
+    innerRadius: 136,
+    outerGlowWidth: 12.4,
+    outerArcWidth: 8.5,
+    outerCoreWidth: 2.8,
+    outerSpecularWidth: 1.25,
+    innerGlowWidth: 6.8,
+    innerArcWidth: 4.2,
+    innerCoreWidth: 1.4,
+  },
+  mechanical: {
+    outerRadius: 272,
+    innerRadius: 254,
+    outerGlowWidth: 19.6,
+    outerArcWidth: 13,
+    outerCoreWidth: 4.2,
+    outerSpecularWidth: 1.9,
+    innerGlowWidth: 10.4,
+    innerArcWidth: 6.4,
+    innerCoreWidth: 2.1,
+  },
+} as const satisfies Record<'arcReactor' | 'mechanical', DualRingLayout>;
+
+/**
+ * Returns the pixel/viewBox clearance between the inner edge of the outer glow
+ * halo and the outer edge of the inner glow halo. Positive values mean zero overlap.
+ */
+export function computeRingGlowGap(layout: DualRingLayout): number {
+  const centerGap = layout.outerRadius - layout.innerRadius;
+  const combinedHalfGlow = layout.outerGlowWidth / 2 + layout.innerGlowWidth / 2;
+  return Number((centerGap - combinedHalfGlow).toFixed(3));
+}
+
