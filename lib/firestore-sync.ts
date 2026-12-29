@@ -50,6 +50,8 @@ import {
   sanitizeQuestionTemplate,
   sanitizeRetainedTaskTimers,
   sanitizeScheduleEvent,
+  sanitizeSleepEntry,
+  sanitizeSleepGoalMinutes,
   sanitizeStopwatchLogEntry,
   sanitizeStudyTasks,
   sanitizeStudyTemplate,
@@ -323,6 +325,8 @@ function serializeDailyStatePayload(uid: string, state: DailyState) {
     physicalActivity: clean.physicalActivity,
     reviewVideo: clean.reviewVideo,
     socialConnections: clean.socialConnections,
+    // Always write explicit sleep map so clearing today's sleep removes stale cloud values across devices.
+    sleep: clean.sleep ?? { bedtime: '', wakeTime: '', note: '' },
     dayNote: clean.dayNote,
   };
 }
@@ -356,6 +360,7 @@ function serializeRecordCreatePayload(uid: string, archivedRecord: DailyRecord) 
         note: archivedRecord.friendsCalledNote,
       },
     },
+    ...(archivedRecord.sleep ? { sleep: archivedRecord.sleep } : {}),
     dayNote: archivedRecord.dayNote,
   });
   const summary = computeDaySummary(cleanArchiveState);
@@ -389,6 +394,7 @@ function serializeRecordCreatePayload(uid: string, archivedRecord: DailyRecord) 
       cleanArchiveState.socialConnections.calledFriend.note,
       LIMITS.MAX_NOTE_LEN
     ),
+    ...(cleanArchiveState.sleep ? { sleep: cleanArchiveState.sleep } : {}),
     dayNote: sanitizeDayNote(cleanArchiveState.dayNote),
     archivedAt: serverTimestamp(),
   };
@@ -415,6 +421,7 @@ export interface CloudUserPreferences {
   studyViewPrefs?: StudyViewPreferences;
   coachChecklistState?: CoachDailyChecklistState;
   coachMemory?: CoachMemory;
+  sleepGoalMinutes?: number;
 }
 
 export async function upsertUserProfile(user: User): Promise<void> {
@@ -607,6 +614,11 @@ export function subscribeToUserPreferences(
           ? sanitizeCoachMemory(raw.coachMemory)
           : undefined;
 
+      const sleepGoalMinutes =
+        typeof raw.sleepGoalMinutes === 'number' && Number.isFinite(raw.sleepGoalMinutes)
+          ? sanitizeSleepGoalMinutes(raw.sleepGoalMinutes)
+          : undefined;
+
       onData(
         {
           selectedAvatarId: rawAvatar,
@@ -619,6 +631,7 @@ export function subscribeToUserPreferences(
           ...(studyViewPrefs ? { studyViewPrefs } : {}),
           ...(coachChecklistState ? { coachChecklistState } : {}),
           ...(coachMemory ? { coachMemory } : {}),
+          ...(sleepGoalMinutes !== undefined ? { sleepGoalMinutes } : {}),
         },
         true,
         snapshot.metadata.fromCache
@@ -716,6 +729,9 @@ export async function saveUserPreferences(
   if (prefs.coachMemory) {
     mutableFields.coachMemory = sanitizeCoachMemory(prefs.coachMemory);
   }
+  if (typeof prefs.sleepGoalMinutes === 'number' && Number.isFinite(prefs.sleepGoalMinutes)) {
+    mutableFields.sleepGoalMinutes = sanitizeSleepGoalMinutes(prefs.sleepGoalMinutes);
+  }
 
   try {
     await writeOwnedDocument(ref, uid, mutableFields, mutableFields, existsInCloud);
@@ -754,6 +770,7 @@ export function subscribeToDailyState(
         physicalActivity: raw.physicalActivity ?? { completed: false, note: '' },
         reviewVideo: raw.reviewVideo ?? { completed: false, note: '' },
         socialConnections: raw.socialConnections ?? createEmptySocialConnections(),
+        sleep: sanitizeSleepEntry(raw.sleep),
         dayNote: String(raw.dayNote ?? ''),
       });
       onData(parsed, true, snapshot.metadata.fromCache);
@@ -1045,6 +1062,10 @@ export function subscribeToRecords(
           videoNote: String(raw.videoNote ?? ''),
           friendsTalkedNote: String(raw.friendsTalkedNote ?? ''),
           friendsCalledNote: String(raw.friendsCalledNote ?? ''),
+          ...(() => {
+            const sleep = sanitizeSleepEntry(raw.sleep);
+            return sleep ? { sleep } : {};
+          })(),
           dayNote: String(raw.dayNote ?? ''),
           archivedAtMs,
         };

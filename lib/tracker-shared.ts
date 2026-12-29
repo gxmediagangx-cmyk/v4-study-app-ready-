@@ -179,6 +179,17 @@ export interface SharedElapsedSession {
   stoppedAt?: number;
 }
 
+export interface SleepEntry {
+  /** Previous night's bedtime in 24h 'HH:MM' format, or '' when unset. */
+  bedtime: string;
+  /** Today's wake-up time in 24h 'HH:MM' format, or '' when unset. */
+  wakeTime: string;
+  /** Optional short note about sleep quality or interruptions. */
+  note: string;
+  /** Optional client timestamp in epoch ms for multi-device conflict resolution. */
+  updatedAtMs?: number;
+}
+
 export interface DailyState {
   dayLabel: string;
   dateKey: string;
@@ -190,6 +201,7 @@ export interface DailyState {
   physicalActivity: HabitEntry;
   reviewVideo: HabitEntry;
   socialConnections: SocialConnectionsMap;
+  sleep?: SleepEntry;
   dayNote: string;
 }
 
@@ -214,6 +226,7 @@ export interface DailyRecord {
   videoNote: string;
   friendsTalkedNote: string;
   friendsCalledNote: string;
+  sleep?: SleepEntry;
   dayNote: string;
   archivedAtMs: number;
 }
@@ -264,6 +277,8 @@ export interface DaySummary {
   videoDone: boolean;
   friendsTalkedDone: boolean;
   friendsCalledDone: boolean;
+  wakeTargetDone: boolean;
+  sleepDurationMinutes: number | null;
   overallScore: number;
   summaryText: string;
 }
@@ -380,15 +395,16 @@ export const LIMITS = {
 } as const;
 
 // Overall score base weights (sum = 100):
-// Study (55%) + Prayers (22%) = 77% core focus
-// Connections/Friends (9%) + Physical Activity (7%) + Review Video (7%) = 23% recharge
+// Study (55%) + Prayers (20%) = 75% core focus
+// Early Wake-Up 5-7 AM (5%) + Friends (8%) + Physical Activity (6%) + Review Video (6%) = 25% sleep & recharge
 export const SCORE_WEIGHTS = {
   STUDY: 55,
-  PRAYERS: 22,
-  FRIENDS_TALK: 4.5,
-  FRIENDS_CALL: 4.5,
-  PHYSICAL: 7,
-  VIDEO: 7,
+  PRAYERS: 20,
+  SLEEP: 5,
+  FRIENDS_TALK: 4,
+  FRIENDS_CALL: 4,
+  PHYSICAL: 6,
+  VIDEO: 6,
 } as const;
 
 export function getLocalDateKey(date: Date = new Date()): string {

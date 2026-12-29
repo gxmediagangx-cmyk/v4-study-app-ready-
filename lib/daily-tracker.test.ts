@@ -126,7 +126,7 @@ test('createInitialDailyState starts clean with zero dummy items', () => {
   assert.equal(summary.overallScore, 0);
 });
 
-test('computeDaySummary uses 77% Study+Prayers (55% Study, 22% Prayers) and 23% Recharge (9% Friends, 7% Activity, 7% Video)', () => {
+test('computeDaySummary uses 75% Core (55% Study, 20% Prayers) and 25% Sleep & Recharge (5% Wake 5-7 AM, 8% Friends, 6% Activity, 6% Video)', () => {
   const state = createInitialDailyState(new Date('2026-11-24T12:00:00'));
   state.studyTasks = [
     { id: '1', title: 'Read Fiqh notes', completed: true },
@@ -140,6 +140,7 @@ test('computeDaySummary uses 77% Study+Prayers (55% Study, 22% Prayers) and 23% 
     maghrib: true,
     isha: true,
   };
+  state.sleep = { bedtime: '23:30', wakeTime: '06:30', note: 'Rested' };
   state.physicalActivity = { completed: true, note: 'Running' };
   state.reviewVideo = { completed: true, note: 'Done' };
   state.socialConnections = {
@@ -155,15 +156,18 @@ test('computeDaySummary uses 77% Study+Prayers (55% Study, 22% Prayers) and 23% 
   assert.equal(summary.prayersTotal, 5);
   assert.equal(summary.habitsCompleted, 4);
   assert.equal(summary.habitsTotal, 4);
-  // 22 (prayers) + (2/3)*55 (36.67) + 9 (friends) + 7 (physical) + 7 (video) = 81.67 -> 82
+  assert.equal(summary.wakeTargetDone, true);
+  assert.equal(summary.sleepDurationMinutes, 420);
+  // 20 (prayers) + (2/3)*55 (36.67) + 5 (wake) + 8 (friends) + 6 (physical) + 6 (video) = 81.67 -> 82
   assert.equal(summary.overallScore, 82);
-  assert.equal(summary.summaryText, '2/3 Study · 5/5 Prayers · 4/4 Recharge & Friends');
+  assert.equal(summary.summaryText, '2/3 Study · 5/5 Prayers · 4/4 Recharge & Friends · Wake 5–7 AM ✓');
 });
 
-test('computeDaySummary weights sum strictly to 100% on a perfect regular day', () => {
+test('computeDaySummary weights sum strictly to 100% and enforce exact 05:00-07:00 AM wake boundaries', () => {
   const state = createInitialDailyState(new Date('2026-11-24T12:00:00'));
   state.studyTasks = [{ id: '1', title: 'Main task', completed: true }];
   state.prayers = { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true };
+  state.sleep = { bedtime: '23:00', wakeTime: '05:00', note: '' };
   state.physicalActivity = { completed: true, note: '' };
   state.reviewVideo = { completed: true, note: '' };
   state.socialConnections = {
@@ -172,21 +176,37 @@ test('computeDaySummary weights sum strictly to 100% on a perfect regular day', 
   };
   assert.equal(computeDaySummary(state).overallScore, 100);
 
-  // Check Study alone = 55% and Prayers alone (with uncompleted study task) = 22%
+  // Study alone stays strictly 55%
   const studyOnly = createInitialDailyState(new Date('2026-11-24T12:00:00'));
   studyOnly.studyTasks = [{ id: '1', title: 'Main task', completed: true }];
   assert.equal(computeDaySummary(studyOnly).overallScore, 55);
 
+  // Prayers alone (with uncompleted study task) = 20% (4% per prayer)
   const prayersWithTask = createInitialDailyState(new Date('2026-11-24T12:00:00'));
   prayersWithTask.studyTasks = [{ id: '1', title: 'Pending task', completed: false }];
   prayersWithTask.prayers = { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true };
-  assert.equal(computeDaySummary(prayersWithTask).overallScore, 22);
+  assert.equal(computeDaySummary(prayersWithTask).overallScore, 20);
 
-  // Check Study + Prayers alone = 77% (55% + 22%)
+  // Study + Prayers alone = 75% (55% + 20%)
   const coreOnly = createInitialDailyState(new Date('2026-11-24T12:00:00'));
   coreOnly.studyTasks = [{ id: '1', title: 'Main task', completed: true }];
   coreOnly.prayers = { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true };
-  assert.equal(computeDaySummary(coreOnly).overallScore, 77);
+  assert.equal(computeDaySummary(coreOnly).overallScore, 75);
+
+  // Wake-up window boundaries (with an incomplete study task so denominator stays 100)
+  for (const [wakeTime, expectedScore, expectedDone] of [
+    ['04:59', 0, false],
+    ['05:00', 5, true],
+    ['07:00', 5, true],
+    ['07:01', 0, false],
+  ] as const) {
+    const s = createInitialDailyState(new Date('2026-11-24T12:00:00'));
+    s.studyTasks = [{ id: '1', title: 'Pending', completed: false }];
+    s.sleep = { bedtime: '23:00', wakeTime, note: '' };
+    const sum = computeDaySummary(s);
+    assert.equal(sum.wakeTargetDone, expectedDone);
+    assert.equal(sum.overallScore, expectedScore);
+  }
 });
 
 test('computeDaySummary handles zero study tasks cleanly without NaN', () => {
@@ -200,8 +220,8 @@ test('computeDaySummary handles zero study tasks cleanly without NaN', () => {
   const summary = computeDaySummary(state);
   assert.equal(summary.studyTotal, 0);
   assert.equal(summary.studyPct, 0);
-  // 22 / 45 * 100 = 48.89 -> 49
-  assert.equal(summary.overallScore, 49);
+  // 20 / 45 * 100 = 44.44 -> 44
+  assert.equal(summary.overallScore, 44);
 });
 
 test('archiveAndResetDay archives current scores including socialConnections and resets cleanly', () => {
@@ -628,7 +648,7 @@ test('partial subtasks contribute proportionally to Study Plan score, Overall Sc
   );
 
   const multiState = createInitialDailyState(new Date('2026-11-28T12:00:00'));
-  multiState.prayers = { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true }; // 22 pts
+  multiState.prayers = { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true }; // 20 pts
   multiState.studyTasks = [
     {
       id: 'm1',
@@ -654,15 +674,15 @@ test('partial subtasks contribute proportionally to Study Plan score, Overall Sc
   const multiSummary = computeDaySummary(multiState);
   assert.equal(multiSummary.studyCompleted, 1);
   assert.equal(multiSummary.studyPct, 60);
-  // 22 (prayers) + 0.6 * 55 (33 study) = 55
-  assert.equal(multiSummary.overallScore, 55);
+  // 20 (prayers) + 0.6 * 55 (33 study) = 53
+  assert.equal(multiSummary.overallScore, 53);
 
   const { archivedRecord } = archiveAndResetDay(multiState, {
     now: new Date('2026-11-28T23:00:00'),
   });
   assert.equal(archivedRecord.studyCompleted, 1);
   assert.equal(Number.isInteger(archivedRecord.studyCompleted), true);
-  assert.equal(archivedRecord.overallScore, 55);
+  assert.equal(archivedRecord.overallScore, 53);
   assert.equal(computeRecordStudyProgressPct(archivedRecord), 60);
 
   const trend = computeTrendAnalysis([archivedRecord]);
@@ -995,6 +1015,7 @@ test('bonus-only day preserves timeBoostRatio separately and breakdown stays wit
   assert.equal(bd.effectivePct, 28);
 
   bonusOnly.prayers = { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true };
+  bonusOnly.sleep = { bedtime: '23:00', wakeTime: '06:00', note: '' };
   bonusOnly.physicalActivity = { completed: true, note: '' };
   bonusOnly.reviewVideo = { completed: true, note: '' };
   bonusOnly.socialConnections = {
@@ -1027,21 +1048,25 @@ test('bonus-only day preserves timeBoostRatio separately and breakdown stays wit
   assert.ok(maxedBd.basePct + maxedBd.bonusLiftPct + maxedBd.timeBoostPct <= 151);
 });
 
-test('Connections & Recharge partial combinations map cleanly to 9% Friends + 7% Activity + 7% Video (23%) and sanitize counts', () => {
+test('Connections & Recharge partial combinations map cleanly to 8% Friends + 6% Activity + 6% Video (20%) + 5% Wake 5-7 AM and sanitize counts', () => {
   const s = createInitialDailyState(new Date('2026-11-29T12:00:00'));
-  // Talked 5+ (4.5%) + Video (7%) = 11.5 -> on zero-study day scaled by /45 * 100 = 25.56 -> 26%
+  // Talked 5+ (4%) + Video (6%) = 10 -> on zero-study day scaled by /45 * 100 = 22.22 -> 22%
   s.socialConnections.talkedFiveFriends = { completed: true, note: 'Texted 5 friends', count: 5 };
   s.reviewVideo = { completed: true, note: 'Recorded recap' };
-  assert.equal(computeDaySummary(s).overallScore, 26);
+  assert.equal(computeDaySummary(s).overallScore, 22);
 
-  // Add one regular incomplete study task so denominator stays 100%: 4.5 + 7 = 11.5 -> 12%
+  // Add one regular incomplete study task so denominator stays 100%: 4 + 6 = 10%
   s.studyTasks = [{ id: 'st1', title: 'Chem Ch1', completed: false }];
-  assert.equal(computeDaySummary(s).overallScore, 12);
+  assert.equal(computeDaySummary(s).overallScore, 10);
 
-  // Add call friend (+4.5 -> 16%) and physical (+7 -> 23%)
+  // Add call friend (+4 -> 14%) and physical (+6 -> 20%)
   s.socialConnections.calledFriend = { completed: true, note: 'Called Ali' };
   s.physicalActivity = { completed: true, note: 'Walked 30m' };
-  assert.equal(computeDaySummary(s).overallScore, 23);
+  assert.equal(computeDaySummary(s).overallScore, 20);
+
+  // Add wake in 5-7 AM window (+5 -> 25%)
+  s.sleep = { bedtime: '23:15', wakeTime: '06:15', note: '' };
+  assert.equal(computeDaySummary(s).overallScore, 25);
 
   // Legacy completed:true with missing count heals to count=5, and negative count clamps to 0
   const healed = sanitizeDailyState({

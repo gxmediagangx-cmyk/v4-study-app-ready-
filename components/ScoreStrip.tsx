@@ -22,17 +22,20 @@ export function ScoreStrip({ summary, prayerStreak }: ScoreStripProps) {
 
   const prayersSubtext =
     summary.prayersCompleted === 5
-      ? 'All five prayers complete (22% weight)'
-      : `${5 - summary.prayersCompleted} remaining · 22% weight`;
+      ? 'All five prayers complete (20% weight)'
+      : `${5 - summary.prayersCompleted} remaining · 20% weight`;
 
   const friendsDoneCount =
     (summary.friendsTalkedDone ? 1 : 0) + (summary.friendsCalledDone ? 1 : 0);
   const habitsParts: string[] = [];
+  if (summary.wakeTargetDone) habitsParts.push('Wake 5–7 AM ✓');
   if (friendsDoneCount > 0) habitsParts.push(`Friends ${friendsDoneCount}/2`);
   if (summary.physicalDone) habitsParts.push('Activity');
   if (summary.videoDone) habitsParts.push('Video');
   const habitsSubtext =
-    habitsParts.length > 0 ? habitsParts.join(' · ') : 'Friends · Activity · Video (23%)';
+    habitsParts.length > 0
+      ? habitsParts.join(' · ')
+      : 'Wake 5–7 AM · Friends · Activity · Video (25%)';
 
   const habitsRatio = Math.min(1, summary.habitsCompleted / summary.habitsTotal);
   const studyBarRatio = Math.min(
@@ -120,7 +123,7 @@ export function ScoreStrip({ summary, prayerStreak }: ScoreStripProps) {
         </div>
       </div>
 
-      {/* Card 2: Prayers Completed (22% weight) */}
+      {/* Card 2: Prayers Completed (20% weight) */}
       <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4 flex flex-col justify-between gap-3">
         <div className="flex items-center gap-3.5">
           <div className="w-11 h-11 rounded-full bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0">
@@ -147,7 +150,7 @@ export function ScoreStrip({ summary, prayerStreak }: ScoreStripProps) {
         </div>
       </div>
 
-      {/* Card 3: Connections & Recharge (23% weight) */}
+      {/* Card 3: Sleep, Connections & Recharge (25% weight) */}
       <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4 flex flex-col justify-between gap-3">
         <div className="flex items-center gap-3.5">
           <div className="w-11 h-11 rounded-full bg-blue-500/10 border border-blue-500/30 flex items-center justify-center shrink-0">
@@ -179,7 +182,7 @@ export function ScoreStrip({ summary, prayerStreak }: ScoreStripProps) {
         </div>
       </div>
 
-      {/* Card 4: Overall Score (77% Core + 23% Recharge + Bonus) */}
+      {/* Card 4: Overall Score (75% Core + 25% Sleep & Recharge + Bonus) */}
       <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4 flex flex-col justify-between gap-3">
         <div className="flex items-center gap-3.5">
           <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">
@@ -231,7 +234,7 @@ export function ScoreStrip({ summary, prayerStreak }: ScoreStripProps) {
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
               {summary.overallScore > 100
                 ? '100%+ Bonus & Pace Boost!'
-                : '77% Core · 23% Recharge'}
+                : '75% Core · 25% Sleep & Recharge'}
             </p>
           </div>
         </div>

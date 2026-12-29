@@ -7,11 +7,13 @@ import {
   sanitizeFriendCount,
   sanitizeDayNote,
   sanitizeNote,
+  sanitizeSleepEntry,
   sanitizeStudyTasks,
   sanitizeTimerEpochMs,
   type DailyRecord,
   type DailyState,
   type PrayerKey,
+  type SleepEntry,
   type StudySubtask,
   type StudyTask,
 } from './daily-tracker.ts';
@@ -48,6 +50,9 @@ export function hasMeaningfulDailyState(state: DailyState | null | undefined): b
     state.socialConnections?.calledFriend?.completed ||
     state.socialConnections?.calledFriend?.note?.trim()
   ) {
+    return true;
+  }
+  if (state.sleep?.bedtime?.trim() || state.sleep?.wakeTime?.trim() || state.sleep?.note?.trim()) {
     return true;
   }
   if (state.dayNote?.trim()) return true;
@@ -451,6 +456,29 @@ export function mergeDailyStatesForSignIn(params: {
             ),
           },
         },
+        ...(() => {
+          const cloudSleep = sanitizeSleepEntry(cleanCloud.sleep);
+          const localSleep = sanitizeSleepEntry(cleanLocal.sleep);
+          if (!cloudSleep && !localSleep) return {};
+          if (!cloudSleep) return { sleep: localSleep };
+          if (!localSleep) return { sleep: cloudSleep };
+          const cloudTs = cloudSleep.updatedAtMs ?? 0;
+          const localTs = localSleep.updatedAtMs ?? 0;
+          const preferLocal =
+            localTs !== cloudTs
+              ? localTs > cloudTs
+              : (localSleep.bedtime && localSleep.wakeTime && !(cloudSleep.bedtime && cloudSleep.wakeTime));
+          const primary = preferLocal ? localSleep : cloudSleep;
+          const secondary = preferLocal ? cloudSleep : localSleep;
+          const mergedSleep: SleepEntry = {
+            bedtime: primary.bedtime || secondary.bedtime,
+            wakeTime: primary.wakeTime || secondary.wakeTime,
+            note: mergeHabitNotes(primary.note, secondary.note, LIMITS.MAX_NOTE_LEN),
+            ...(Math.max(cloudTs, localTs) > 0 ? { updatedAtMs: Math.max(cloudTs, localTs) } : {}),
+          };
+          const cleanMerged = sanitizeSleepEntry(mergedSleep);
+          return cleanMerged ? { sleep: cleanMerged } : {};
+        })(),
         dayNote: mergedDayNote,
       },
       params.now

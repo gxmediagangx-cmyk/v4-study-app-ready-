@@ -5,10 +5,14 @@ import { ChevronDown, ChevronUp, Download, Search } from 'lucide-react';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import {
   computeRecordStudyProgressPct,
+  computeSleepMetrics,
   computeStudyBreakdown,
   computeSubtaskStats,
   computeTaskProgress,
   evaluateDurationPerformance,
+  formatSleepDuration,
+  formatTime12h,
+  hasSleepData,
   PRAYER_LIST,
   resolveTaskDuration,
   type DailyRecord,
@@ -65,6 +69,10 @@ export function HistoryTable({ records, onDeleteRecord }: HistoryTableProps) {
       'Friend Called',
       'Physical Activity',
       'Review Video',
+      'Bedtime',
+      'Wake-Up',
+      'Sleep Duration (min)',
+      'Wake Target (5-7 AM)',
       'Overall Score %',
       'Note',
     ];
@@ -72,6 +80,7 @@ export function HistoryTable({ records, onDeleteRecord }: HistoryTableProps) {
       const sub = computeSubtaskStats(r.studyTasks ?? []);
       const bd = computeStudyBreakdown(r.studyTasks ?? []);
       const studyPct = computeRecordStudyProgressPct(r);
+      const sleepMetrics = computeSleepMetrics(r.sleep, r.dateKey);
       return [
         r.dateKey,
         `"${r.dayLabel.replace(/"/g, '""')}"`,
@@ -89,6 +98,10 @@ export function HistoryTable({ records, onDeleteRecord }: HistoryTableProps) {
         r.friendsCalledDone ? 'Yes' : 'No',
         r.physicalDone ? 'Yes' : 'No',
         r.videoDone ? 'Yes' : 'No',
+        r.sleep?.bedtime ? `"${formatTime12h(r.sleep.bedtime)}"` : '',
+        r.sleep?.wakeTime ? `"${formatTime12h(r.sleep.wakeTime)}"` : '',
+        sleepMetrics.durationMinutes ?? '',
+        r.sleep?.wakeTime ? (sleepMetrics.wakeTarget.hit ? 'Yes' : 'No') : '',
         r.overallScore,
         `"${r.dayNote.replace(/"/g, '""')}"`,
       ];
@@ -456,6 +469,33 @@ export function HistoryTable({ records, onDeleteRecord }: HistoryTableProps) {
                                   Review video: {rec.videoNote}
                                 </p>
                               )}
+                              {hasSleepData(rec.sleep) && (() => {
+                                const sm = computeSleepMetrics(rec.sleep, rec.dateKey);
+                                const parts: string[] = [];
+                                if (rec.sleep?.bedtime) parts.push(`Slept ${formatTime12h(rec.sleep.bedtime)}`);
+                                if (rec.sleep?.wakeTime) parts.push(`Woke ${formatTime12h(rec.sleep.wakeTime)}`);
+                                if (sm.durationMinutes !== null) {
+                                  parts.push(formatSleepDuration(sm.durationMinutes));
+                                }
+                                if (rec.sleep?.wakeTime) {
+                                  parts.push(sm.wakeTarget.hit ? '5–7 AM target ✓' : 'Outside 5–7 AM');
+                                }
+                                return (
+                                  <div className="mt-1.5 space-y-0.5">
+                                    <p className="text-slate-700 dark:text-slate-300 tabular-nums">
+                                      <span className="font-medium text-indigo-600 dark:text-indigo-400">
+                                        Sleep:
+                                      </span>{' '}
+                                      {parts.join(' · ')}
+                                    </p>
+                                    {rec.sleep?.note && (
+                                      <p className="text-slate-500 dark:text-slate-400">
+                                        Sleep note: {rec.sleep.note}
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                               {rec.dayNote && (
                                 <div className="mt-2.5 rounded-lg bg-emerald-500/[0.05] border border-emerald-500/20 px-3 py-2">
                                   <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 mb-1">

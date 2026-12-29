@@ -3,6 +3,7 @@
 import {
   createEmptyNextStudyFocus,
   createInitialDailyState,
+  DEFAULT_SLEEP_GOAL_MINUTES,
   sanitizeBacklogJobsList,
   sanitizeDailyMissionHistory,
   sanitizeDailyState,
@@ -15,6 +16,7 @@ import {
   sanitizeQuestionTemplates,
   sanitizeRetainedTaskTimers,
   sanitizeScheduleEvents,
+  sanitizeSleepGoalMinutes,
   sanitizeStopwatchLogsList,
   sanitizeStudyTemplates,
   type BacklogJob,
@@ -63,6 +65,7 @@ const STORAGE_QUESTION_TEMPLATES_KEY = 'ruvo_question_templates_v1';
 const STORAGE_MISTAKE_COACH_KEY = 'ruvo_mistake_coach_summaries_v1';
 const STORAGE_COACH_CHECKLIST_KEY = 'ruvo_coach_checklist_state_v1';
 const STORAGE_STUDY_VIEW_PREFS_KEY = 'ruvo_study_view_prefs_v1';
+const STORAGE_SLEEP_GOAL_KEY = 'ruvo_sleep_goal_minutes_v1';
 
 export interface LocalCodexPairing {
   enabled: boolean;
@@ -1052,6 +1055,29 @@ export function formatStorageBytes(bytes: number): string {
   if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
   const mb = kb / 1024;
   return `${mb.toFixed(2)} MB`;
+}
+
+export function loadLocalSleepGoalMinutes(): number {
+  if (typeof window === 'undefined') return DEFAULT_SLEEP_GOAL_MINUTES;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_SLEEP_GOAL_KEY);
+    if (!raw) return DEFAULT_SLEEP_GOAL_MINUTES;
+    return sanitizeSleepGoalMinutes(Number(raw));
+  } catch {
+    return DEFAULT_SLEEP_GOAL_MINUTES;
+  }
+}
+
+export function saveLocalSleepGoalMinutes(minutes: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_SLEEP_GOAL_KEY,
+      String(sanitizeSleepGoalMinutes(minutes))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
 }
 
 

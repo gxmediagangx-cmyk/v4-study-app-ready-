@@ -28,6 +28,10 @@ import {
   type SubtaskStats,
   type TrendAnalysis,
 } from './tracker-shared.ts';
+import {
+  computeSleepMetrics,
+  sanitizeSleepEntry,
+} from './sleep-domain.ts';
 
 export function createEmptyPrayers(): PrayersMap {
   return {
@@ -1070,6 +1074,11 @@ export function sanitizeDailyState(
     }
   }
 
+  const cleanSleep = sanitizeSleepEntry(state.sleep);
+  if (cleanSleep) {
+    clean.sleep = cleanSleep;
+  }
+
   return clean;
 }
 
@@ -1149,9 +1158,14 @@ export function computeDaySummary(state: DailyState): DaySummary {
     (friendsCalledDone ? 1 : 0);
   const habitsTotal = 4;
 
+  const sleepMetrics = computeSleepMetrics(state.sleep, state.dateKey);
+  const wakeTargetDone = sleepMetrics.wakeTarget.hit;
+  const sleepDurationMinutes = sleepMetrics.durationMinutes;
+
   let overallScore: number;
   const nonStudyMax =
     SCORE_WEIGHTS.PRAYERS +
+    SCORE_WEIGHTS.SLEEP +
     SCORE_WEIGHTS.FRIENDS_TALK +
     SCORE_WEIGHTS.FRIENDS_CALL +
     SCORE_WEIGHTS.PHYSICAL +
@@ -1159,6 +1173,7 @@ export function computeDaySummary(state: DailyState): DaySummary {
 
   const nonStudyEarned =
     (prayersCompleted / prayersTotal) * SCORE_WEIGHTS.PRAYERS +
+    (wakeTargetDone ? SCORE_WEIGHTS.SLEEP : 0) +
     (friendsTalkedDone ? SCORE_WEIGHTS.FRIENDS_TALK : 0) +
     (friendsCalledDone ? SCORE_WEIGHTS.FRIENDS_CALL : 0) +
     (physicalDone ? SCORE_WEIGHTS.PHYSICAL : 0) +
@@ -1181,7 +1196,12 @@ export function computeDaySummary(state: DailyState): DaySummary {
   const studySegment = hasPartialOrBonus
     ? `${studyPct}% Study (${studyCompleted}/${studyTotal} full)`
     : `${studyCompleted}/${studyTotal} Study`;
-  const summaryText = `${studySegment} · ${prayersCompleted}/5 Prayers · ${habitsCompleted}/4 Recharge & Friends`;
+  const sleepSegment = wakeTargetDone
+    ? ' · Wake 5–7 AM ✓'
+    : sleepMetrics.durationLabel
+      ? ` · ${sleepMetrics.durationLabel} sleep`
+      : '';
+  const summaryText = `${studySegment} · ${prayersCompleted}/5 Prayers · ${habitsCompleted}/4 Recharge & Friends${sleepSegment}`;
 
   return {
     studyCompleted,
@@ -1200,6 +1220,8 @@ export function computeDaySummary(state: DailyState): DaySummary {
     videoDone,
     friendsTalkedDone,
     friendsCalledDone,
+    wakeTargetDone,
+    sleepDurationMinutes,
     overallScore,
     summaryText,
   };
@@ -1306,6 +1328,10 @@ export function archiveAndResetDay(
       cleanState.retainedTaskTimers,
       now.getTime()
     );
+  }
+
+  if (cleanState.sleep) {
+    archivedRecord.sleep = { ...cleanState.sleep };
   }
 
   const carriedTasks: StudyTask[] = options.carryOverUnfinishedStudy

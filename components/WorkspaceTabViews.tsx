@@ -3,14 +3,15 @@
 import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Cloud, HardDrive, LogOut, Sparkles, Trash2 } from 'lucide-react';
-import type {
-  DailyMissionHistoryEntry,
-  DailyRecord,
-  DailyState,
-  OtherStuffItem,
-  StopwatchLogEntry,
-  StudyTemplate,
-  TrendAnalysis,
+import {
+  DEFAULT_SLEEP_GOAL_MINUTES,
+  type DailyMissionHistoryEntry,
+  type DailyRecord,
+  type DailyState,
+  type OtherStuffItem,
+  type StopwatchLogEntry,
+  type StudyTemplate,
+  type TrendAnalysis,
 } from '@/lib/daily-tracker';
 import type { CodexStorageProbe } from '@/hooks/useCodexBridge';
 import {
@@ -25,9 +26,12 @@ import { FocusTimeInsightsCard } from './FocusTimeInsightsCard';
 import { MissionsInsightsCard } from './MissionsInsightsCard';
 import { ProgressChart } from './ProgressChart';
 import { PWAInstallButton } from './PWAControls';
+import { SleepInsightsCard } from './SleepInsightsCard';
 import { SocialConnectionsInsightsCard } from './SocialConnectionsInsightsCard';
 import { TemplatesManagerPanel } from './TemplateBoardModal';
 import { ThemeStudioPanel, ThemeToggle, TypographyControlsPanel } from './ThemeToggle';
+
+export type InsightsSectionId = 'overview' | 'friends' | 'missions' | 'sleep';
 
 interface WorkspaceProgressViewProps {
   trend: TrendAnalysis;
@@ -36,6 +40,10 @@ interface WorkspaceProgressViewProps {
   otherStuff?: OtherStuffItem[];
   missionHistory?: DailyMissionHistoryEntry[];
   stopwatchLogs?: StopwatchLogEntry[];
+  sleepGoalMinutes?: number;
+  onChangeSleepGoalMinutes?: (minutes: number) => void;
+  requestedSection?: InsightsSectionId;
+  requestedSectionNonce?: number;
 }
 
 export function WorkspaceProgressView({
@@ -45,15 +53,27 @@ export function WorkspaceProgressView({
   otherStuff = [],
   missionHistory = [],
   stopwatchLogs = [],
+  sleepGoalMinutes = DEFAULT_SLEEP_GOAL_MINUTES,
+  onChangeSleepGoalMinutes,
+  requestedSection,
+  requestedSectionNonce = 0,
 }: WorkspaceProgressViewProps) {
-  const [insightsSection, setInsightsSection] = useState<'overview' | 'friends' | 'missions'>('overview');
+  const [insightsSection, setInsightsSection] = useState<InsightsSectionId>(
+    requestedSection ?? 'overview'
+  );
+  const [appliedNonce, setAppliedNonce] = useState<number>(requestedSectionNonce);
+
+  if (requestedSection && requestedSectionNonce > 0 && requestedSectionNonce !== appliedNonce) {
+    setAppliedNonce(requestedSectionNonce);
+    setInsightsSection(requestedSection);
+  }
 
   return (
     <div className="space-y-5">
       <div
         role="tablist"
         aria-label="Insights sections"
-        className="inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B]"
+        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B]"
       >
         <button
           type="button"
@@ -67,6 +87,19 @@ export function WorkspaceProgressView({
           }`}
         >
           Overview &amp; Study
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={insightsSection === 'sleep'}
+          onClick={() => setInsightsSection('sleep')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            insightsSection === 'sleep'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#151B30]'
+          }`}
+        >
+          Sleep
         </button>
         <button
           type="button"
@@ -96,7 +129,14 @@ export function WorkspaceProgressView({
         </button>
       </div>
 
-      {insightsSection === 'missions' ? (
+      {insightsSection === 'sleep' ? (
+        <SleepInsightsCard
+          records={records}
+          dailyState={dailyState}
+          sleepGoalMinutes={sleepGoalMinutes}
+          onChangeSleepGoalMinutes={onChangeSleepGoalMinutes ?? (() => {})}
+        />
+      ) : insightsSection === 'missions' ? (
         <MissionsInsightsCard
           items={otherStuff}
           history={missionHistory}
@@ -166,15 +206,17 @@ export function WorkspaceProgressView({
               How your daily score is calculated
             </h3>
             <p className="mt-1.5 leading-relaxed">
-              <strong>77% Core Focus:</strong> <strong>55% Study Plan</strong> +{' '}
-              <strong>22% Five Prayers</strong>.{' '}
-              <strong>23% Connections &amp; Recharge:</strong> <strong>9% Friends</strong> (4.5%
-              messaging 5+ friends + 4.5% calling a friend), <strong>7% Physical Activity</strong>,
-              and <strong>7% Daily Review Video</strong>. Optional time targets give +10% on time
-              and up to +15% maximum when completed early (or -3% when finished late to encourage
-              working faster), while Bonus tasks and Bonus subtasks add extra lift on top of your
-              base plan without penalizing you if skipped. Daily Missions (Other Stuff) are tracked
-              separately and never affect this score.
+              <strong>75% Core Focus:</strong> <strong>55% Study Plan</strong> +{' '}
+              <strong>20% Five Prayers</strong> (4% per prayer).{' '}
+              <strong>25% Sleep, Connections &amp; Recharge:</strong>{' '}
+              <strong>5% Wake-Up Window</strong> (waking between 5:00 AM and 7:00 AM),{' '}
+              <strong>8% Friends</strong> (4% messaging 5+ friends + 4% calling a friend),{' '}
+              <strong>6% Physical Activity</strong>, and <strong>6% Daily Review Video</strong>.
+              Optional time targets give +10% on time and up to +15% maximum when completed early
+              (or -3% when finished late to encourage working faster), while Bonus tasks and Bonus
+              subtasks add extra lift on top of your base plan without penalizing you if skipped.
+              Daily Missions (Other Stuff) are tracked separately and never affect this score.
+              Archived historical records keep their original saved scores.
             </p>
           </div>
         </>

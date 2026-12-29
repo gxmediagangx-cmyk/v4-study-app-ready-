@@ -101,6 +101,8 @@ import {
   sanitizeOtherStuffItem,
   sanitizeQuestionTemplate,
   sanitizeScheduleEvent,
+  sanitizeSleepEntry,
+  sanitizeSleepGoalMinutes,
   sanitizeStopwatchLogEntry,
   sanitizeStudyTemplate,
   sanitizeText,
@@ -159,6 +161,7 @@ import {
   type QuestionMissionWaveDraft,
   type ResolvedScheduleOccurrence,
   type StarterQuestionTemplateSuggestion,
+  type SleepEntry,
   type StopwatchLogAction,
   buildRuvoCodexSnapshot,
   type StopwatchLogEntry,
@@ -197,6 +200,7 @@ import {
   saveLocalQuestionTemplates,
   saveLocalRecords,
   saveLocalSchedule,
+  saveLocalSleepGoalMinutes,
   saveLocalState,
   saveLocalStopwatchLogs,
   saveLocalStudyViewPreferences,
@@ -261,10 +265,12 @@ import { OfflineIndicator } from './PWAControls';
 import { CoachBackgroundJobBar } from './CoachBackgroundJobBar';
 import { ScoreStrip } from './ScoreStrip';
 import { SidebarNav, type ActiveTab } from './SidebarNav';
+import { SleepTrackerCard } from './SleepTrackerCard';
 import { StreakCalendarCard } from './StreakCalendarCard';
 import { StudyChecklist } from './StudyChecklist';
 import { TopHeader } from './TopHeader';
 import { WeeklyCalendar } from './WeeklyCalendar';
+import type { InsightsSectionId } from './WorkspaceTabViews';
 
 function TabLoadingFallback({ label }: { label: string }) {
   return (
@@ -337,6 +343,9 @@ function getTimeGreeting(): string {
 
 function MizanWorkspace() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [requestedInsightsSection, setRequestedInsightsSection] =
+    useState<InsightsSectionId>('overview');
+  const [requestedInsightsSectionNonce, setRequestedInsightsSectionNonce] = useState(0);
   const [showSyncDetails, setShowSyncDetails] = useState(false);
   const [selectedStopwatchTaskId, setSelectedStopwatchTaskId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -447,6 +456,8 @@ function MizanWorkspace() {
     setCoachChecklistState,
     coachMemory,
     setCoachMemory,
+    sleepGoalMinutes,
+    setSleepGoalMinutes,
     hydrated,
     syncError,
     setSyncError,
@@ -4345,6 +4356,33 @@ function MizanWorkspace() {
     );
   };
 
+  const handleChangeSleep = (next: SleepEntry | undefined) => {
+    const cleanSleep = sanitizeSleepEntry(next);
+    const nextState: DailyState = { ...dailyState };
+    if (cleanSleep) {
+      nextState.sleep = cleanSleep;
+    } else {
+      delete nextState.sleep;
+    }
+    persistState(nextState, true);
+  };
+
+  const handleChangeSleepGoalMinutes = useCallback(
+    (minutes: number) => {
+      const safeGoal = sanitizeSleepGoalMinutes(minutes);
+      setSleepGoalMinutes(safeGoal);
+      saveLocalSleepGoalMinutes(safeGoal);
+      syncUserPreferences({ sleepGoalMinutes: safeGoal });
+    },
+    [setSleepGoalMinutes, syncUserPreferences]
+  );
+
+  const handleOpenSleepInsights = useCallback(() => {
+    setRequestedInsightsSection('sleep');
+    setRequestedInsightsSectionNonce((n) => n + 1);
+    setActiveTab('progress');
+  }, []);
+
   const handleToggleFriendsTalked = () => {
     const current = dailyState.socialConnections.talkedFiveFriends;
     const nextDone = !current.completed;
@@ -4997,6 +5035,7 @@ function MizanWorkspace() {
         studyViewPrefs,
         nextFocus,
         selectedAvatarId,
+        sleepGoalMinutes,
       }),
     [
       dailyState,
@@ -5018,6 +5057,7 @@ function MizanWorkspace() {
       studyViewPrefs,
       nextFocus,
       selectedAvatarId,
+      sleepGoalMinutes,
     ]
   );
 
@@ -5532,6 +5572,15 @@ function MizanWorkspace() {
                         onViewSchedule={() => setActiveTab('prayers')}
                       />
 
+                      <SleepTrackerCard
+                        sleep={dailyState.sleep}
+                        dateKey={dailyState.dateKey}
+                        sleepGoalMinutes={sleepGoalMinutes}
+                        compact
+                        onChangeSleep={handleChangeSleep}
+                        onOpenSleepInsights={handleOpenSleepInsights}
+                      />
+
                       <DashboardQuestionsCard
                         missions={questionMissions}
                         templates={questionTemplates}
@@ -5896,7 +5945,14 @@ function MizanWorkspace() {
                       onTogglePrayer={handleTogglePrayer}
                     />
                   </div>
-                  <div className="lg:col-span-7">
+                  <div className="lg:col-span-7 space-y-5">
+                    <SleepTrackerCard
+                      sleep={dailyState.sleep}
+                      dateKey={dailyState.dateKey}
+                      sleepGoalMinutes={sleepGoalMinutes}
+                      onChangeSleep={handleChangeSleep}
+                      onOpenSleepInsights={handleOpenSleepInsights}
+                    />
                     <HabitsChecklist
                       physicalActivity={dailyState.physicalActivity}
                       reviewVideo={dailyState.reviewVideo}
@@ -5925,6 +5981,10 @@ function MizanWorkspace() {
                   otherStuff={otherStuff}
                   missionHistory={missionHistory}
                   stopwatchLogs={stopwatchLogs}
+                  sleepGoalMinutes={sleepGoalMinutes}
+                  onChangeSleepGoalMinutes={handleChangeSleepGoalMinutes}
+                  requestedSection={requestedInsightsSection}
+                  requestedSectionNonce={requestedInsightsSectionNonce}
                 />
               )}
 

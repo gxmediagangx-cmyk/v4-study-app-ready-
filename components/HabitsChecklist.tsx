@@ -65,7 +65,7 @@ export function HabitsChecklist({
             Connections &amp; Recharge
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Stay grounded with friends, physical movement, and your daily review video (23% of daily score).
+            Stay grounded with friends, physical movement, and your daily review video (20% of daily score).
           </p>
         </div>
         <span

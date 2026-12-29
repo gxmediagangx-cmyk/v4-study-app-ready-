@@ -8,6 +8,7 @@ export * from './stopwatch-logs-domain.ts';
 export * from './backlog-domain.ts';
 export * from './question-missions.ts';
 export * from './mistake-coach.ts';
+export * from './sleep-domain.ts';
 
 import { computeAchievements } from './achievements-domain.ts';
 import {
@@ -48,6 +49,7 @@ import {
   sanitizeScheduleEvents,
   type NextStudyFocusState,
 } from './schedule-domain.ts';
+import { sanitizeSleepGoalMinutes } from './sleep-domain.ts';
 import {
   sanitizeStopwatchLogsList,
 } from './stopwatch-logs-domain.ts';
@@ -69,6 +71,7 @@ import type {
   DaySummary,
   HabitEntry,
   PrayersMap,
+  SleepEntry,
   SocialConnectionsMap,
   StopwatchLogEntry,
   StudyBreakdown,
@@ -141,6 +144,7 @@ export interface RuvoCodexSnapshot {
     physicalActivity: HabitEntry;
     reviewVideo: HabitEntry;
     socialConnections: SocialConnectionsMap;
+    sleep?: SleepEntry;
     dayNote: string;
   };
   study: {
@@ -194,6 +198,7 @@ export interface RuvoCodexSnapshot {
     selectedAvatarId: string | null;
     backlogPrefs: CodexBacklogPreferences;
     backlogSubjects: CodexBacklogSubjectPreferences;
+    sleepGoalMinutes?: number;
   };
   history: {
     totalDays: number;
@@ -286,6 +291,7 @@ export function buildRuvoCodexSnapshot(params: {
   studyViewPrefs?: Partial<StudyViewPreferences> | null;
   nextFocus?: Partial<NextStudyFocusState> | null;
   selectedAvatarId?: string | null;
+  sleepGoalMinutes?: number;
   exportedAtIso?: string;
 }): RuvoCodexSnapshot {
   const cleanState = sanitizeDailyState(params.dailyState);
@@ -351,6 +357,7 @@ export function buildRuvoCodexSnapshot(params: {
       physicalActivity: cleanState.physicalActivity,
       reviewVideo: cleanState.reviewVideo,
       socialConnections: cleanState.socialConnections,
+      ...(cleanState.sleep ? { sleep: cleanState.sleep } : {}),
       dayNote: cleanState.dayNote,
     },
     study: {
@@ -404,6 +411,10 @@ export function buildRuvoCodexSnapshot(params: {
       selectedAvatarId: cleanAvatarId,
       backlogPrefs: cleanBacklogPrefs,
       backlogSubjects: cleanBacklogSubjects,
+      ...(typeof params.sleepGoalMinutes === 'number' &&
+      Number.isFinite(params.sleepGoalMinutes)
+        ? { sleepGoalMinutes: sanitizeSleepGoalMinutes(params.sleepGoalMinutes) }
+        : {}),
     },
     history: {
       totalDays: params.records.length,

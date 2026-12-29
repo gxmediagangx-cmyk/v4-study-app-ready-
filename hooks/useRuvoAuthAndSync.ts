@@ -72,10 +72,12 @@ import {
   createEmptyNextStudyFocus,
   createHydrationSafeState,
   createInitialDailyState,
+  DEFAULT_SLEEP_GOAL_MINUTES,
   hasStopwatchLogFocusData,
   LIMITS,
   MISTAKE_COACH_LIMITS,
   QUESTION_MISSION_LIMITS,
+  sanitizeSleepGoalMinutes,
   stripStopwatchLogFocus,
   type BacklogJob,
   type DailyMissionHistoryEntry,
@@ -121,6 +123,7 @@ import {
   loadLocalQuestionTemplates,
   loadLocalRecords,
   loadLocalSchedule,
+  loadLocalSleepGoalMinutes,
   loadLocalState,
   loadLocalStopwatchLogs,
   loadLocalStudyViewPreferences,
@@ -134,6 +137,7 @@ import {
   saveLocalMissionHistory,
   saveLocalMissionTemplates,
   saveLocalNextFocus,
+  saveLocalSleepGoalMinutes,
   saveLocalState,
   saveLocalStudyViewPreferences,
   saveSelectedAvatarId,
@@ -276,6 +280,7 @@ export function useRuvoAuthAndSync() {
     checkedIds: [],
   }));
   const [coachMemory, setCoachMemory] = useState<CoachMemory>(() => createEmptyCoachMemory());
+  const [sleepGoalMinutes, setSleepGoalMinutes] = useState<number>(DEFAULT_SLEEP_GOAL_MINUTES);
   const [hydrated, setHydrated] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNonce, setSyncNonce] = useState(0);
@@ -302,6 +307,7 @@ export function useRuvoAuthAndSync() {
     checkedIds: [],
   });
   const coachMemoryRef = useRef<CoachMemory>(createEmptyCoachMemory());
+  const sleepGoalMinutesRef = useRef<number>(DEFAULT_SLEEP_GOAL_MINUTES);
   const themeSurfaceRef = useRef<SurfaceThemeId | null>(null);
   const localRevisionRef = useRef(0);
   const syncedRevisionRef = useRef(0);
@@ -381,6 +387,10 @@ export function useRuvoAuthAndSync() {
     coachMemoryRef.current = coachMemory;
   }, [coachMemory]);
 
+  useEffect(() => {
+    sleepGoalMinutesRef.current = sleepGoalMinutes;
+  }, [sleepGoalMinutes]);
+
   const syncUserPreferences = useCallback(
     (patch: {
       selectedAvatarId?: string | null;
@@ -393,6 +403,7 @@ export function useRuvoAuthAndSync() {
       studyViewPrefs?: StudyViewPreferences;
       coachChecklistState?: CoachDailyChecklistState;
       coachMemory?: CoachMemory;
+      sleepGoalMinutes?: number;
     }) => {
       if (!user || !user.emailVerified || prefsBlockedRef.current) {
         return;
@@ -405,6 +416,9 @@ export function useRuvoAuthAndSync() {
       }
       if (patch.coachMemory !== undefined) {
         coachMemoryRef.current = sanitizeCoachMemory(patch.coachMemory);
+      }
+      if (patch.sleepGoalMinutes !== undefined) {
+        sleepGoalMinutesRef.current = sanitizeSleepGoalMinutes(patch.sleepGoalMinutes);
       }
       const prefsRev = ++prefsRevisionRef.current;
       saveUserPreferences(
@@ -446,6 +460,10 @@ export function useRuvoAuthAndSync() {
             patch.coachMemory !== undefined
               ? sanitizeCoachMemory(patch.coachMemory)
               : coachMemoryRef.current,
+          sleepGoalMinutes:
+            patch.sleepGoalMinutes !== undefined
+              ? sanitizeSleepGoalMinutes(patch.sleepGoalMinutes)
+              : sleepGoalMinutesRef.current,
         },
         prefsExistsRef.current
       )
@@ -537,6 +555,9 @@ export function useRuvoAuthAndSync() {
       const loadedCoachMemory = loadLocalCoachMemory();
       setCoachMemory(loadedCoachMemory);
       coachMemoryRef.current = loadedCoachMemory;
+      const loadedSleepGoal = loadLocalSleepGoalMinutes();
+      setSleepGoalMinutes(loadedSleepGoal);
+      sleepGoalMinutesRef.current = loadedSleepGoal;
       setHydrated(true);
     });
     return () => {
@@ -1197,6 +1218,7 @@ export function useRuvoAuthAndSync() {
                 studyViewPrefs: studyViewPrefsRef.current,
                 coachChecklistState: coachChecklistStateRef.current,
                 coachMemory: coachMemoryRef.current,
+                sleepGoalMinutes: sleepGoalMinutesRef.current,
               },
               false
             )
@@ -1257,6 +1279,12 @@ export function useRuvoAuthAndSync() {
             studyViewPrefsRef.current = cloudPrefs.studyViewPrefs;
             saveLocalStudyViewPreferences(cloudPrefs.studyViewPrefs);
           }
+          if (typeof cloudPrefs.sleepGoalMinutes === 'number') {
+            const safeGoal = sanitizeSleepGoalMinutes(cloudPrefs.sleepGoalMinutes);
+            setSleepGoalMinutes(safeGoal);
+            sleepGoalMinutesRef.current = safeGoal;
+            saveLocalSleepGoalMinutes(safeGoal);
+          }
           if (cloudPrefs.coachChecklistState) {
             const activeDateKey = latestDailyStateRef.current.dateKey;
             const normalizedCoachState = sanitizeCoachDailyChecklistState(
@@ -1289,6 +1317,7 @@ export function useRuvoAuthAndSync() {
                   studyViewPrefs: studyViewPrefsRef.current,
                   coachChecklistState: coachChecklistStateRef.current,
                   coachMemory: mergedMemory,
+                  sleepGoalMinutes: sleepGoalMinutesRef.current,
                 },
                 true
               ).catch((err) => {
@@ -1315,6 +1344,7 @@ export function useRuvoAuthAndSync() {
                 studyViewPrefs: studyViewPrefsRef.current,
                 coachChecklistState: coachChecklistStateRef.current,
                 coachMemory: coachMemoryRef.current,
+                sleepGoalMinutes: sleepGoalMinutesRef.current,
               },
               true
             ).catch((err) => {
@@ -1638,6 +1668,8 @@ export function useRuvoAuthAndSync() {
     setCoachChecklistState,
     coachMemory,
     setCoachMemory,
+    sleepGoalMinutes,
+    setSleepGoalMinutes,
     themeSurfaceRef,
     hydrated,
     syncError,

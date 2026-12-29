@@ -90,6 +90,10 @@
           "type": "object",
           "description": "Optional persistent Mistake Coach memory context (exams, tough subjects, rules, promises, notes)."
         },
+        "sleepGoalMinutes": {
+          "type": "number",
+          "description": "Optional daily sleep goal in minutes (default 420 = 7h, clamped 240..720 in app; rules allow 60..1440)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -159,6 +163,10 @@
         "socialConnections": {
           "type": "object",
           "description": "Healthy social connections status map (talkedFiveFriends with optional non-negative count, and calledFriend); extra optional keys allowed."
+        },
+        "sleep": {
+          "type": "object",
+          "description": "Optional sleep tracker entry (bedtime HH:MM from previous night or after midnight, wakeTime HH:MM, note <= 2000 UTF-8 bytes in rules, optional updatedAtMs)."
         },
         "dayNote": {
           "type": "string",
@@ -286,6 +294,10 @@
           "type": "string",
           "description": "Optional note about calling a friend (<= 2000 UTF-8 bytes in rules).",
           "maxLength": 2000
+        },
+        "sleep": {
+          "type": "object",
+          "description": "Optional archived sleep tracker snapshot (bedtime HH:MM, wakeTime HH:MM, note <= 2000 UTF-8 bytes in rules, optional updatedAtMs)."
         },
         "dayNote": {
           "type": "string",

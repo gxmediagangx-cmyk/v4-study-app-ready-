@@ -555,6 +555,32 @@ describe('cloud-merge helpers', () => {
     assert.equal('splitName' in ownerOnly, false);
     assert.equal('splitLabels' in ownerOnly, false);
   });
+
+  it('treats sleep entry as meaningful and merges same-day sleep preferring newer updatedAtMs', () => {
+    const now = new Date(2026, 11, 29, 7, 15, 0);
+    const empty = createInitialDailyState(now);
+    const sleepOnly = {
+      ...empty,
+      sleep: { bedtime: '23:30', wakeTime: '06:30', note: 'Slept well', updatedAtMs: 5000 },
+    };
+    assert.equal(hasMeaningfulDailyState(sleepOnly), true);
+
+    const cloud = {
+      ...empty,
+      sleep: { bedtime: '23:45', wakeTime: '06:45', note: 'Alarm on', updatedAtMs: 3000 },
+    };
+    const res = mergeDailyStatesForSignIn({
+      cloudState: cloud,
+      cloudExists: true,
+      localState: sleepOnly,
+      now,
+    });
+    assert.equal(res.needsCloudSave, true);
+    assert.equal(res.mergedState.sleep?.bedtime, '23:30');
+    assert.equal(res.mergedState.sleep?.wakeTime, '06:30');
+    assert.ok(res.mergedState.sleep?.note.includes('Alarm on'));
+    assert.ok(res.mergedState.sleep?.note.includes('Slept well'));
+  });
 });
 
 

@@ -82,6 +82,14 @@ service cloud.firestore {
         && isValidHabitMap(s.calledFriend);
     }
 
+    function isValidSleepMap(s) {
+      return s is map
+        && (!('bedtime' in s) || (s.bedtime is string && (s.bedtime == '' || s.bedtime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))))
+        && (!('wakeTime' in s) || (s.wakeTime is string && (s.wakeTime == '' || s.wakeTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))))
+        && (!('note' in s) || (s.note is string && s.note.size() <= 2000))
+        && (!('updatedAtMs' in s) || (s.updatedAtMs is number && s.updatedAtMs >= 0));
+    }
+
     function isValidStudyTasksList(tasks) {
       return tasks is list
         && tasks.size() <= 250
@@ -139,6 +147,7 @@ service cloud.firestore {
         && (!('backlogSubjects' in data) || isValidBacklogSubjectsMap(data.backlogSubjects))
         && (!('missionTemplates' in data) || (data.missionTemplates is list && data.missionTemplates.size() <= 100))
         && (!('missionHistory' in data) || (data.missionHistory is list && data.missionHistory.size() <= 1000))
+        && (!('sleepGoalMinutes' in data) || (data.sleepGoalMinutes is number && data.sleepGoalMinutes >= 60 && data.sleepGoalMinutes <= 1440))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -160,6 +169,7 @@ service cloud.firestore {
         && isValidHabitMap(data.physicalActivity)
         && isValidHabitMap(data.reviewVideo)
         && isValidSocialConnectionsMap(data.socialConnections)
+        && (!('sleep' in data) || isValidSleepMap(data.sleep))
         && data.dayNote is string && data.dayNote.size() <= 100000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -194,6 +204,7 @@ service cloud.firestore {
         && data.videoNote is string && data.videoNote.size() <= 2000
         && data.friendsTalkedNote is string && data.friendsTalkedNote.size() <= 2000
         && data.friendsCalledNote is string && data.friendsCalledNote.size() <= 2000
+        && (!('sleep' in data) || isValidSleepMap(data.sleep))
         && data.dayNote is string && data.dayNote.size() <= 100000
         && data.archivedAt is timestamp;
     }
