@@ -119,6 +119,7 @@ import {
   loadLocalMistakes,
   loadLocalNextFocus,
   loadLocalOtherStuff,
+  loadLocalOtherStuffOrder,
   loadLocalQuestionMissions,
   loadLocalQuestionTemplates,
   loadLocalRecords,
@@ -137,6 +138,7 @@ import {
   saveLocalMissionHistory,
   saveLocalMissionTemplates,
   saveLocalNextFocus,
+  saveLocalOtherStuffOrder,
   saveLocalSleepGoalMinutes,
   saveLocalState,
   saveLocalStudyViewPreferences,
@@ -270,6 +272,7 @@ export function useRuvoAuthAndSync() {
   }));
   const [missionTemplates, setMissionTemplates] = useState<MissionRoutineTemplate[]>([]);
   const [missionHistory, setMissionHistory] = useState<DailyMissionHistoryEntry[]>([]);
+  const [otherStuffOrder, setOtherStuffOrder] = useState<string[]>([]);
   const [studyViewPrefs, setStudyViewPrefs] = useState<StudyViewPreferences>(() => ({
     ...DEFAULT_STUDY_VIEW_PREFERENCES,
     subjectOrder: [],
@@ -297,6 +300,7 @@ export function useRuvoAuthAndSync() {
   });
   const missionTemplatesRef = useRef<MissionRoutineTemplate[]>([]);
   const missionHistoryRef = useRef<DailyMissionHistoryEntry[]>([]);
+  const otherStuffOrderRef = useRef<string[]>([]);
   const studyViewPrefsRef = useRef<StudyViewPreferences>({
     ...DEFAULT_STUDY_VIEW_PREFERENCES,
     subjectOrder: [],
@@ -376,6 +380,10 @@ export function useRuvoAuthAndSync() {
   }, [missionHistory]);
 
   useEffect(() => {
+    otherStuffOrderRef.current = otherStuffOrder;
+  }, [otherStuffOrder]);
+
+  useEffect(() => {
     studyViewPrefsRef.current = studyViewPrefs;
   }, [studyViewPrefs]);
 
@@ -400,6 +408,7 @@ export function useRuvoAuthAndSync() {
       backlogSubjects?: BacklogSubjectPreferences;
       missionTemplates?: MissionRoutineTemplate[];
       missionHistory?: DailyMissionHistoryEntry[];
+      otherStuffOrder?: string[];
       studyViewPrefs?: StudyViewPreferences;
       coachChecklistState?: CoachDailyChecklistState;
       coachMemory?: CoachMemory;
@@ -407,6 +416,9 @@ export function useRuvoAuthAndSync() {
     }) => {
       if (!user || !user.emailVerified || prefsBlockedRef.current) {
         return;
+      }
+      if (patch.otherStuffOrder !== undefined) {
+        otherStuffOrderRef.current = patch.otherStuffOrder;
       }
       if (patch.studyViewPrefs !== undefined) {
         studyViewPrefsRef.current = patch.studyViewPrefs;
@@ -448,6 +460,10 @@ export function useRuvoAuthAndSync() {
             patch.missionHistory !== undefined
               ? patch.missionHistory
               : missionHistoryRef.current,
+          otherStuffOrder:
+            patch.otherStuffOrder !== undefined
+              ? patch.otherStuffOrder
+              : otherStuffOrderRef.current,
           studyViewPrefs:
             patch.studyViewPrefs !== undefined
               ? patch.studyViewPrefs
@@ -548,6 +564,9 @@ export function useRuvoAuthAndSync() {
       setBacklogSubjects(loadLocalBacklogSubjectPreferences());
       setMissionTemplates(loadLocalMissionTemplates());
       setMissionHistory(loadLocalMissionHistory());
+      const loadedOtherOrder = loadLocalOtherStuffOrder();
+      setOtherStuffOrder(loadedOtherOrder);
+      otherStuffOrderRef.current = loadedOtherOrder;
       setStudyViewPrefs(loadLocalStudyViewPreferences());
       const loadedCoachState = loadLocalCoachChecklistState(loadedState.dateKey);
       setCoachChecklistState(loadedCoachState);
@@ -1215,6 +1234,7 @@ export function useRuvoAuthAndSync() {
                 backlogSubjects: backlogSubjectsRef.current,
                 missionTemplates: missionTemplatesRef.current,
                 missionHistory: missionHistoryRef.current,
+                otherStuffOrder: otherStuffOrderRef.current,
                 studyViewPrefs: studyViewPrefsRef.current,
                 coachChecklistState: coachChecklistStateRef.current,
                 coachMemory: coachMemoryRef.current,
@@ -1274,6 +1294,38 @@ export function useRuvoAuthAndSync() {
             missionHistoryRef.current = cloudPrefs.missionHistory;
             saveLocalMissionHistory(cloudPrefs.missionHistory);
           }
+          if (cloudPrefs.otherStuffOrder && cloudPrefs.otherStuffOrder.length > 0) {
+            setOtherStuffOrder(cloudPrefs.otherStuffOrder);
+            otherStuffOrderRef.current = cloudPrefs.otherStuffOrder;
+            saveLocalOtherStuffOrder(cloudPrefs.otherStuffOrder);
+          } else if (!fromCache && !cloudPrefs.otherStuffOrder && otherStuffOrderRef.current.length > 0) {
+            // One-time migration of legacy local-only item order into cloud preferences.
+            saveUserPreferences(
+              user.uid,
+              {
+                selectedAvatarId: selectedAvatarIdRef.current,
+                themeSurface: themeSurfaceRef.current ?? readStoredThemePreferences().surface,
+                nextFocus: nextFocusRef.current,
+                backlogPrefs: backlogPrefsRef.current,
+                backlogSubjects: backlogSubjectsRef.current,
+                missionTemplates: missionTemplatesRef.current,
+                missionHistory: missionHistoryRef.current,
+                otherStuffOrder: otherStuffOrderRef.current,
+                studyViewPrefs: studyViewPrefsRef.current,
+                coachChecklistState: coachChecklistStateRef.current,
+                coachMemory: coachMemoryRef.current,
+                sleepGoalMinutes: sleepGoalMinutesRef.current,
+              },
+              true
+            ).catch((err) => {
+              if (!cancelled) {
+                if (isPermissionDeniedSyncError(err)) {
+                  prefsBlockedRef.current = true;
+                }
+                reportTargetSyncError('private/preferences', err);
+              }
+            });
+          }
           if (cloudPrefs.studyViewPrefs) {
             setStudyViewPrefs(cloudPrefs.studyViewPrefs);
             studyViewPrefsRef.current = cloudPrefs.studyViewPrefs;
@@ -1314,6 +1366,7 @@ export function useRuvoAuthAndSync() {
                   backlogSubjects: backlogSubjectsRef.current,
                   missionTemplates: missionTemplatesRef.current,
                   missionHistory: missionHistoryRef.current,
+                  otherStuffOrder: otherStuffOrderRef.current,
                   studyViewPrefs: studyViewPrefsRef.current,
                   coachChecklistState: coachChecklistStateRef.current,
                   coachMemory: mergedMemory,
@@ -1341,6 +1394,7 @@ export function useRuvoAuthAndSync() {
                 backlogSubjects: backlogSubjectsRef.current,
                 missionTemplates: missionTemplatesRef.current,
                 missionHistory: missionHistoryRef.current,
+                otherStuffOrder: otherStuffOrderRef.current,
                 studyViewPrefs: studyViewPrefsRef.current,
                 coachChecklistState: coachChecklistStateRef.current,
                 coachMemory: coachMemoryRef.current,
@@ -1662,6 +1716,8 @@ export function useRuvoAuthAndSync() {
     setMissionTemplates,
     missionHistory,
     setMissionHistory,
+    otherStuffOrder,
+    setOtherStuffOrder,
     studyViewPrefs,
     setStudyViewPrefs,
     coachChecklistState,

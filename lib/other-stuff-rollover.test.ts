@@ -2,11 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearCompletedOneOffTodos,
+  computeDailyMissionsStats,
+  computeRoutineAndTodoOverview,
   isOtherStuffDailyRoutine,
   isSectionDefaultDailyRoutine,
+  mergeOtherStuffOrder,
   resetDailyRoutinesForDate,
   rolloverOtherStuffForNewDay,
   sanitizeOtherStuffItem,
+  sanitizeOtherStuffOrder,
+  selectNewTemplateSteps,
+  sortOtherStuffByOrder,
+  swapOtherStuffOrderIds,
   type MissionRoutineTemplate,
   type OtherStuffItem,
 } from './other-stuff-domain.ts';
@@ -265,4 +272,168 @@ test('clearCompletedOneOffTodos removes only completed one-off tasks', () => {
   assert.equal(nextItems.length, 2);
   assert.ok(nextItems.some((i) => i.id === 'r1'));
   assert.ok(nextItems.some((i) => i.id === 't_open'));
+});
+
+test('resetDailyRoutinesForDate with sectionName spares one-off to-dos in the same section', () => {
+  const items: OtherStuffItem[] = [
+    sanitizeOtherStuffItem({
+      id: 'm_routine',
+      title: 'Wash face',
+      subject: 'Morning Routine',
+      completed: true,
+      isRoutine: true,
+      dateKey: '2026-12-23',
+      createdAtMs: 1000,
+      updatedAtMs: 2000,
+    })!,
+    sanitizeOtherStuffItem({
+      id: 'm_todo',
+      title: 'Buy toothpaste once',
+      subject: 'Morning Routine',
+      completed: true,
+      isRoutine: false,
+      dateKey: '2026-12-23',
+      createdAtMs: 1100,
+      updatedAtMs: 2100,
+    })!,
+  ];
+
+  const { nextItems, updatedItems } = resetDailyRoutinesForDate(items, '2026-12-24', {
+    sectionName: 'Morning Routine',
+    nowMs: 9000,
+  });
+
+  assert.equal(updatedItems.length, 1);
+  assert.equal(updatedItems[0].id, 'm_routine');
+  assert.equal(nextItems.find((i) => i.id === 'm_routine')?.completed, false);
+  assert.equal(nextItems.find((i) => i.id === 'm_todo')?.completed, true);
+  assert.equal(nextItems.find((i) => i.id === 'm_todo')?.isRoutine, false);
+});
+
+test('computeRoutineAndTodoOverview matches computeDailyMissionsStats including carried-over to-dos', () => {
+  const items: OtherStuffItem[] = [
+    sanitizeOtherStuffItem({
+      id: 'r1',
+      title: 'Stretch',
+      subject: 'Morning Routine',
+      completed: true,
+      isRoutine: true,
+      dateKey: '2026-12-24',
+      createdAtMs: 1000,
+      updatedAtMs: 2000,
+    })!,
+    sanitizeOtherStuffItem({
+      id: 'r2',
+      title: 'Read 10 mins',
+      subject: 'Night Routine',
+      completed: false,
+      isRoutine: true,
+      dateKey: '2026-12-24',
+      createdAtMs: 1100,
+      updatedAtMs: 1100,
+    })!,
+    sanitizeOtherStuffItem({
+      id: 't_old',
+      title: 'Fix charger cable',
+      subject: 'Errands',
+      completed: false,
+      isRoutine: false,
+      dateKey: '2026-12-20',
+      createdAtMs: 900,
+      updatedAtMs: 900,
+    })!,
+  ];
+
+  const overview = computeRoutineAndTodoOverview(items);
+  const stats = computeDailyMissionsStats(items, '2026-12-24');
+
+  assert.equal(overview.routinesDone, 1);
+  assert.equal(overview.routinesTotal, 2);
+  assert.equal(overview.routinesPct, 50);
+  assert.equal(overview.todosActive, 1);
+  assert.equal(overview.done, stats.done);
+  assert.equal(overview.total, stats.total);
+  assert.equal(overview.pct, stats.pct);
+});
+
+test('cloud order helpers sanitize, sort, merge deleted/new IDs, and swap cleanly', () => {
+  assert.deepEqual(sanitizeOtherStuffOrder(['a', 'a', 'bad id!', 'b', '']), ['a', 'badid', 'b']);
+
+  const items: OtherStuffItem[] = [
+    sanitizeOtherStuffItem({
+      id: 'a',
+      title: 'غسل الوجه 💧',
+      completed: false,
+      priority: 'low',
+      dateKey: '2026-12-24',
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    })!,
+    sanitizeOtherStuffItem({
+      id: 'b',
+      title: 'Brush teeth',
+      completed: false,
+      priority: 'high',
+      dateKey: '2026-12-24',
+      createdAtMs: 2000,
+      updatedAtMs: 2000,
+    })!,
+    sanitizeOtherStuffItem({
+      id: 'c',
+      title: 'Drink water',
+      completed: false,
+      priority: 'medium',
+      dateKey: '2026-12-24',
+      createdAtMs: 3000,
+      updatedAtMs: 3000,
+    })!,
+  ];
+
+  const merged = mergeOtherStuffOrder(['c', 'deleted_id', 'a'], items);
+  assert.deepEqual(merged, ['c', 'a', 'b']);
+
+  const sorted = sortOtherStuffByOrder(items, merged);
+  assert.deepEqual(sorted.map((i) => i.id), ['c', 'a', 'b']);
+
+  const swapped = swapOtherStuffOrderIds(sorted, 'a', 'c');
+  assert.deepEqual(swapped, ['a', 'c', 'b']);
+  assert.equal(swapOtherStuffOrderIds(sorted, 'a', 'a'), null);
+});
+
+test('selectNewTemplateSteps deduplicates by section + title and preserves step order', () => {
+  const existing: OtherStuffItem[] = [
+    sanitizeOtherStuffItem({
+      id: 'e1',
+      title: 'Rinse',
+      subject: 'Morning Routine',
+      completed: false,
+      dateKey: '2026-12-24',
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    })!,
+    sanitizeOtherStuffItem({
+      id: 'e2',
+      title: 'Step 1',
+      subject: 'Hair Care',
+      completed: false,
+      dateKey: '2026-12-24',
+      createdAtMs: 1001,
+      updatedAtMs: 1001,
+    })!,
+  ];
+
+  const tpl: MissionRoutineTemplate = {
+    id: 'tpl_hair',
+    name: 'Hair Care',
+    steps: [
+      { title: 'Step 1', priority: 'medium' }, // duplicate in same section -> skip
+      { title: 'Rinse', priority: 'high' }, // same title in DIFFERENT section -> include!
+      { title: 'Serum', priority: 'low' },
+    ],
+    createdAtMs: 1000,
+    updatedAtMs: 1000,
+  };
+
+  const toAdd = selectNewTemplateSteps(existing, tpl, '2026-12-24');
+  assert.deepEqual(toAdd.map((s) => s.title), ['Rinse', 'Serum']);
 });

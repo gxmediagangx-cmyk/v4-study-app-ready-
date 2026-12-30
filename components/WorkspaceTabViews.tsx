@@ -125,7 +125,7 @@ export function WorkspaceProgressView({
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#151B30]'
           }`}
         >
-          Daily Missions
+          Daily Routines
         </button>
       </div>
 
@@ -215,7 +215,7 @@ export function WorkspaceProgressView({
               Optional time targets give +10% on time and up to +15% maximum when completed early
               (or -3% when finished late to encourage working faster), while Bonus tasks and Bonus
               subtasks add extra lift on top of your base plan without penalizing you if skipped.
-              Daily Missions (Other Stuff) are tracked separately and never affect this score.
+              Daily Routines &amp; To-Dos are tracked separately and never affect this score.
               Archived historical records keep their original saved scores.
             </p>
           </div>

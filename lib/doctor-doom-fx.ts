@@ -23,7 +23,7 @@ export const DOOM_COLORS = {
   emberWarm: '#C8A464',
 } as const;
 
-export type DoctorDoomWatchStyle = 'chronometer' | 'armor';
+export type DoctorDoomWatchStyle = 'chronometer' | 'armor' | 'sovereign';
 
 export const DOCTOR_DOOM_STORAGE_KEYS = {
   WATCH_STYLE: 'ruvo_doom_watch_style_v1',
@@ -46,10 +46,197 @@ export const DOCTOR_DOOM_WATCH_STYLES: readonly DoctorDoomWatchStyleOption[] = [
     label: 'Doom Armor',
     hint: 'Sculpted steel hood & emerald core sapphire dial',
   },
+  {
+    id: 'sovereign',
+    label: 'Doom Sovereign',
+    hint: 'Transparent armored hood with dual Focus & Elapsed rings',
+  },
 ];
 
+export const DOOM_SOVEREIGN_WATCH_ASSET = '/assets/doom-sovereign-bezel.png' as const;
+/** Kept as alias for backwards compatibility with existing imports/tests. */
+export const DOOM_ARMOR_WATCH_ASSET = DOOM_SOVEREIGN_WATCH_ASSET;
+
+export const DOOM_SOVEREIGN_COLORS = {
+  groove: '#080C0A',
+  focusRunning: '#28E878',
+  focusRunningCore: '#D4FFE6',
+  focusRunningLabel: '#78FFAF',
+  focusAmber: '#E5B23E',
+  focusAmberCore: '#FFF2C9',
+  focusAmberLabel: '#F5CB69',
+  focusFinished: '#3CF08A',
+  focusFinishedCore: '#DEFFEC',
+  focusFinishedLabel: '#90FFC0',
+  focusIdle: '#5E9B78',
+  focusIdleCore: '#BFE4CD',
+  focusIdleLabel: '#A9D1B9',
+  elapsed: '#F27F2E',
+  elapsedCore: '#FFD9B8',
+  elapsedLabel: '#FFB27A',
+} as const;
+
+export interface DoomSovereignPalette {
+  stroke: string;
+  core: string;
+  label: string;
+  statusText: string;
+}
+
+export type DoomArmorDisplayState = 'idle' | 'running' | 'paused' | 'overtime' | 'finished';
+
+export function getDoomSovereignPalette(state: DoomArmorDisplayState): DoomSovereignPalette {
+  switch (state) {
+    case 'running':
+      return {
+        stroke: DOOM_SOVEREIGN_COLORS.focusRunning,
+        core: DOOM_SOVEREIGN_COLORS.focusRunningCore,
+        label: DOOM_SOVEREIGN_COLORS.focusRunningLabel,
+        statusText: 'Active',
+      };
+    case 'overtime':
+      return {
+        stroke: DOOM_SOVEREIGN_COLORS.focusAmber,
+        core: DOOM_SOVEREIGN_COLORS.focusAmberCore,
+        label: DOOM_SOVEREIGN_COLORS.focusAmberLabel,
+        statusText: 'Over Target',
+      };
+    case 'paused':
+      return {
+        stroke: DOOM_SOVEREIGN_COLORS.focusAmber,
+        core: DOOM_SOVEREIGN_COLORS.focusAmberCore,
+        label: DOOM_SOVEREIGN_COLORS.focusAmberLabel,
+        statusText: 'Paused',
+      };
+    case 'finished':
+      return {
+        stroke: DOOM_SOVEREIGN_COLORS.focusFinished,
+        core: DOOM_SOVEREIGN_COLORS.focusFinishedCore,
+        label: DOOM_SOVEREIGN_COLORS.focusFinishedLabel,
+        statusText: 'Goal Complete',
+      };
+    case 'idle':
+    default:
+      return {
+        stroke: DOOM_SOVEREIGN_COLORS.focusIdle,
+        core: DOOM_SOVEREIGN_COLORS.focusIdleCore,
+        label: DOOM_SOVEREIGN_COLORS.focusIdleLabel,
+        statusText: 'Ready',
+      };
+  }
+}
+
+export const DOOM_SOVEREIGN_VIEWPORTS = {
+  imageWidth: 1096,
+  imageHeight: 1436,
+  /** Optical vertical centerline measured across all three metallic bays. */
+  axisXPct: 50.73,
+  topLabelCenterYPct: 34.68,
+  topLabelMaxWidthPct: 32,
+  mainClockCenterYPct: 43.07,
+  mainClockMaxWidthPct: 47,
+  elapsedCenterYPct: 50.91,
+  elapsedMaxWidthPct: 33,
+  /** Dual concentric progress circles centered inside the dark armor chamber. */
+  dialCenterX: 552,
+  dialCenterY: 621,
+  outerFocusRadius: 334,
+  innerElapsedRadius: 306,
+  /** Exact SVG occlusion masks tucking both circles behind Doom's hood & bottom medallion. */
+  hoodMaskPoints: '420,180 692,180 678,348 612,438 500,438 434,348',
+  bottomMedallionMask: { cx: 552, cy: 876, r: 116 } as const,
+  /** Exact inner chamfer polygons (1096x1436 space) covering sample text while keeping chrome rims intact. */
+  topBayPoints: '381,472 730,472 751,493 751,510 737,524 374,524 360,510 360,493',
+  midBayPoints: '315,541 798,541 836,579 836,657 794,696 320,696 277,657 277,579',
+  botBayPoints: '363,704 752,704 752,740 732,758 380,758 363,740',
+  /** Vertical pixel bounds kept for automated non-overlap geometry checks. */
+  topBayYRange: [472, 524] as const,
+  midBayYRange: [541, 696] as const,
+  botBayYRange: [704, 758] as const,
+} as const;
+
+export const DOOM_ARMOR_VIEWPORTS = DOOM_SOVEREIGN_VIEWPORTS;
+
+/**
+ * Smooth pointer-reactive glass specular glint angle across the beveled center
+ * viewport, constrained gently around the default studio angle.
+ */
+export function computeDoomGlassGlintAngle(
+  pointerX: number,
+  pointerY: number,
+  centerX: number,
+  centerY: number,
+  baseAngleDeg = -24
+): number {
+  if (
+    !Number.isFinite(pointerX) ||
+    !Number.isFinite(pointerY) ||
+    !Number.isFinite(centerX) ||
+    !Number.isFinite(centerY)
+  ) {
+    return baseAngleDeg;
+  }
+  const dx = pointerX - centerX;
+  const dy = pointerY - centerY;
+  if (dx === 0 && dy === 0) return baseAngleDeg;
+  const deltaDeg = ((Math.atan2(dy, dx) * 180) / Math.PI) * 0.14;
+  const clamped = Math.max(-18, Math.min(18, deltaDeg));
+  return Number((baseAngleDeg + clamped).toFixed(2));
+}
+
+/**
+ * Subtle optical LED breath [0.76..1.0] driven at 60fps via rAF inside the
+ * center viewport without touching Doctor Doom's eyes, hood, or metal artwork.
+ */
+export function computeDoomDisplayBreath(
+  state: DoomArmorDisplayState,
+  elapsedSec: number
+): number {
+  const t = Number.isFinite(elapsedSec) ? Math.max(0, elapsedSec) : 0;
+  switch (state) {
+    case 'running':
+      return Number((0.91 + 0.09 * Math.sin(t * 2.1)).toFixed(4));
+    case 'overtime':
+      return Number((0.90 + 0.10 * Math.sin(t * 2.6)).toFixed(4));
+    case 'finished':
+      return 0.96;
+    case 'paused':
+      return 0.80;
+    case 'idle':
+    default:
+      return 0.86;
+  }
+}
+
+/**
+ * Same-scale Elapsed Time ring ratio [0..1] for Doom Sovereign.
+ * Scales against `plannedSec` when set (so breaks visibly push Elapsed ahead of Focus),
+ * falling back to 60-minute cycles on open-ended sessions like Hour 79.
+ */
+export function computeDoomElapsedRingRatio(
+  elapsedSec: number,
+  plannedSec?: number | null
+): number {
+  if (!Number.isFinite(elapsedSec) || elapsedSec <= 0) return 0;
+  if (typeof plannedSec === 'number' && Number.isFinite(plannedSec) && plannedSec > 0) {
+    return Math.min(1, elapsedSec / plannedSec);
+  }
+  const mod = elapsedSec % 3600;
+  return mod === 0 ? 1 : mod / 3600;
+}
+
+/**
+ * Smooth 60fps sweeping reticle angle [0..360) around Doom Sovereign's outer Focus ring.
+ */
+export function computeDoomContinuousSweepAngle(seconds: number): number {
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  return Number((((seconds % 60) / 60) * 360).toFixed(3));
+}
+
 export function normalizeDoomWatchStyle(raw: string | null | undefined): DoctorDoomWatchStyle {
-  return raw === 'armor' ? 'armor' : 'chronometer';
+  if (raw === 'armor') return 'armor';
+  if (raw === 'sovereign') return 'sovereign';
+  return 'chronometer';
 }
 
 export function computeDoomArcDashOffset(ratio: number, circumference: number): number {

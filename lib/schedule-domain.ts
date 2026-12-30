@@ -488,6 +488,7 @@ export function getEventsForDate(
 export interface NextStudyFocusState {
   dateKey: string;
   activeTaskId: string | null;
+  activeSubtaskId?: string | null;
   dismissedTaskIds: string[];
 }
 
@@ -495,8 +496,47 @@ export function createEmptyNextStudyFocus(dateKey: string): NextStudyFocusState 
   return {
     dateKey,
     activeTaskId: null,
+    activeSubtaskId: null,
     dismissedTaskIds: [],
   };
+}
+
+/**
+ * Picks the first incomplete, non-cancelled subtask inside a task,
+ * preferring required (non-bonus) subtasks over bonus subtasks.
+ */
+export function pickFirstOpenSubtaskId(task: StudyTask | null | undefined): string | null {
+  const subs = (task?.subtasks ?? []).filter((s) => !s.cancelled && !s.completed);
+  if (subs.length === 0) return null;
+  const required = subs.find((s) => !s.isBonus);
+  return (required ?? subs[0]).id;
+}
+
+/**
+ * Picks the next incomplete, non-cancelled subtask after `afterSubtaskId`,
+ * preferring required subtasks after the current index, then wrapping to earlier
+ * required subtasks, then bonus subtasks.
+ */
+export function pickNextOpenSubtaskAfter(
+  task: StudyTask | null | undefined,
+  afterSubtaskId: string
+): string | null {
+  const activeSubs = (task?.subtasks ?? []).filter((s) => !s.cancelled);
+  if (activeSubs.length === 0) return null;
+  const currentIdx = activeSubs.findIndex((s) => s.id === afterSubtaskId);
+  const openSubs = activeSubs
+    .map((sub, idx) => ({ sub, idx }))
+    .filter(({ sub }) => !sub.completed);
+  if (openSubs.length === 0) return null;
+
+  const openRequired = openSubs.filter(({ sub }) => !sub.isBonus);
+  if (openRequired.length > 0) {
+    const afterReq = currentIdx >= 0 ? openRequired.find(({ idx }) => idx > currentIdx) : undefined;
+    return (afterReq ?? openRequired[0]).sub.id;
+  }
+
+  const afterBonus = currentIdx >= 0 ? openSubs.find(({ idx }) => idx > currentIdx) : undefined;
+  return (afterBonus ?? openSubs[0]).sub.id;
 }
 
 export function sanitizeNextStudyFocus(
@@ -524,9 +564,18 @@ export function sanitizeNextStudyFocus(
       ? activeTask.id
       : null;
 
+  let activeSubtaskId: string | null = null;
+  if (activeTaskId && activeTask && typeof raw.activeSubtaskId === 'string' && raw.activeSubtaskId.length > 0) {
+    const matchSub = (activeTask.subtasks ?? []).find(
+      (s) => s.id === raw.activeSubtaskId && !s.cancelled && !s.completed
+    );
+    activeSubtaskId = matchSub ? matchSub.id : null;
+  }
+
   return {
     dateKey,
     activeTaskId,
+    activeSubtaskId,
     dismissedTaskIds: Array.from(dismissedSet),
   };
 }
@@ -535,6 +584,38 @@ export function setNextStudyTask(
   current: NextStudyFocusState,
   taskId: string,
   tasks: StudyTask[],
+  dateKey: string,
+  subtaskId?: string | null
+): NextStudyFocusState {
+  const clean = sanitizeNextStudyFocus(current, tasks, dateKey);
+  const target = tasks.find((t) => t.id === taskId);
+  if (!target || target.completed) {
+    return clean;
+  }
+
+  let resolvedSubtaskId: string | null = null;
+  if (typeof subtaskId === 'string' && subtaskId.length > 0) {
+    const validSub = (target.subtasks ?? []).find(
+      (s) => s.id === subtaskId && !s.cancelled && !s.completed
+    );
+    resolvedSubtaskId = validSub ? validSub.id : pickFirstOpenSubtaskId(target);
+  } else if (subtaskId === undefined) {
+    resolvedSubtaskId = pickFirstOpenSubtaskId(target);
+  }
+
+  return {
+    dateKey,
+    activeTaskId: target.id,
+    activeSubtaskId: resolvedSubtaskId,
+    dismissedTaskIds: clean.dismissedTaskIds.filter((id) => id !== target.id),
+  };
+}
+
+export function setNextStudySubtask(
+  current: NextStudyFocusState,
+  taskId: string,
+  subtaskId: string | null,
+  tasks: StudyTask[],
   dateKey: string
 ): NextStudyFocusState {
   const clean = sanitizeNextStudyFocus(current, tasks, dateKey);
@@ -542,9 +623,23 @@ export function setNextStudyTask(
   if (!target || target.completed) {
     return clean;
   }
+  if (!subtaskId) {
+    return {
+      dateKey,
+      activeTaskId: target.id,
+      activeSubtaskId: null,
+      dismissedTaskIds: clean.dismissedTaskIds.filter((id) => id !== target.id),
+    };
+  }
+  const targetSub = (target.subtasks ?? []).find((s) => s.id === subtaskId);
+  if (!targetSub || targetSub.cancelled || targetSub.completed) {
+    // Do not mark a completed or cancelled subtask as Next; keep parent Next if incomplete.
+    return clean;
+  }
   return {
     dateKey,
     activeTaskId: target.id,
+    activeSubtaskId: targetSub.id,
     dismissedTaskIds: clean.dismissedTaskIds.filter((id) => id !== target.id),
   };
 }
@@ -564,6 +659,7 @@ export function dismissNextStudyTask(
   return {
     dateKey,
     activeTaskId: clean.activeTaskId === taskId ? null : clean.activeTaskId,
+    activeSubtaskId: clean.activeTaskId === taskId ? null : clean.activeSubtaskId ?? null,
     dismissedTaskIds,
   };
 }
@@ -595,6 +691,42 @@ export function noteStudyTaskActivity(
   return {
     ...clean,
     activeTaskId: task.id,
+    activeSubtaskId:
+      clean.activeTaskId === task.id && clean.activeSubtaskId
+        ? clean.activeSubtaskId
+        : pickFirstOpenSubtaskId(task),
+  };
+}
+
+export function advanceNextAfterSubtaskCompleted(
+  current: NextStudyFocusState,
+  taskId: string,
+  completedSubtaskId: string,
+  tasksAfterCompletion: StudyTask[],
+  dateKey: string
+): NextStudyFocusState {
+  const task = tasksAfterCompletion.find((t) => t.id === taskId);
+  if (!task) {
+    return sanitizeNextStudyFocus(current, tasksAfterCompletion, dateKey);
+  }
+  if (task.completed) {
+    return advanceNextAfterTaskCompleted(current, taskId, tasksAfterCompletion, dateKey);
+  }
+
+  const clean = sanitizeNextStudyFocus(current, tasksAfterCompletion, dateKey);
+  if (clean.dismissedTaskIds.includes(taskId)) {
+    return clean;
+  }
+  // If the user explicitly pinned another task as Next, preserve that pin.
+  if (clean.activeTaskId && clean.activeTaskId !== taskId) {
+    return clean;
+  }
+
+  const nextSubId = pickNextOpenSubtaskAfter(task, completedSubtaskId);
+  return {
+    ...clean,
+    activeTaskId: taskId,
+    activeSubtaskId: nextSubId,
   };
 }
 
@@ -637,6 +769,7 @@ export function advanceNextAfterTaskCompleted(
   return {
     ...clean,
     activeTaskId: candidate ? candidate.task.id : null,
+    activeSubtaskId: candidate ? pickFirstOpenSubtaskId(candidate.task) : null,
   };
 }
 

@@ -179,6 +179,8 @@ function ThemeSwatchPreview({
         borderColor:
           theme.id === 'doctor-doom'
             ? '#B0914F'
+            : theme.id === 'thor-stormbreaker'
+            ? '#C9A048'
             : theme.id === 'iron-man-mark-7'
             ? '#D4AF37'
             : theme.id === 'iron-man-mark-85'
@@ -187,6 +189,8 @@ function ThemeSwatchPreview({
         boxShadow:
           theme.id === 'doctor-doom'
             ? '0 0 10px rgba(40, 199, 111, 0.16), inset 0 0 0 1px rgba(176, 145, 79, 0.22)'
+            : theme.id === 'thor-stormbreaker'
+            ? '0 0 10px rgba(43, 155, 255, 0.22), inset 0 0 0 1px rgba(201, 160, 72, 0.3)'
             : theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85'
             ? '0 0 10px rgba(212, 175, 55, 0.18), inset 0 0 0 1px rgba(185, 28, 28, 0.28)'
             : undefined,
@@ -509,6 +513,8 @@ export function ThemePickerPopover() {
               className={`group flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors ${
                 theme.id === 'doctor-doom' && active
                   ? 'doom-theme-card-glow '
+                  : theme.id === 'thor-stormbreaker' && active
+                  ? 'thor-theme-card-glow '
                   : (theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85') && active
                   ? 'iron-man-theme-card-glow '
                   : ''
@@ -525,6 +531,9 @@ export function ThemePickerPopover() {
                   {theme.id === 'doctor-doom' && (
                     <Zap className="w-3 h-3 text-[#28C76F] shrink-0" aria-hidden="true" />
                   )}
+                  {theme.id === 'thor-stormbreaker' && (
+                    <Zap className="w-3 h-3 text-[#3B9EFF] shrink-0" aria-hidden="true" />
+                  )}
                   {(theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85') && (
                     <Watch className="w-3 h-3 text-[#67C7EB] shrink-0" aria-hidden="true" />
                   )}
@@ -534,6 +543,8 @@ export function ThemePickerPopover() {
                     ? 'Dark · Default'
                     : theme.id === 'doctor-doom'
                     ? 'Dark · Live FX'
+                    : theme.id === 'thor-stormbreaker'
+                    ? 'Dark · Watch · Live FX'
                     : theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85'
                     ? 'Dark · Watch FX'
                     : theme.mode === 'dark'
@@ -666,6 +677,8 @@ export function ThemeStudioPanel() {
               className={`p-3 rounded-xl border text-left transition-colors flex items-start gap-3 ${
                 theme.id === 'doctor-doom' && active
                   ? 'doom-theme-card-glow '
+                  : theme.id === 'thor-stormbreaker' && active
+                  ? 'thor-theme-card-glow '
                   : (theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85') && active
                   ? 'iron-man-theme-card-glow '
                   : ''
@@ -683,6 +696,9 @@ export function ThemeStudioPanel() {
                     {theme.id === 'doctor-doom' && (
                       <Zap className="w-3.5 h-3.5 text-[#28C76F] shrink-0" aria-hidden="true" />
                     )}
+                    {theme.id === 'thor-stormbreaker' && (
+                      <Zap className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" aria-hidden="true" />
+                    )}
                     {(theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85') && (
                       <Watch className="w-3.5 h-3.5 text-[#67C7EB] shrink-0" aria-hidden="true" />
                     )}
@@ -696,6 +712,11 @@ export function ThemeStudioPanel() {
                     {theme.id === 'doctor-doom' && !active && (
                       <span className="text-[10px] font-semibold text-[#C4A55A]">
                         Animated
+                      </span>
+                    )}
+                    {theme.id === 'thor-stormbreaker' && !active && (
+                      <span className="text-[10px] font-semibold text-[#C9A048]">
+                        Watch FX
                       </span>
                     )}
                     {(theme.id === 'iron-man-mark-7' || theme.id === 'iron-man-mark-85') && !active && (

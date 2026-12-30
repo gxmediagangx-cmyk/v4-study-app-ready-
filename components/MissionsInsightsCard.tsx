@@ -3,7 +3,7 @@
 import React, { useMemo } from 'react';
 import { CheckCircle2, Info, Target } from 'lucide-react';
 import {
-  computeDailyMissionsStats,
+  computeRoutineAndTodoOverview,
   type DailyMissionHistoryEntry,
   type OtherStuffItem,
 } from '@/lib/daily-tracker';
@@ -19,9 +19,17 @@ export function MissionsInsightsCard({
   history,
   todayDateKey,
 }: MissionsInsightsCardProps) {
+  const todayOverview = useMemo(
+    () => computeRoutineAndTodoOverview(items),
+    [items]
+  );
   const todayStats = useMemo(
-    () => computeDailyMissionsStats(items, todayDateKey),
-    [items, todayDateKey]
+    () => ({
+      done: todayOverview.done,
+      total: todayOverview.total,
+      pct: todayOverview.pct,
+    }),
+    [todayOverview]
   );
 
   const mergedSeries = useMemo(() => {
@@ -64,13 +72,15 @@ export function MissionsInsightsCard({
   return (
     <div className="space-y-5">
       {/* KPI strip */}
-      <section aria-label="Daily missions summary" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <section aria-label="Daily routines and to-dos summary" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Today Completed</p>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Daily Routines</p>
           <p className="mt-1.5 font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-            {todayStats.done}/{todayStats.total}
+            {todayOverview.routinesDone}/{todayOverview.routinesTotal}
           </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{todayStats.pct}% today</p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            {todayOverview.routinesPct}% · {todayOverview.todosActive} open to-do{todayOverview.todosActive === 1 ? '' : 's'}
+          </p>
         </div>
         <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Average Rate</p>
@@ -84,14 +94,14 @@ export function MissionsInsightsCard({
           <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
             {metrics.trackedDays}
           </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">With missions logged</p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">With routines or to-dos</p>
         </div>
         <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Best 100% Streak</p>
           <p className="mt-1.5 font-mono text-2xl font-bold text-sky-600 dark:text-sky-400 tabular-nums">
             {metrics.bestStreak}d
           </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">All missions done</p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">All items completed</p>
         </div>
       </section>
 
@@ -101,7 +111,7 @@ export function MissionsInsightsCard({
           <div className="flex items-center gap-2">
             <Target className="w-4 h-4 text-emerald-500" aria-hidden="true" />
             <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-slate-900 dark:text-white">
-              Daily Missions Completion (Separate from Overall %)
+              Daily Routines &amp; To-Dos Completion
             </h2>
           </div>
           <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
@@ -113,11 +123,11 @@ export function MissionsInsightsCard({
         {mergedSeries.length === 0 ? (
           <div className="py-10 text-center border border-dashed border-slate-200 dark:border-[#242B45] rounded-xl">
             <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-              No daily missions logged yet
+              No daily routines or to-dos logged yet
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Add a mission or apply a routine template inside Daily Missions (Other Stuff) to start
-              tracking here.
+              Add a routine, one-off to-do, or saved set in Daily Routines &amp; To-Dos on the
+              Dashboard to start tracking here.
             </p>
           </div>
         ) : (
@@ -171,10 +181,11 @@ export function MissionsInsightsCard({
       <div className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-xl p-4 flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-400">
         <Info className="w-4 h-4 text-violet-500 shrink-0 mt-0.5" aria-hidden="true" />
         <p className="leading-relaxed">
-          <strong>Standalone tracking:</strong> Daily Missions (Other Stuff) and routine templates
-          are tracked purely here for personal consistency. They{' '}
+          <strong>Standalone tracking:</strong> Daily Routines &amp; To-Dos and saved sets are
+          tracked purely here for personal consistency. Routines reset <strong>only</strong> when
+          you press <strong>Start New Day</strong> (or click Reset manually), and they{' '}
           <strong>never contribute to or lower</strong> your Overall Progress %, Study %, Prayers %,
-          or Recharge %.
+          Sleep %, or Recharge %.
         </p>
       </div>
     </div>

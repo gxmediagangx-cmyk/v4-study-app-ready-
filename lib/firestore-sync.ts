@@ -45,6 +45,7 @@ import {
   sanitizeDayNote,
   sanitizeNote,
   sanitizeOtherStuffItem,
+  sanitizeOtherStuffOrder,
   sanitizeQuestionId,
   sanitizeQuestionMission,
   sanitizeQuestionTemplate,
@@ -418,6 +419,7 @@ export interface CloudUserPreferences {
   };
   missionTemplates?: MissionRoutineTemplate[];
   missionHistory?: DailyMissionHistoryEntry[];
+  otherStuffOrder?: string[];
   studyViewPrefs?: StudyViewPreferences;
   coachChecklistState?: CoachDailyChecklistState;
   coachMemory?: CoachMemory;
@@ -515,6 +517,10 @@ export function subscribeToUserPreferences(
               typeof rawFocus?.activeTaskId === 'string' && rawFocus.activeTaskId
                 ? rawFocus.activeTaskId.slice(0, LIMITS.MAX_TASK_ID_LEN)
                 : null,
+            activeSubtaskId:
+              typeof rawFocus?.activeSubtaskId === 'string' && rawFocus.activeSubtaskId
+                ? rawFocus.activeSubtaskId.slice(0, LIMITS.MAX_TASK_ID_LEN)
+                : null,
             dismissedTaskIds: Array.isArray(rawFocus?.dismissedTaskIds)
               ? rawFocus.dismissedTaskIds
                   .filter((id): id is string => typeof id === 'string' && id.length > 0)
@@ -599,6 +605,10 @@ export function subscribeToUserPreferences(
         ? sanitizeDailyMissionHistory(raw.missionHistory as Partial<DailyMissionHistoryEntry>[])
         : undefined;
 
+      const otherStuffOrder = Array.isArray(raw.otherStuffOrder)
+        ? sanitizeOtherStuffOrder(raw.otherStuffOrder)
+        : undefined;
+
       const studyViewPrefs =
         raw.studyViewPrefs && typeof raw.studyViewPrefs === 'object'
           ? sanitizeStudyViewPreferences(raw.studyViewPrefs)
@@ -628,6 +638,7 @@ export function subscribeToUserPreferences(
           ...(backlogSubjects ? { backlogSubjects } : {}),
           ...(missionTemplates ? { missionTemplates } : {}),
           ...(missionHistory ? { missionHistory } : {}),
+          ...(otherStuffOrder ? { otherStuffOrder } : {}),
           ...(studyViewPrefs ? { studyViewPrefs } : {}),
           ...(coachChecklistState ? { coachChecklistState } : {}),
           ...(coachMemory ? { coachMemory } : {}),
@@ -665,6 +676,9 @@ export async function saveUserPreferences(
           : '',
       activeTaskId: prefs.nextFocus.activeTaskId
         ? prefs.nextFocus.activeTaskId.slice(0, LIMITS.MAX_TASK_ID_LEN)
+        : '',
+      activeSubtaskId: prefs.nextFocus.activeSubtaskId
+        ? prefs.nextFocus.activeSubtaskId.slice(0, LIMITS.MAX_TASK_ID_LEN)
         : '',
       dismissedTaskIds: (prefs.nextFocus.dismissedTaskIds ?? [])
         .filter((id): id is string => typeof id === 'string' && id.length > 0)
@@ -716,6 +730,9 @@ export async function saveUserPreferences(
   }
   if (prefs.missionHistory) {
     mutableFields.missionHistory = sanitizeDailyMissionHistory(prefs.missionHistory).slice(-365);
+  }
+  if (prefs.otherStuffOrder) {
+    mutableFields.otherStuffOrder = sanitizeOtherStuffOrder(prefs.otherStuffOrder);
   }
   if (prefs.studyViewPrefs) {
     mutableFields.studyViewPrefs = sanitizeStudyViewPreferences(prefs.studyViewPrefs);

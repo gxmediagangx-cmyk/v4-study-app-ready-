@@ -46,11 +46,25 @@ import {
 } from '@/lib/daily-tracker';
 import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import { DoctorDoomStopwatchFX, useIsDoctorDoomTheme } from './DoctorDoomEffects';
-import { DoctorDoomArmorWatch, DoctorDoomWatchSwitcher } from './DoctorDoomWatch';
+import {
+  DoctorDoomArmorWatch,
+  DoctorDoomSovereignWatch,
+  DoctorDoomWatchSwitcher,
+} from './DoctorDoomWatch';
 import { IronManStopwatchDial, useIronManThemeState } from './IronManStopwatch';
+import { ThorWatch, ThorWatchSwitcher, useIsThorTheme } from './ThorEffects';
 import { getIronManPalette } from '@/lib/iron-man-fx';
 import {
+  getThorStatusPalette,
+  normalizeThorWatchStyle,
+  THOR_COLORS,
+  THOR_STORAGE_KEYS,
+  type ThorWatchStyle,
+} from '@/lib/thor-fx';
+import {
   DOCTOR_DOOM_STORAGE_KEYS,
+  DOOM_SOVEREIGN_COLORS,
+  getDoomSovereignPalette,
   normalizeDoomWatchStyle,
   type DoctorDoomWatchStyle,
 } from '@/lib/doctor-doom-fx';
@@ -126,6 +140,7 @@ interface FocusStopwatchViewProps {
   selectedTaskId: string | null;
   onSelectTask: (taskId: string) => void;
   nextTaskId?: string | null;
+  nextSubtaskId?: string | null;
   onSetNextTask?: (taskId: string) => void;
   onStartTaskTimer: (id: string) => void;
   onPauseTaskFocus: (id: string) => void;
@@ -181,6 +196,7 @@ export function FocusStopwatchView({
   selectedTaskId,
   onSelectTask,
   nextTaskId = null,
+  nextSubtaskId = null,
   onSetNextTask,
   onStartTaskTimer,
   onPauseTaskFocus,
@@ -208,6 +224,7 @@ export function FocusStopwatchView({
   const { suitVariant: ironManSuit } = useIronManThemeState();
   const ironManPalette = ironManSuit ? getIronManPalette(ironManSuit) : null;
   const { isDoom } = useIsDoctorDoomTheme();
+  const { isThor } = useIsThorTheme();
   const [doomWatchStyle, setDoomWatchStyle] = useState<DoctorDoomWatchStyle>('chronometer');
 
   useEffect(() => {
@@ -225,6 +242,28 @@ export function FocusStopwatchView({
     setDoomWatchStyle(next);
     try {
       window.localStorage.setItem(DOCTOR_DOOM_STORAGE_KEYS.WATCH_STYLE, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const [thorWatchStyle, setThorWatchStyle] = useState<ThorWatchStyle>('asgardian');
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(THOR_STORAGE_KEYS.WATCH_STYLE);
+      if (saved) {
+        Promise.resolve().then(() => setThorWatchStyle(normalizeThorWatchStyle(saved)));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleSelectThorWatchStyle = (next: ThorWatchStyle) => {
+    setThorWatchStyle(next);
+    try {
+      window.localStorage.setItem(THOR_STORAGE_KEYS.WATCH_STYLE, next);
     } catch {
       // Ignore storage errors
     }
@@ -700,14 +739,20 @@ export function FocusStopwatchView({
   const handleToggleSubtaskFromWatch = (subtaskId: string) => {
     const targetSub = subtasks.find((s) => s.id === subtaskId);
     const becomingDone = Boolean(targetSub && !targetSub.completed);
-    if (becomingDone && preferredSubtaskByTask[currentTask.id] === subtaskId) {
+    if (
+      !controlledPreferredSubtasks &&
+      becomingDone &&
+      preferredSubtaskByTask[currentTask.id] === subtaskId
+    ) {
       setPreferredSubtask(currentTask.id, null);
     }
     onToggleSubtask(currentTask.id, subtaskId);
   };
 
   const handleFinishSubtask = (subtaskId: string) => {
-    setPreferredSubtask(currentTask.id, null);
+    if (!controlledPreferredSubtasks) {
+      setPreferredSubtask(currentTask.id, null);
+    }
     onFinishSubtaskTimer(currentTask.id, subtaskId);
   };
 
@@ -720,7 +765,7 @@ export function FocusStopwatchView({
       {/* Left: Circular Stopwatch Focal Stage */}
       <section
         aria-label="Circular study stopwatch"
-        className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-2xl p-6 sm:p-8 flex flex-col items-center"
+        className="bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#1E243B] rounded-2xl p-6 sm:p-8 flex flex-col items-center overflow-x-clip"
       >
         {/* Top Subject + Status Bar */}
         <div className="w-full flex flex-wrap items-center justify-between gap-3">
@@ -987,6 +1032,13 @@ export function FocusStopwatchView({
             </div>
           )}
 
+          {isThor && (
+            <ThorWatchSwitcher
+              watchStyle={thorWatchStyle}
+              onSelectStyle={handleSelectThorWatchStyle}
+            />
+          )}
+
           <div
             role="radiogroup"
             aria-label="Watch clock display"
@@ -994,6 +1046,8 @@ export function FocusStopwatchView({
             className={`inline-flex items-center gap-0.5 p-1 rounded-xl border ${
               ironManPalette
                 ? 'border-[#3D2125] bg-[#120A0C]'
+                : isThor
+                ? 'border-[#2A3E5E] bg-[#080C16]'
                 : isDoom
                 ? 'border-[#2D3A34] bg-[#0B100E]'
                 : 'border-slate-200 dark:border-[#242B45] bg-slate-100/90 dark:bg-[#111629]'
@@ -1009,6 +1063,12 @@ export function FocusStopwatchView({
               style={
                 !isShowingCurrentSplit && ironManPalette
                   ? { backgroundColor: ironManPalette.armorGold, color: ironManPalette.canvas }
+                  : !isShowingCurrentSplit && isThor
+                  ? {
+                      backgroundColor: '#12294A',
+                      color: '#EDF2F9',
+                      boxShadow: 'inset 0 0 0 1px rgba(43, 155, 255, 0.56)',
+                    }
                   : !isShowingCurrentSplit && isDoom
                   ? {
                       backgroundColor: '#193527',
@@ -1019,11 +1079,13 @@ export function FocusStopwatchView({
               }
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 !isShowingCurrentSplit
-                  ? ironManPalette || isDoom
+                  ? ironManPalette || isDoom || isThor
                     ? 'font-semibold'
                     : 'font-semibold bg-white dark:bg-[#1D2542] text-slate-900 dark:text-white shadow-sm'
                   : ironManPalette
                   ? 'font-medium text-[#C8B8AD] hover:text-[#FBF4EC] hover:bg-white/5'
+                  : isThor
+                  ? 'font-medium text-[#9EB4CF] hover:text-[#EDF2F9] hover:bg-white/5'
                   : isDoom
                   ? 'font-medium text-[#9EB0A6] hover:text-[#EAF3ED] hover:bg-white/5'
                   : 'font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -1043,6 +1105,12 @@ export function FocusStopwatchView({
               style={
                 isShowingCurrentSplit && ironManPalette
                   ? { backgroundColor: ironManPalette.armorGold, color: ironManPalette.canvas }
+                  : isShowingCurrentSplit && isThor
+                  ? {
+                      backgroundColor: '#12294A',
+                      color: '#EDF2F9',
+                      boxShadow: 'inset 0 0 0 1px rgba(43, 155, 255, 0.56)',
+                    }
                   : isShowingCurrentSplit && isDoom
                   ? {
                       backgroundColor: '#193527',
@@ -1053,11 +1121,13 @@ export function FocusStopwatchView({
               }
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isShowingCurrentSplit
-                  ? ironManPalette || isDoom
+                  ? ironManPalette || isDoom || isThor
                     ? 'font-semibold'
                     : 'font-semibold bg-violet-600 text-white shadow-sm'
                   : ironManPalette
                   ? 'font-medium text-[#C8B8AD] hover:text-[#FBF4EC] hover:bg-white/5'
+                  : isThor
+                  ? 'font-medium text-[#9EB4CF] hover:text-[#EDF2F9] hover:bg-white/5'
                   : isDoom
                   ? 'font-medium text-[#9EB0A6] hover:text-[#EAF3ED] hover:bg-white/5'
                   : 'font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -1088,6 +1158,38 @@ export function FocusStopwatchView({
             isSavedStopped={isSavedStopped}
             isOverTarget={watchOverTarget}
             splitCount={currentTask.focusSplits?.length ?? 0}
+          />
+        ) : isThor && thorWatchStyle === 'asgardian' ? (
+          <ThorWatch
+            watchFocusLabel={watchFocusLabel}
+            watchFocusSec={watchFocusSec}
+            watchFocusClockText={formatLiveTimerClock(watchFocusSec)}
+            sharedElapsedClockText={formatLiveTimerClock(sharedSession.sharedElapsedSec)}
+            sharedElapsedSec={sharedSession.sharedElapsedSec}
+            plannedSec={watchPlannedSec}
+            focusedRatio={focusedRatio}
+            elapsedRatio={elapsedRatio}
+            focusedHoursCompleted={focusedHoursCompleted}
+            isRunning={isRunning}
+            isPaused={isPaused}
+            isFinished={isFinished}
+            isSavedStopped={isSavedStopped}
+            isOverTarget={watchOverTarget}
+          />
+        ) : isDoom && doomWatchStyle === 'sovereign' ? (
+          <DoctorDoomSovereignWatch
+            watchFocusLabel={watchFocusLabel}
+            watchFocusSec={watchFocusSec}
+            watchFocusClockText={formatLiveTimerClock(watchFocusSec)}
+            sharedElapsedClockText={formatLiveTimerClock(sharedSession.sharedElapsedSec)}
+            sharedElapsedSec={sharedSession.sharedElapsedSec}
+            plannedSec={watchPlannedSec}
+            focusedRatio={focusedRatio}
+            focusedHoursCompleted={focusedHoursCompleted}
+            isRunning={isRunning}
+            isPaused={isPaused}
+            isFinished={isFinished}
+            isOverTarget={watchOverTarget}
           />
         ) : isDoom && doomWatchStyle === 'armor' ? (
           <DoctorDoomArmorWatch
@@ -1272,7 +1374,11 @@ export function FocusStopwatchView({
           <div
             data-testid="stopwatch-task-goal"
             className={`rounded-xl border px-3.5 py-2.5 transition-colors ${
-              isOverTarget
+              isThor
+                ? isOverTaskGoal
+                  ? 'border-[#C9A048]/60 bg-[#1B160C]/90 shadow-[inset_0_0_24px_rgba(201,160,72,0.12)]'
+                  : 'border-[#2B9BFF]/50 bg-[#071120]/90 shadow-[inset_0_0_24px_rgba(43,155,255,0.12)]'
+                : isOverTarget
                 ? 'border-amber-500/40 bg-amber-500/10'
                 : isPaused
                 ? 'border-amber-500/30 bg-amber-500/[0.06]'
@@ -1282,7 +1388,11 @@ export function FocusStopwatchView({
             <div className="flex items-center justify-between gap-2">
               <span
                 className={`inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide ${
-                  isOverTarget || isPaused
+                  isThor
+                    ? isOverTaskGoal
+                      ? 'text-[#E8CB7D]'
+                      : 'text-[#5DB6FF]'
+                    : isOverTarget || isPaused
                     ? 'text-amber-700 dark:text-amber-400'
                     : 'text-emerald-700 dark:text-emerald-400'
                 }`}
@@ -1293,7 +1403,11 @@ export function FocusStopwatchView({
               {plannedSec ? (
                 <span
                   className={`font-mono text-[10px] font-semibold tabular-nums px-1.5 py-0.5 rounded-md ${
-                    isOverTarget
+                    isThor
+                      ? isOverTaskGoal
+                        ? 'bg-[#C9A048]/20 text-[#F4D996]'
+                        : 'bg-[#2B9BFF]/20 text-[#9AD4FF]'
+                      : isOverTarget
                       ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
                       : isPaused
                       ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
@@ -1312,7 +1426,9 @@ export function FocusStopwatchView({
             <p
               className={`mt-1.5 font-mono text-sm sm:text-base font-bold tabular-nums leading-tight ${
                 isOverTaskGoal
-                  ? 'text-amber-700 dark:text-amber-300'
+                  ? isThor
+                    ? 'text-[#F4D996]'
+                    : 'text-amber-700 dark:text-amber-300'
                   : 'text-slate-900 dark:text-white'
               }`}
             >
@@ -1329,7 +1445,15 @@ export function FocusStopwatchView({
               <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-[width] duration-300 ${
-                    isOverTaskGoal || isPaused ? 'bg-amber-500' : 'bg-emerald-500'
+                    isThor
+                      ? isOverTaskGoal
+                        ? 'bg-[#D97A26]'
+                        : isPaused
+                        ? 'bg-[#8EA4C0]'
+                        : 'bg-[#2B9BFF]'
+                      : isOverTaskGoal || isPaused
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
                   }`}
                   style={{ width: `${taskGoalPct}%` }}
                 />
@@ -1350,7 +1474,11 @@ export function FocusStopwatchView({
             <div
               data-testid="stopwatch-step-goal"
               className={`rounded-xl border px-3.5 py-2.5 transition-colors ${
-                isStepOverTarget
+                isThor
+                  ? isStepOverTarget
+                    ? 'border-[#D97A26]/70 bg-[#1B1209]/90 shadow-[inset_0_0_24px_rgba(217,122,38,0.14)]'
+                    : 'border-[#C9A048]/50 bg-[#13100A]/90 shadow-[inset_0_0_24px_rgba(201,160,72,0.12)]'
+                  : isStepOverTarget
                   ? 'border-amber-500/40 bg-amber-500/10'
                   : 'border-violet-500/30 bg-violet-500/[0.07]'
               }`}
@@ -1358,7 +1486,11 @@ export function FocusStopwatchView({
               <div className="flex items-center justify-between gap-2">
                 <span
                   className={`inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide ${
-                    isStepOverTarget
+                    isThor
+                      ? isStepOverTarget
+                        ? 'text-[#F5B073]'
+                        : 'text-[#E8CB7D]'
+                      : isStepOverTarget
                       ? 'text-amber-700 dark:text-amber-400'
                       : 'text-violet-700 dark:text-violet-400'
                   }`}
@@ -1371,7 +1503,11 @@ export function FocusStopwatchView({
                 {subtaskPlannedSec ? (
                   <span
                     className={`font-mono text-[10px] font-semibold tabular-nums px-1.5 py-0.5 rounded-md ${
-                      isStepOverTarget
+                      isThor
+                        ? isStepOverTarget
+                          ? 'bg-[#D97A26]/25 text-[#F9C98A]'
+                          : 'bg-[#C9A048]/20 text-[#F4D996]'
+                        : isStepOverTarget
                         ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
                         : 'bg-violet-500/15 text-violet-800 dark:text-violet-300'
                     }`}
@@ -1388,7 +1524,9 @@ export function FocusStopwatchView({
               <p
                 className={`mt-1.5 font-mono text-sm sm:text-base font-bold tabular-nums leading-tight ${
                   isStepOverTarget
-                    ? 'text-amber-700 dark:text-amber-300'
+                    ? isThor
+                      ? 'text-[#F9C98A]'
+                      : 'text-amber-700 dark:text-amber-300'
                     : 'text-slate-900 dark:text-white'
                 }`}
               >
@@ -1405,7 +1543,13 @@ export function FocusStopwatchView({
                 <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-[width] duration-300 ${
-                      isStepOverTarget ? 'bg-amber-500' : 'bg-violet-500'
+                      isThor
+                        ? isStepOverTarget
+                          ? 'bg-[#D97A26]'
+                          : 'bg-[#C9A048]'
+                        : isStepOverTarget
+                        ? 'bg-amber-500'
+                        : 'bg-violet-500'
                     }`}
                     style={{ width: `${stepGoalPct}%` }}
                   />
@@ -1458,8 +1602,71 @@ export function FocusStopwatchView({
                 </span>
               </span>
             </span>
-          ) : (() => {
-            const ironOuterColor = ironManPalette
+          ) : isDoom && doomWatchStyle === 'sovereign' ? (() => {
+            const sovPalette = getDoomSovereignPalette(
+              isFinished
+                ? 'finished'
+                : watchOverTarget
+                ? 'overtime'
+                : isPaused
+                ? 'paused'
+                : isRunning
+                ? 'running'
+                : 'idle'
+            );
+            return (
+              <>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    style={{ backgroundColor: sovPalette.stroke }}
+                    className="w-2.5 h-2.5 rounded-full"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Outer ring: {ringKeyPrefix}{' '}
+                    <span style={{ color: sovPalette.label }} className="font-medium">
+                      ({sovPalette.statusText})
+                    </span>
+                  </span>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    style={{ backgroundColor: DOOM_SOVEREIGN_COLORS.elapsed }}
+                    className="w-2.5 h-2.5 rounded-full"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Inner ring:{' '}
+                    <span
+                      style={{ color: DOOM_SOVEREIGN_COLORS.elapsedCore }}
+                      className="font-medium"
+                    >
+                      Elapsed{isSharedElapsedRunning ? ' (Running)' : ''}
+                    </span>
+                  </span>
+                </span>
+              </>
+            );
+          })() : (() => {
+            const thorPalette = isThor
+              ? getThorStatusPalette(
+                  isFinished
+                    ? 'finished'
+                    : watchOverTarget
+                    ? 'overtime'
+                    : isPaused
+                    ? 'paused'
+                    : isRunning
+                    ? 'running'
+                    : isSavedStopped
+                    ? 'saved'
+                    : 'idle'
+                )
+              : null;
+            const ironOuterColor = thorPalette
+              ? thorPalette.stroke
+              : ironManPalette
               ? isFinished
                 ? ironManPalette.ringFocusedFinished
                 : watchOverTarget || isPaused
@@ -1468,7 +1675,9 @@ export function FocusStopwatchView({
                 ? ironManPalette.ringFocusedRunning
                 : ironManPalette.ringFocusedIdle
               : null;
-            const ironOuterTextColor = ironManPalette
+            const ironOuterTextColor = thorPalette
+              ? thorPalette.label
+              : ironManPalette
               ? isFinished
                 ? ironManPalette.ringFocusedFinishedCore
                 : watchOverTarget || isPaused
@@ -1477,8 +1686,16 @@ export function FocusStopwatchView({
                 ? ironManPalette.ringFocusedRunningCore
                 : ironManPalette.ringFocusedIdleCore
               : null;
-            const ironInnerColor = ironManPalette ? ironManPalette.ringElapsed : null;
-            const ironInnerTextColor = ironManPalette ? ironManPalette.ringElapsedCore : null;
+            const ironInnerColor = isThor
+              ? THOR_COLORS.elapsed
+              : ironManPalette
+              ? ironManPalette.ringElapsed
+              : null;
+            const ironInnerTextColor = isThor
+              ? THOR_COLORS.elapsedCore
+              : ironManPalette
+              ? ironManPalette.ringElapsedCore
+              : null;
             return (
               <>
                 <span className="inline-flex items-center gap-1.5">
@@ -1494,7 +1711,9 @@ export function FocusStopwatchView({
                       className={ironOuterTextColor ? 'font-medium' : focusedTextClass}
                     >
                       (
-                      {isPaused
+                      {thorPalette
+                        ? thorPalette.statusText
+                        : isPaused
                         ? 'Paused'
                         : isRunning
                         ? 'Active'
@@ -2149,6 +2368,12 @@ export function FocusStopwatchView({
                 {subtasks.map((sub) => {
                   const isFocusedSub = currentSub?.id === sub.id;
                   const isCancelled = Boolean(sub.cancelled);
+                  const isNextSubtask =
+                    isNextTask &&
+                    !isCancelled &&
+                    !sub.completed &&
+                    Boolean(nextSubtaskId) &&
+                    sub.id === nextSubtaskId;
                   const rowBreak = !isCancelled
                     ? subtaskBreakdown.items.find((item) => item.id === sub.id) ?? null
                     : null;
@@ -2159,7 +2384,9 @@ export function FocusStopwatchView({
                     <li
                       key={sub.id}
                       className={`py-2.5 flex items-start gap-2.5 px-2 rounded-lg transition-colors ${
-                        isFocusedSub ? 'bg-violet-500/[0.06] dark:bg-violet-500/[0.08]' : ''
+                        isFocusedSub || isNextSubtask
+                          ? 'bg-violet-500/[0.06] dark:bg-violet-500/[0.08]'
+                          : ''
                       }`}
                     >
                       <input
@@ -2190,14 +2417,20 @@ export function FocusStopwatchView({
                           {sub.title}
                         </span>
                         {(isFocusedSub ||
+                          isNextSubtask ||
                           isCancelled ||
                           sub.isBonus ||
                           sub.plannedMinutes ||
                           sub.actualMinutes ||
                           showLiveFocus) && (
                           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                            {isNextSubtask && (
+                              <span className="font-sans font-semibold uppercase tracking-wide text-[10px] text-violet-600 dark:text-violet-300">
+                                Next
+                              </span>
+                            )}
                             {isFocusedSub && (
-                              <span className="font-sans font-semibold text-violet-600 dark:text-violet-300">
+                              <span className="font-sans font-medium text-violet-600/80 dark:text-violet-300/80">
                                 Active subtask
                               </span>
                             )}

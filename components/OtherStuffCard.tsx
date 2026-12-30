@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   FolderKanban,
+  Info,
   ListChecks,
   ListTodo,
   Moon,
@@ -28,10 +29,13 @@ import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import {
   addDaysToDateKey,
   BUILTIN_DAILY_ROUTINE_SECTIONS,
+  computeRoutineAndTodoOverview,
   formatTime12h,
   isOtherStuffDailyRoutine,
   isSectionDefaultDailyRoutine,
   LIMITS,
+  sortOtherStuffByOrder,
+  swapOtherStuffOrderIds,
   type MissionRoutineTemplate,
   type OtherStuffItem,
   type OtherStuffPriority,
@@ -39,8 +43,9 @@ import {
 
 interface OtherStuffCardProps {
   items: OtherStuffItem[];
+  itemOrder?: string[];
+  onReorderOrder?: (nextOrder: string[]) => void;
   todayDateKey: string;
-  realTodayKey?: string;
   onAddItem: (payload: {
     title: string;
     description?: string;
@@ -74,8 +79,6 @@ interface OtherStuffCardProps {
 
 type ViewMode = 'all' | 'routines' | 'todos' | 'sets';
 type StatusFilter = 'active' | 'done' | 'all';
-
-const ORDER_STORAGE_KEY = 'ruvo_other_stuff_order_v1';
 
 const PRESET_PARTS = [
   ...BUILTIN_DAILY_ROUTINE_SECTIONS,
@@ -124,27 +127,6 @@ const PRIORITY_UI: Record<
   },
 };
 
-function loadSavedOrder(): string[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(ORDER_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveOrder(ids: string[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(ids.slice(0, 400)));
-  } catch {
-    // Ignore storage errors gracefully
-  }
-}
-
 function formatShortDate(dateKey: string): string {
   if (!LIMITS.DATE_KEY_REGEX.test(dateKey)) return dateKey;
   return addDaysToDateKey(dateKey, 0).toLocaleDateString('en-US', {
@@ -176,8 +158,9 @@ function makeDraftStepId(): string {
 
 export function OtherStuffCard({
   items,
+  itemOrder = [],
+  onReorderOrder,
   todayDateKey,
-  realTodayKey,
   onAddItem,
   onToggleItem,
   onUpdateItem,
@@ -197,13 +180,15 @@ export function OtherStuffCard({
   const [customPartDraft, setCustomPartDraft] = useState('');
   const [draftIsRoutine, setDraftIsRoutine] = useState(true);
   const [showNotes, setShowNotes] = useState(false);
+  const [showHowItWorks, setShowHowItWorks] = useState(false);
 
   // Navigation & filter state
   const [viewMode, setViewMode] = useState<ViewMode>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [searchQuery, setSearchQuery] = useState('');
-  const [itemOrder, setItemOrder] = useState<string[]>(() => loadSavedOrder());
+  const [localOrder, setLocalOrder] = useState<string[]>([]);
   const [collapsedParts, setCollapsedParts] = useState<Record<string, boolean>>({});
+  const activeOrder = onReorderOrder ? itemOrder : localOrder;
 
   // Saved routine template builder state
   const [routineName, setRoutineName] = useState('');
@@ -232,62 +217,15 @@ export function OtherStuffCard({
     return Array.from(set);
   }, [items, routineTemplates]);
 
-  const counts = useMemo(() => {
-    let routinesTotal = 0;
-    let routinesDone = 0;
-    let todosTotal = 0;
-    let todosDone = 0;
-
-    for (const item of items) {
-      const isRoutine = isOtherStuffDailyRoutine(item, routineTemplates);
-      if (isRoutine) {
-        routinesTotal += 1;
-        if (item.completed) routinesDone += 1;
-      } else {
-        todosTotal += 1;
-        if (item.completed) todosDone += 1;
-      }
-    }
-
-    const total = items.length;
-    const done = routinesDone + todosDone;
-    const active = total - done;
-    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-
-    return {
-      total,
-      done,
-      active,
-      pct,
-      routinesTotal,
-      routinesDone,
-      todosTotal,
-      todosDone,
-      todosActive: todosTotal - todosDone,
-    };
-  }, [items, routineTemplates]);
-
-  const hasNewRealCalendarDay = Boolean(
-    realTodayKey &&
-      LIMITS.DATE_KEY_REGEX.test(realTodayKey) &&
-      realTodayKey > todayDateKey &&
-      counts.routinesDone > 0
+  const counts = useMemo(
+    () => computeRoutineAndTodoOverview(items, routineTemplates),
+    [items, routineTemplates]
   );
 
-  const sortedItems = useMemo(() => {
-    const orderIndex = new Map<string, number>();
-    itemOrder.forEach((id, idx) => orderIndex.set(id, idx));
-    return [...items].sort((a, b) => {
-      const ai = orderIndex.get(a.id);
-      const bi = orderIndex.get(b.id);
-      if (ai !== undefined && bi !== undefined) return ai - bi;
-      if (ai !== undefined) return -1;
-      if (bi !== undefined) return 1;
-      const pr = PRIORITY_UI[a.priority].rank - PRIORITY_UI[b.priority].rank;
-      if (pr !== 0) return pr;
-      return a.createdAtMs - b.createdAtMs;
-    });
-  }, [items, itemOrder]);
+  const sortedItems = useMemo(
+    () => sortOtherStuffByOrder(items, activeOrder),
+    [items, activeOrder]
+  );
 
   const modeScopedItems = useMemo(() => {
     return sortedItems.filter((item) => {
@@ -372,8 +310,6 @@ export function OtherStuffCard({
 
   const handleChangeSelectedPart = (nextPart: string) => {
     setSelectedPart(nextPart);
-    if (nextPart === '__custom__') return;
-    setDraftIsRoutine(isSectionDefaultDailyRoutine(nextPart, routineTemplates));
   };
 
   const moveItemInSection = (sectionItems: OtherStuffItem[], itemId: string, direction: -1 | 1) => {
@@ -381,15 +317,13 @@ export function OtherStuffCard({
     const swapIdx = idx + direction;
     if (idx < 0 || swapIdx < 0 || swapIdx >= sectionItems.length) return;
 
-    const currentIds = sortedItems.map((i) => i.id);
-    const aPos = currentIds.indexOf(sectionItems[idx].id);
-    const bPos = currentIds.indexOf(sectionItems[swapIdx].id);
-    if (aPos < 0 || bPos < 0) return;
-
-    const nextIds = [...currentIds];
-    [nextIds[aPos], nextIds[bPos]] = [nextIds[bPos], nextIds[aPos]];
-    setItemOrder(nextIds);
-    saveOrder(nextIds);
+    const nextIds = swapOtherStuffOrderIds(sortedItems, sectionItems[idx].id, sectionItems[swapIdx].id);
+    if (!nextIds) return;
+    if (onReorderOrder) {
+      onReorderOrder(nextIds);
+    } else {
+      setLocalOrder(nextIds);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -487,37 +421,45 @@ export function OtherStuffCard({
       <div className="px-4 sm:px-5 pt-4 pb-3.5 border-b border-slate-100 dark:border-[#1A2036] space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <ListTodo className="w-4 h-4 text-violet-500 shrink-0" aria-hidden="true" />
               <h2
                 id="other-stuff-heading"
                 className="font-display text-xs sm:text-sm font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100"
               >
-                Personal Routines &amp; To-Do List
+                Daily Routines &amp; To-Dos
               </h2>
+              <button
+                type="button"
+                aria-expanded={showHowItWorks}
+                onClick={() => setShowHowItWorks((v) => !v)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-violet-600 dark:hover:text-violet-300 hover:bg-slate-100 dark:hover:bg-[#161C32] transition-colors"
+              >
+                <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>How this works</span>
+              </button>
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               {counts.routinesTotal > 0 ? (
                 <span>
-                  <span className="font-medium text-slate-700 dark:text-slate-200">
+                  Routines{' '}
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
                     {counts.routinesDone}/{counts.routinesTotal}
                   </span>{' '}
-                  daily {counts.routinesTotal === 1 ? 'routine' : 'routines'}
+                  ({counts.routinesPct}%)
                 </span>
               ) : (
                 <span>No daily routines yet</span>
               )}
               <span aria-hidden="true"> · </span>
               <span>
-                <span className="font-medium text-slate-700 dark:text-slate-200">
+                Open to-dos{' '}
+                <span className="font-semibold text-slate-800 dark:text-slate-100">
                   {counts.todosActive}
-                </span>{' '}
-                to-do {counts.todosActive === 1 ? 'item' : 'items'} left
+                </span>
               </span>
               <span aria-hidden="true"> · </span>
-              <span className="text-emerald-600 dark:text-emerald-400">
-                Routines auto-reset each new day
-              </span>
+              <span>Separate from 100% score</span>
             </p>
           </div>
 
@@ -557,47 +499,64 @@ export function OtherStuffCard({
           </div>
         </div>
 
-        {/* Clean Integrated Progress Track */}
-        {counts.total > 0 && (
+        {/* Clean Integrated Routine Progress Track */}
+        {counts.routinesTotal > 0 && (
           <div className="flex items-center gap-2.5">
             <div
               className="flex-1 h-1.5 rounded-full bg-slate-100 dark:bg-[#151B31] overflow-hidden"
               role="progressbar"
-              aria-valuenow={counts.pct}
+              aria-valuenow={counts.routinesPct}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-label="Personal routines and to-do completion"
+              aria-label="Daily routines completion"
             >
               <div
                 className={`h-full transition-all duration-300 ${
-                  counts.pct === 100 ? 'bg-emerald-500' : 'bg-violet-500'
+                  counts.routinesPct === 100 ? 'bg-emerald-500' : 'bg-violet-500'
                 }`}
-                style={{ width: `${counts.pct}%` }}
+                style={{ width: `${counts.routinesPct}%` }}
               />
             </div>
             <span className="font-mono text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-              {counts.done}/{counts.total} ({counts.pct}%)
+              {counts.routinesDone}/{counts.routinesTotal} ({counts.routinesPct}%)
             </span>
           </div>
         )}
       </div>
 
-      {/* Real Calendar Midnight Notice (appears only when calendar date advanced ahead of active day & completed routines remain) */}
-      {hasNewRealCalendarDay && onResetRoutines && (
-        <div className="px-4 sm:px-5 py-2.5 bg-amber-500/[0.07] border-b border-amber-500/20 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <p className="text-amber-800 dark:text-amber-200">
-            It&apos;s already <span className="font-semibold">{formatShortDate(realTodayKey!)}</span>{' '}
-            while your checklist is on{' '}
-            <span className="font-medium">{formatShortDate(todayDateKey)}</span>.
+      {/* Collapsible Plain-English Guide */}
+      {showHowItWorks && (
+        <div
+          aria-label="How Daily Routines and To-Dos work"
+          className="px-4 sm:px-5 py-3 bg-slate-50/80 dark:bg-[#0B0F1A]/80 border-b border-slate-100 dark:border-[#1A2036] text-xs text-slate-600 dark:text-slate-300 space-y-2"
+        >
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <p className="font-semibold text-emerald-700 dark:text-emerald-400">Daily Routine</p>
+              <p className="mt-0.5 leading-relaxed">
+                Repeats every day. Resets unchecked <strong>only</strong> when you press{' '}
+                <strong>Start New Day</strong> (or click <strong>Reset</strong> yourself).
+              </p>
+            </div>
+            <div>
+              <p className="font-semibold text-slate-800 dark:text-slate-100">One-Off To-Do</p>
+              <p className="mt-0.5 leading-relaxed">
+                Stays on your list until you check it off or clear done items. Never resets back to
+                unchecked, and section resets never touch it.
+              </p>
+            </div>
+            <div>
+              <p className="font-semibold text-violet-700 dark:text-violet-300">Saved Set</p>
+              <p className="mt-0.5 leading-relaxed">
+                A reusable pack of routine steps you can add in one tap without duplicating steps
+                already in today&apos;s list.
+              </p>
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200/70 dark:border-[#1A2036]">
+            Your custom item order syncs across devices automatically. Nothing here affects your
+            100% daily score.
           </p>
-          <button
-            type="button"
-            onClick={() => onResetRoutines(realTodayKey)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition-colors whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Reset Routines for Today</span>
-          </button>
         </div>
       )}
 
@@ -611,7 +570,7 @@ export function OtherStuffCard({
                   Saved Daily Routine Sets
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Apply a routine set to add all its steps cleanly. Added steps repeat automatically every new day.
+                  Apply a saved set to add its steps in order. Added steps reset only when you press Start New Day or click Reset.
                 </p>
               </div>
               <button
@@ -829,7 +788,7 @@ export function OtherStuffCard({
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder={
                   draftIsRoutine
-                    ? 'Add daily routine step (resets unchecked tomorrow)...'
+                    ? 'Add daily routine step (resets on Start New Day)...'
                     : 'Add a one-off to-do or errand...'
                 }
                 aria-label="New routine or to-do item"
@@ -1040,13 +999,14 @@ export function OtherStuffCard({
                   <>
                     Switch to <strong>Done</strong> or <strong>All</strong> to review checked steps, or{' '}
                     {onResetRoutines && counts.routinesDone > 0
-                      ? 'reset your routines anytime.'
-                      : 'they will reset automatically on your next new day.'}
+                      ? 'click Reset routines anytime.'
+                      : 'they will reset when you press Start New Day.'}
                   </>
                 ) : (
                   <>
-                    Use <strong>Daily Routine</strong> for habits that reset automatically every new day, and{' '}
-                    <strong>One-Off To-Do</strong> for single errands.
+                    Use <strong>Daily Routine</strong> for habits that reset on{' '}
+                    <strong>Start New Day</strong>, and <strong>One-Off To-Do</strong> for single
+                    errands.
                   </>
                 )}
               </p>
@@ -1166,7 +1126,7 @@ export function OtherStuffCard({
                                     aria-label="Edit frequency"
                                     className="min-h-[36px] rounded-lg bg-white dark:bg-[#0D111E] border border-slate-200 dark:border-[#242B45] px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-100"
                                   >
-                                    <option value="routine">Daily Routine (resets daily)</option>
+                                    <option value="routine">Daily Routine (Start New Day reset)</option>
                                     <option value="todo">One-Off To-Do</option>
                                   </select>
                                 </div>
@@ -1203,7 +1163,7 @@ export function OtherStuffCard({
                           return (
                             <li
                               key={item.id}
-                              className="px-4 sm:px-5 py-3 flex items-start justify-between gap-2.5 hover:bg-slate-50/70 dark:hover:bg-[#12182B]/65 transition-colors"
+                              className="group px-4 sm:px-5 py-3 flex items-start justify-between gap-2.5 hover:bg-slate-50/70 dark:hover:bg-[#12182B]/65 transition-colors"
                             >
                               <div className="flex items-start gap-2 min-w-0 flex-1">
                                 <button
@@ -1289,14 +1249,14 @@ export function OtherStuffCard({
                                 </div>
                               </div>
 
-                              <div className="flex items-center gap-0.5 shrink-0">
+                              <div className="flex items-center gap-0.5 shrink-0 sm:opacity-60 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity">
                                 <button
                                   type="button"
                                   onClick={() => moveItemInSection(section.items, item.id, -1)}
                                   disabled={idx === 0}
                                   aria-label={`Move ${item.title} up`}
                                   title="Move up"
-                                  className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 rounded-lg transition-colors"
+                                  className="w-10 h-10 sm:w-8 sm:h-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 rounded-lg transition-colors"
                                 >
                                   <ArrowUp className="w-3.5 h-3.5" />
                                 </button>
@@ -1306,7 +1266,7 @@ export function OtherStuffCard({
                                   disabled={idx === section.items.length - 1}
                                   aria-label={`Move ${item.title} down`}
                                   title="Move down"
-                                  className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 rounded-lg transition-colors"
+                                  className="w-10 h-10 sm:w-8 sm:h-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 rounded-lg transition-colors"
                                 >
                                   <ArrowDown className="w-3.5 h-3.5" />
                                 </button>
@@ -1314,7 +1274,7 @@ export function OtherStuffCard({
                                   type="button"
                                   onClick={() => startEdit(item)}
                                   aria-label={`Edit ${item.title}`}
-                                  className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors"
+                                  className="w-10 h-10 sm:w-8 sm:h-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>

@@ -36,6 +36,7 @@ import {
   addWaveQuestionNote,
   addWaveToMission,
   adjustTaskFocusForManualMinutesDelta,
+  advanceNextAfterSubtaskCompleted,
   advanceNextAfterTaskCompleted,
   advanceWaveAnswered,
   appendTemplateSubtasks,
@@ -126,10 +127,14 @@ import {
   clearCompletedOneOffTodos,
   isOtherStuffDailyRoutine,
   isSectionDefaultDailyRoutine,
+  mergeOtherStuffOrder,
   resetDailyRoutinesForDate,
   rolloverOtherStuffForNewDay,
   sanitizeDailyMissionHistory,
   sanitizeOtherStuffList,
+  sanitizeOtherStuffOrder,
+  selectNewTemplateSteps,
+  setNextStudySubtask,
   addDismissedScheduleJobId,
   loadDismissedScheduleJobIds,
   materializeDueScheduledBacklogJobs,
@@ -196,6 +201,7 @@ import {
   saveLocalMistakes,
   saveLocalNextFocus,
   saveLocalOtherStuff,
+  saveLocalOtherStuffOrder,
   saveLocalQuestionMissions,
   saveLocalQuestionTemplates,
   saveLocalRecords,
@@ -248,6 +254,7 @@ import {
 } from './SwitchStopwatchDialog';
 import { DoctorDoomAmbientFX } from './DoctorDoomEffects';
 import { IronManAmbientFX } from './IronManStopwatch';
+import { ThorAmbientFX } from './ThorEffects';
 import { ErrorBoundary } from './ErrorBoundary';
 import { HabitsChecklist } from './HabitsChecklist';
 import {
@@ -450,6 +457,8 @@ function MizanWorkspace() {
     setMissionTemplates,
     missionHistory,
     setMissionHistory,
+    otherStuffOrder,
+    setOtherStuffOrder,
     studyViewPrefs,
     setStudyViewPrefs,
     coachChecklistState,
@@ -508,7 +517,10 @@ function MizanWorkspace() {
   useEffect(() => {
     missionHistoryRef.current = missionHistory;
   }, [missionHistory]);
-  const autoRolledOtherStuffSigRef = useRef<string>('');
+  const otherStuffOrderRef = useRef<string[]>(otherStuffOrder);
+  useEffect(() => {
+    otherStuffOrderRef.current = otherStuffOrder;
+  }, [otherStuffOrder]);
 
   const showToast = useCallback((msg: string) => {
     setFeedbackMessage(msg);
@@ -759,10 +771,12 @@ function MizanWorkspace() {
     [setNextFocus, nextFocusRef, syncUserPreferences]
   );
 
-  const activeNextTaskId = useMemo(
-    () => sanitizeNextStudyFocus(nextFocus, dailyState.studyTasks, dailyState.dateKey).activeTaskId,
+  const sanitizedNextFocus = useMemo(
+    () => sanitizeNextStudyFocus(nextFocus, dailyState.studyTasks, dailyState.dateKey),
     [nextFocus, dailyState.studyTasks, dailyState.dateKey]
   );
+  const activeNextTaskId = sanitizedNextFocus.activeTaskId;
+  const activeNextSubtaskId = sanitizedNextFocus.activeSubtaskId ?? null;
 
   const handleSetNextTask = (taskId: string) => {
     updateNextFocusState((prev) =>
@@ -1424,6 +1438,15 @@ function MizanWorkspace() {
     }
 
     commitSelectStopwatchTask(taskId);
+    updateNextFocusState((prev) =>
+      setNextStudyTask(
+        prev,
+        taskId,
+        dailyState.studyTasks,
+        dailyState.dateKey,
+        preferredSubtaskByTask[taskId] ?? undefined
+      )
+    );
     if (options?.openFocusTab) {
       setActiveTab('focus');
     }
@@ -1491,6 +1514,9 @@ function MizanWorkspace() {
     }
 
     commitPreferredSubtaskPref(taskId, subtaskId);
+    updateNextFocusState((prev) =>
+      setNextStudySubtask(prev, taskId, subtaskId, dailyState.studyTasks, dailyState.dateKey)
+    );
     if (subtaskId && subtaskId !== prevSubtaskId) {
       if (target && target.timerStartedAt !== undefined && target.timerFinishedAt === undefined) {
         const now = getEventTimestampMs();
@@ -1527,6 +1553,15 @@ function MizanWorkspace() {
             : t
         );
         persistState(buildStateWithSharedElapsed(nextTasks, now, 'preserve'));
+        updateNextFocusState((prev) =>
+          setNextStudySubtask(
+            prev,
+            pending.fromTaskId,
+            pending.toSubtaskId!,
+            nextTasks,
+            dailyState.dateKey
+          )
+        );
         return;
       }
 
@@ -1543,6 +1578,15 @@ function MizanWorkspace() {
           return pauseStudyTaskFocus(switched, now);
         });
         persistState(buildStateWithSharedElapsed(nextTasks, now, 'preserve'));
+        updateNextFocusState((prev) =>
+          setNextStudySubtask(
+            prev,
+            pending.fromTaskId,
+            pending.toSubtaskId!,
+            nextTasks,
+            dailyState.dateKey
+          )
+        );
         showToast(
           `Paused "${(pending.fromSubtaskTitle ?? 'subtask').slice(0, 32)}" and switched to Step ${pending.toSubtaskStepNumber ?? ''}.`
         );
@@ -1623,7 +1667,13 @@ function MizanWorkspace() {
         updateNextFocusState((prev) =>
           completedWholeTask
             ? advanceNextAfterTaskCompleted(prev, pending.fromTaskId, nextTasks, dailyState.dateKey)
-            : noteStudyTaskActivity(prev, pending.fromTaskId, nextTasks, dailyState.dateKey)
+            : setNextStudySubtask(
+                prev,
+                pending.fromTaskId,
+                pending.toSubtaskId!,
+                nextTasks,
+                dailyState.dateKey
+              )
         );
         showToast(
           completedWholeTask
@@ -1637,6 +1687,15 @@ function MizanWorkspace() {
     if (pending.kind === 'task') {
       if (action === 'continue-and-switch') {
         commitSelectStopwatchTask(pending.toTaskId);
+        updateNextFocusState((prev) =>
+          setNextStudyTask(
+            prev,
+            pending.toTaskId,
+            dailyState.studyTasks,
+            dailyState.dateKey,
+            preferredSubtaskByTask[pending.toTaskId] ?? undefined
+          )
+        );
         if (pending.openFocusTab) {
           setActiveTab('focus');
         }
@@ -1649,6 +1708,15 @@ function MizanWorkspace() {
         );
         persistState(buildStateWithSharedElapsed(nextTasks, now, 'preserve'));
         commitSelectStopwatchTask(pending.toTaskId);
+        updateNextFocusState((prev) =>
+          setNextStudyTask(
+            prev,
+            pending.toTaskId,
+            nextTasks,
+            dailyState.dateKey,
+            preferredSubtaskByTask[pending.toTaskId] ?? undefined
+          )
+        );
         if (pending.openFocusTab) {
           setActiveTab('focus');
         }
@@ -1722,9 +1790,13 @@ function MizanWorkspace() {
           }
         }
         updateNextFocusState((prev) =>
-          completedWholeTask
-            ? advanceNextAfterTaskCompleted(prev, pending.fromTaskId, nextTasks, dailyState.dateKey)
-            : noteStudyTaskActivity(prev, pending.fromTaskId, nextTasks, dailyState.dateKey)
+          setNextStudyTask(
+            prev,
+            pending.toTaskId,
+            nextTasks,
+            dailyState.dateKey,
+            preferredSubtaskByTask[pending.toTaskId] ?? undefined
+          )
         );
         commitSelectStopwatchTask(pending.toTaskId);
         if (pending.openFocusTab) {
@@ -2289,6 +2361,7 @@ function MizanWorkspace() {
     }
 
     if (completedWholeTask) {
+      commitPreferredSubtaskPref(taskId, null);
       updateNextFocusState((prev) =>
         advanceNextAfterTaskCompleted(prev, taskId, nextTasks, dailyState.dateKey)
       );
@@ -2296,9 +2369,23 @@ function MizanWorkspace() {
         `Finished "${subTitle.slice(0, 36)}" and completed the full task in ${taskSubject}!`
       );
     } else {
-      updateNextFocusState((prev) =>
-        noteStudyTaskActivity(prev, taskId, nextTasks, dailyState.dateKey)
+      const nextFocusState = advanceNextAfterSubtaskCompleted(
+        nextFocusRef.current,
+        taskId,
+        subtaskId,
+        nextTasks,
+        dailyState.dateKey
       );
+      updateNextFocusState(() => nextFocusState);
+      if (
+        preferredSubtaskByTask[taskId] === subtaskId ||
+        nextFocusState.activeTaskId === taskId
+      ) {
+        commitPreferredSubtaskPref(
+          taskId,
+          nextFocusState.activeTaskId === taskId ? nextFocusState.activeSubtaskId ?? null : null
+        );
+      }
       if (subTitle) {
         showToast(
           loggedMin !== undefined
@@ -3227,6 +3314,8 @@ function MizanWorkspace() {
     otherStuffRef.current = nextList;
     setOtherStuff(nextList);
     saveLocalOtherStuff(nextList);
+    const mergedOrder = mergeOtherStuffOrder([...otherStuffOrderRef.current, clean.id], nextList);
+    commitOtherStuffOrder(mergedOrder);
     recordMissionHistorySnapshot(nextList, clean.dateKey);
 
     if (canCloudSync && user) {
@@ -3311,6 +3400,9 @@ function MizanWorkspace() {
     otherStuffRef.current = nextList;
     setOtherStuff(nextList);
     saveLocalOtherStuff(nextList);
+    if (otherStuffOrderRef.current.includes(id)) {
+      commitOtherStuffOrder(otherStuffOrderRef.current.filter((itemId) => itemId !== id));
+    }
     recordMissionHistorySnapshot(nextList, target?.dateKey ?? dailyState.dateKey);
 
     if (canCloudSync && user) {
@@ -3796,8 +3888,19 @@ function MizanWorkspace() {
     [setMissionHistory, syncUserPreferences]
   );
 
+  const commitOtherStuffOrder = useCallback(
+    (nextOrder: ReadonlyArray<string>) => {
+      const clean = sanitizeOtherStuffOrder(nextOrder);
+      otherStuffOrderRef.current = clean;
+      setOtherStuffOrder(clean);
+      saveLocalOtherStuffOrder(clean);
+      syncUserPreferences({ otherStuffOrder: clean });
+    },
+    [setOtherStuffOrder, syncUserPreferences]
+  );
+
   const recordMissionHistorySnapshot = (nextItems: OtherStuffItem[], dateKey: string) => {
-    const stats = computeDailyMissionsStats(nextItems, dateKey);
+    const stats = computeDailyMissionsStats(nextItems, dateKey, missionTemplatesRef.current);
     commitMissionHistoryEntry({
       dateKey,
       done: stats.done,
@@ -3856,31 +3959,6 @@ function MizanWorkspace() {
     [canCloudSync, clearLocalIfSynced, commitMissionHistoryEntry, reportTargetSyncError, setOtherStuff, user]
   );
 
-  useEffect(() => {
-    if (!hydrated) return;
-    const staleItems = otherStuff.filter((item) => {
-      if (!LIMITS.DATE_KEY_REGEX.test(item.dateKey) || item.dateKey >= dailyState.dateKey) {
-        return false;
-      }
-      if (isOtherStuffDailyRoutine(item, missionTemplates)) return true;
-      return item.completed;
-    });
-    if (staleItems.length === 0) return;
-
-    const signature = `${dailyState.dateKey}::${staleItems.map((i) => `${i.id}:${i.dateKey}`).join(',')}`;
-    if (autoRolledOtherStuffSigRef.current === signature) return;
-    autoRolledOtherStuffSigRef.current = signature;
-
-    let cancelled = false;
-    Promise.resolve().then(() => {
-      if (cancelled) return;
-      void runOtherStuffRollover(dailyState.dateKey, dailyState.dateKey);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [hydrated, otherStuff, dailyState.dateKey, missionTemplates, runOtherStuffRollover]);
-
   const handleResetOtherStuffRoutines = async (
     targetDateKey?: string,
     sectionName?: string
@@ -3890,16 +3968,15 @@ function MizanWorkspace() {
         ? targetDateKey
         : dailyState.dateKey;
 
-    // Record existing progress for dates being reset before unchecking them.
+    // Record existing progress for routine dates being reset before unchecking them.
     const currentItems = otherStuffRef.current;
     const dateKeysToArchive = new Set<string>();
     for (const item of currentItems) {
-      if (
-        (!sectionName && isOtherStuffDailyRoutine(item, missionTemplatesRef.current)) ||
-        (sectionName && ((item.subject ?? '').trim() || 'General To-Do') === sectionName)
-      ) {
-        if (item.completed) dateKeysToArchive.add(item.dateKey);
+      if (!isOtherStuffDailyRoutine(item, missionTemplatesRef.current)) continue;
+      if (sectionName && ((item.subject ?? '').trim() || 'General To-Do') !== sectionName) {
+        continue;
       }
+      if (item.completed) dateKeysToArchive.add(item.dateKey);
     }
     for (const dk of dateKeysToArchive) {
       recordMissionHistorySnapshot(currentItems, dk);
@@ -3991,21 +4068,16 @@ function MizanWorkspace() {
   };
 
   const handleApplyMissionRoutine = async (template: MissionRoutineTemplate) => {
-    const existingTitles = new Set(
-      otherStuff
-        .filter((i) => i.dateKey === dailyState.dateKey)
-        .map((i) => i.title.trim().toLowerCase())
-    );
-    let added = 0;
-    const addedItems: OtherStuffItem[] = [];
-    const nextItems = [...otherStuff];
-    for (const step of template.steps) {
-      const key = step.title.trim().toLowerCase();
-      if (!key || existingTitles.has(key)) continue;
-      existingTitles.add(key);
-      const now = getEventTimestampMs();
-      const item: OtherStuffItem = {
-        id: `oth_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    const stepsToAdd = selectNewTemplateSteps(otherStuff, template, dailyState.dateKey);
+    if (stepsToAdd.length === 0) {
+      showToast(`"${template.name}" steps are already in today’s list.`);
+      return;
+    }
+    const baseNow = getEventTimestampMs();
+    const addedItems: OtherStuffItem[] = stepsToAdd.map((step, idx) => {
+      const ts = baseNow + idx;
+      return {
+        id: `oth_${ts.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
         title: step.title,
         description: step.description,
         subject: template.name.trim().slice(0, 48),
@@ -4013,21 +4085,19 @@ function MizanWorkspace() {
         completed: false,
         priority: step.priority,
         dateKey: dailyState.dateKey,
-        createdAtMs: now,
-        updatedAtMs: now,
+        createdAtMs: ts,
+        updatedAtMs: ts,
       };
-      nextItems.push(item);
-      addedItems.push(item);
-      added += 1;
-    }
-    if (added === 0) {
-      showToast(`"${template.name}" steps are already in today’s list.`);
-      return;
-    }
-    const clean = sanitizeOtherStuffList(nextItems, dailyState.dateKey);
+    });
+    const clean = sanitizeOtherStuffList([...otherStuff, ...addedItems], dailyState.dateKey);
     otherStuffRef.current = clean;
     setOtherStuff(clean);
     saveLocalOtherStuff(clean);
+    const mergedOrder = mergeOtherStuffOrder(
+      [...otherStuffOrderRef.current, ...addedItems.map((i) => i.id)],
+      clean
+    );
+    commitOtherStuffOrder(mergedOrder);
     recordMissionHistorySnapshot(clean, dailyState.dateKey);
 
     if (canCloudSync && user) {
@@ -4039,7 +4109,9 @@ function MizanWorkspace() {
       }
     }
 
-    showToast(`Added ${added} daily routine ${added === 1 ? 'step' : 'steps'} from "${template.name}".`);
+    showToast(
+      `Added ${addedItems.length} daily routine ${addedItems.length === 1 ? 'step' : 'steps'} from "${template.name}".`
+    );
   };
 
   const handleDeleteMissionRoutine = (templateId: string) => {
@@ -4082,7 +4154,7 @@ function MizanWorkspace() {
     }
 
     showToast(
-      `Sent "${clean.title}" to Other Stuff on Overview (${clean.priority} priority kept).`
+      `Sent "${clean.title}" to Daily Routines & To-Dos (${clean.priority} priority kept).`
     );
   };
 
@@ -4183,13 +4255,28 @@ function MizanWorkspace() {
     const updatedTask = nextTasks.find((t) => t.id === taskId);
     if (updatedTask) {
       if (!wasCompleted && updatedTask.completed) {
+        commitPreferredSubtaskPref(taskId, null);
         updateNextFocusState((prev) =>
           advanceNextAfterTaskCompleted(prev, taskId, nextTasks, dailyState.dateKey)
         );
       } else if (checkingSubtask && !updatedTask.completed) {
-        updateNextFocusState((prev) =>
-          noteStudyTaskActivity(prev, taskId, nextTasks, dailyState.dateKey)
+        const nextFocusState = advanceNextAfterSubtaskCompleted(
+          nextFocusRef.current,
+          taskId,
+          subtaskId,
+          nextTasks,
+          dailyState.dateKey
         );
+        updateNextFocusState(() => nextFocusState);
+        if (
+          preferredSubtaskByTask[taskId] === subtaskId ||
+          nextFocusState.activeTaskId === taskId
+        ) {
+          commitPreferredSubtaskPref(
+            taskId,
+            nextFocusState.activeTaskId === taskId ? nextFocusState.activeSubtaskId ?? null : null
+          );
+        }
       }
     }
   };
@@ -5305,6 +5392,7 @@ function MizanWorkspace() {
     <div id="top" className="min-h-screen flex bg-[#F5F7FB] dark:bg-[#080D18] transition-colors">
       <DoctorDoomAmbientFX />
       <IronManAmbientFX />
+      <ThorAmbientFX />
       <SidebarNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -5522,6 +5610,7 @@ function MizanWorkspace() {
                         localFocusPausedAtMs={localFocusPausedAtMs}
                         templates={templates}
                         nextTaskId={activeNextTaskId}
+                        nextSubtaskId={activeNextSubtaskId}
                         onSetNextTask={handleSetNextTask}
                         onDismissNextTask={handleDismissNextTask}
                         onAddTask={handleAddTask}
@@ -5643,8 +5732,9 @@ function MizanWorkspace() {
 
                   <OtherStuffCard
                     items={otherStuff}
+                    itemOrder={otherStuffOrder}
+                    onReorderOrder={commitOtherStuffOrder}
                     todayDateKey={dailyState.dateKey}
-                    realTodayKey={realTodayKey}
                     onAddItem={handleAddOtherStuff}
                     onToggleItem={handleToggleOtherStuff}
                     onUpdateItem={handleUpdateOtherStuff}
@@ -5691,6 +5781,7 @@ function MizanWorkspace() {
                     localFocusPausedAtMs={localFocusPausedAtMs}
                     templates={templates}
                     nextTaskId={activeNextTaskId}
+                    nextSubtaskId={activeNextSubtaskId}
                     onSetNextTask={handleSetNextTask}
                     onDismissNextTask={handleDismissNextTask}
                     onAddTask={handleAddTask}
@@ -5776,6 +5867,7 @@ function MizanWorkspace() {
                   preferredSubtaskByTask={preferredSubtaskByTask}
                   onChangePreferredSubtask={handleChangePreferredSubtask}
                   nextTaskId={activeNextTaskId}
+                  nextSubtaskId={activeNextSubtaskId}
                   onSetNextTask={handleSetNextTask}
                   onStartTaskTimer={handleStartTaskTimer}
                   onPauseTaskFocus={handlePauseTaskFocus}

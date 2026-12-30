@@ -309,6 +309,12 @@
     color: #fbf4ec;
   }
 
+  html.dark[data-surface="thor-stormbreaker"],
+  html.dark[data-surface="thor-stormbreaker"] body {
+    background-color: #05080f;
+    color: #edf2f9;
+  }
+
   html:not(.dark)[data-surface="porcelain-blue"],
   html:not(.dark)[data-surface="porcelain-blue"] body {
     background-color: #f0f5fc;
@@ -2749,6 +2755,211 @@ html.dark:is([data-surface="iron-man-mark-7"], [data-surface="iron-man-mark-85"]
   box-shadow:
     0 0 0 1px rgba(234, 185, 73, 0.34),
     0 0 16px rgba(185, 28, 28, 0.24);
+}
+
+/* ==========================================================================
+   67. Thor · God of Thunder (Hammered Uru Steel, Antique Gold & Storm Plasma)
+   ========================================================================== */
+
+html.dark[data-surface="thor-stormbreaker"] {
+  --ruvo-canvas: #05080f;
+  --ruvo-chrome: #080c16;
+  --ruvo-card: #0b121f;
+  --ruvo-inner: #10192a;
+  --ruvo-elevated: #162238;
+  --ruvo-border-subtle: #1c2a42;
+  --ruvo-border: #2a3e5e;
+  --ruvo-accent: #3b9eff;
+  --ruvo-accent-hover: #5cb0ff;
+  --ruvo-accent-pressed: #2584e0;
+  --ruvo-on-accent: #050a14;
+
+  --color-violet-50: #edf6ff;
+  --color-violet-100: #d4e9ff;
+  --color-violet-200: #a8d4ff;
+  --color-violet-300: #76baff;
+  --color-violet-400: #4ca5ff;
+  --color-violet-500: #3b9eff;
+  --color-violet-600: #3b9eff;
+  --color-violet-700: #2584e0;
+  --color-violet-800: #175da3;
+  --color-violet-900: #0e3866;
+  --color-violet-950: #050a14;
+  --color-indigo-400: #76baff;
+  --color-indigo-500: #3b9eff;
+  --color-indigo-600: #2584e0;
+  --color-indigo-700: #175da3;
+
+  --thor-gold: #c9a048;
+  --thor-copper: #d97a26;
+}
+
+@keyframes thor-intro-fade {
+  0% { opacity: 0; background-color: rgba(3, 6, 12, 0); }
+  16% { opacity: 1; background-color: rgba(3, 6, 12, 0.54); }
+  62% { opacity: 1; background-color: rgba(3, 6, 12, 0.22); }
+  100% { opacity: 0; background-color: rgba(3, 6, 12, 0); }
+}
+
+@keyframes thor-horizon-slash {
+  0% { transform: translateX(-115%) skewX(-20deg); opacity: 0; }
+  20% { opacity: 0.92; }
+  58% { transform: translateX(115%) skewX(-20deg); opacity: 0.34; }
+  100% { transform: translateX(140%) skewX(-20deg); opacity: 0; }
+}
+
+@keyframes thor-wordmark-rise {
+  0% { opacity: 0; transform: translateY(7px) scale(0.97); letter-spacing: 0.92em; filter: blur(3px); }
+  24% { opacity: 0.96; transform: translateY(0) scale(1); letter-spacing: 0.72em; filter: blur(0px); }
+  74% { opacity: 0.88; transform: translateY(0) scale(1); letter-spacing: 0.68em; filter: blur(0px); }
+  100% { opacity: 0; transform: translateY(-4px) scale(1.01); letter-spacing: 0.76em; filter: blur(2px); }
+}
+
+.thor-intro-overlay {
+  animation: thor-intro-fade 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.thor-intro-slash {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 42%,
+    rgba(184, 230, 255, 0.14) 48%,
+    rgba(43, 155, 255, 0.38) 50%,
+    rgba(240, 248, 255, 0.18) 52%,
+    transparent 58%,
+    transparent 100%
+  );
+  animation: thor-horizon-slash 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.thor-intro-wordmark {
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.96), 0 0 22px rgba(43, 155, 255, 0.28);
+  animation: thor-wordmark-rise 2.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thor-intro-overlay,
+  .thor-intro-slash,
+  .thor-intro-wordmark {
+    animation: none !important;
+  }
+}
+
+html.dark[data-surface="thor-stormbreaker"] #top {
+  position: relative;
+  isolation: isolate;
+  background-color: #05080f;
+  background-image:
+    radial-gradient(ellipse 76% 44% at 72% -8%, rgba(28, 72, 134, 0.26), transparent 64%),
+    radial-gradient(ellipse 56% 40% at 14% 104%, rgba(16, 42, 86, 0.22), transparent 62%),
+    radial-gradient(circle at 50% 30%, rgba(201, 160, 72, 0.03), transparent 56%),
+    repeating-linear-gradient(
+      128deg,
+      rgba(180, 204, 232, 0.014) 0px,
+      rgba(180, 204, 232, 0.014) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(rgba(255, 255, 255, 0.016) 1px, transparent 0);
+  background-size: auto, auto, auto, auto, 4px 4px;
+  background-attachment: fixed;
+}
+
+html.dark[data-surface="thor-stormbreaker"] #top > aside,
+html.dark[data-surface="thor-stormbreaker"] #top main {
+  position: relative;
+  z-index: 10;
+}
+
+html.dark[data-surface="thor-stormbreaker"] main :is(.rounded-2xl, .rounded-xl).border {
+  background-image: linear-gradient(
+    168deg,
+    rgba(196, 218, 244, 0.04) 0%,
+    rgba(11, 18, 31, 0) 34%,
+    rgba(3, 6, 12, 0.24) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(212, 228, 248, 0.09),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.48),
+    0 14px 36px rgba(0, 0, 0, 0.56);
+  transition: border-color 220ms ease, box-shadow 220ms ease;
+}
+
+html.dark[data-surface="thor-stormbreaker"] main :is(.rounded-2xl).border:hover {
+  border-color: rgba(142, 164, 192, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(224, 236, 250, 0.16),
+    0 18px 42px rgba(0, 0, 0, 0.68),
+    0 0 0 1px rgba(43, 155, 255, 0.14);
+}
+
+html.dark[data-surface="thor-stormbreaker"] aside {
+  border-color: rgba(201, 160, 72, 0.18);
+  background-image: linear-gradient(
+    180deg,
+    rgba(12, 20, 36, 0.94) 0%,
+    rgba(6, 10, 18, 0.98) 100%
+  );
+  box-shadow: 6px 0 36px rgba(0, 0, 0, 0.62);
+}
+
+html.dark[data-surface="thor-stormbreaker"] header {
+  border-color: rgba(201, 160, 72, 0.14);
+  background-image: linear-gradient(
+    90deg,
+    rgba(142, 164, 192, 0.04) 0%,
+    transparent 45%,
+    rgba(201, 160, 72, 0.035) 100%
+  );
+}
+
+html.dark[data-surface="thor-stormbreaker"] .bg-violet-600.text-white {
+  background-image: linear-gradient(180deg, #4da8ff 0%, #2b9bff 56%, #1f80de 100%);
+  color: #050a14;
+  border: 1px solid rgba(184, 230, 255, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(240, 248, 255, 0.44),
+    0 4px 16px rgba(0, 0, 0, 0.5),
+    0 0 14px rgba(43, 155, 255, 0.18);
+  transition: box-shadow 180ms ease, filter 180ms ease, border-color 180ms ease;
+}
+
+html.dark[data-surface="thor-stormbreaker"] .bg-violet-600.text-white:hover:not(:disabled) {
+  filter: brightness(1.06);
+  border-color: rgba(184, 230, 255, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(240, 248, 255, 0.58),
+    0 6px 20px rgba(0, 0, 0, 0.54),
+    0 0 18px rgba(43, 155, 255, 0.28);
+}
+
+html.dark[data-surface="thor-stormbreaker"] ::selection {
+  background-color: rgba(43, 155, 255, 0.28);
+  color: #f0f8ff;
+}
+
+html.dark[data-surface="thor-stormbreaker"] ::-webkit-scrollbar-track {
+  background: #05080f;
+}
+
+html.dark[data-surface="thor-stormbreaker"] ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #1f304a, #324b70);
+  border-radius: 9999px;
+  border: 2px solid #05080f;
+}
+
+html.dark[data-surface="thor-stormbreaker"] ::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #2b4469, #3b9eff88);
+}
+
+html.dark[data-surface="thor-stormbreaker"] .thor-theme-card-glow {
+  border-color: rgba(201, 160, 72, 0.72) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(232, 203, 125, 0.24),
+    0 0 14px rgba(43, 155, 255, 0.22);
 }
 
 /* ==========================================================================

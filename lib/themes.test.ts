@@ -48,9 +48,9 @@ function contrastRatio(hexA: string, hexB: string): number {
   return (bright + 0.05) / (dark + 0.05);
 }
 
-test('SURFACE_THEMES provides all 66 curated color themes (53 dark, 13 light) with Obsidian Blue default', () => {
-  assert.equal(SURFACE_THEMES.length, 66);
-  assert.equal(DARK_SURFACE_IDS.length, 53);
+test('SURFACE_THEMES provides all 67 curated color themes (54 dark, 13 light) with Obsidian Blue default', () => {
+  assert.equal(SURFACE_THEMES.length, 67);
+  assert.equal(DARK_SURFACE_IDS.length, 54);
   assert.equal(LIGHT_SURFACE_IDS.length, 13);
   assert.equal(DEFAULT_SURFACE, 'obsidian-blue');
   assert.equal(DEFAULT_DARK_SURFACE, 'obsidian-blue');
@@ -100,6 +100,7 @@ test('SURFACE_THEMES provides all 66 curated color themes (53 dark, 13 light) wi
     'doctor-doom': { canvas: '#050706', card: '#0C100E', accent: '#28C76F' },
     'iron-man-mark-7': { canvas: '#0B0607', card: '#140B0C', accent: '#D4AF37' },
     'iron-man-mark-85': { canvas: '#090507', card: '#120A0E', accent: '#EAB949' },
+    'thor-stormbreaker': { canvas: '#05080F', card: '#0B121F', accent: '#3B9EFF' },
     'cloud-white': { canvas: '#F5F7FB', card: '#FFFFFF', accent: '#2563EB' },
     'warm-paper': { canvas: '#F5F0E6', card: '#FFF9EF', accent: '#9A6A3A' },
     'porcelain-blue': { canvas: '#F0F5FC', card: '#FFFFFF', accent: '#477DBB' },
@@ -320,6 +321,7 @@ test('Doctor Doom lightning generator produces valid branching bolts and flicker
 
   assert.equal(normalizeDoomWatchStyle('chronometer'), 'chronometer');
   assert.equal(normalizeDoomWatchStyle('armor'), 'armor');
+  assert.equal(normalizeDoomWatchStyle('sovereign'), 'sovereign');
   assert.equal(normalizeDoomWatchStyle('invalid'), 'chronometer');
   assert.equal(normalizeDoomWatchStyle(null), 'chronometer');
 

@@ -60,7 +60,7 @@
         },
         "nextFocus": {
           "type": "object",
-          "description": "Next-task focus pin state (dateKey, activeTaskId, dismissedTaskIds)."
+          "description": "Next-task focus pin state (dateKey, activeTaskId, optional activeSubtaskId, dismissedTaskIds)."
         },
         "backlogPrefs": {
           "type": "object",
@@ -72,11 +72,15 @@
         },
         "missionTemplates": {
           "type": "array",
-          "description": "Optional reusable Daily Mission routine templates (max 100)."
+          "description": "Optional reusable Daily Routines saved sets (max 100)."
         },
         "missionHistory": {
           "type": "array",
-          "description": "Optional standalone Daily Mission completion history entries (max 1000). Never affects Overall Progress."
+          "description": "Optional standalone Daily Routines & To-Dos completion history entries (max 1000). Never affects Overall Progress."
+        },
+        "otherStuffOrder": {
+          "type": "array",
+          "description": "Optional custom ordering of Daily Routines & To-Dos item IDs synced across devices (max 500)."
         },
         "studyViewPrefs": {
           "type": "object",

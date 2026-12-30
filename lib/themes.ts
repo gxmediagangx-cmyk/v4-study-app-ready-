@@ -68,6 +68,7 @@ export type SurfaceThemeId =
   | 'doctor-doom'
   | 'iron-man-mark-7'
   | 'iron-man-mark-85'
+  | 'thor-stormbreaker'
   // Light (13 total: 8 existing + 5 eye-comfort matte paper)
   | 'cloud-white'
   | 'warm-paper'
@@ -1007,6 +1008,25 @@ export const SURFACE_THEMES: readonly SurfaceThemeOption[] = [
       text: '#FBF4EC',
       accent: '#EAB949',
       onAccent: '#090507',
+    },
+  },
+  {
+    id: 'thor-stormbreaker',
+    name: 'Thor · God of Thunder',
+    mode: 'dark',
+    category: 'royale-cosmic',
+    description: 'Hammered Uru steel, burnished gold, maritime storm clouds & dual-ring Stormbreaker watch',
+    preview: {
+      canvas: '#05080F',
+      chrome: '#080C16',
+      card: '#0B121F',
+      inner: '#10192A',
+      elevated: '#162238',
+      borderSubtle: '#1C2A42',
+      border: '#2A3E5E',
+      text: '#EDF2F9',
+      accent: '#3B9EFF',
+      onAccent: '#050A14',
     },
   },
 

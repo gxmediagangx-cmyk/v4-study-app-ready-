@@ -12,6 +12,7 @@ import {
   sanitizeMistakeCoachSummaries,
   sanitizeMistakesList,
   sanitizeOtherStuffList,
+  sanitizeOtherStuffOrder,
   sanitizeQuestionMissions,
   sanitizeQuestionTemplates,
   sanitizeRetainedTaskTimers,
@@ -54,6 +55,7 @@ const STORAGE_TEMPLATES_KEY = 'ruvo_study_templates_v1';
 const STORAGE_SCHEDULE_KEY = 'ruvo_weekly_schedule_v1';
 const STORAGE_MISTAKES_KEY = 'ruvo_mistakes_v1';
 const STORAGE_OTHER_STUFF_KEY = 'ruvo_other_stuff_v1';
+const STORAGE_OTHER_STUFF_ORDER_KEY = 'ruvo_other_stuff_order_v1';
 const STORAGE_CODEX_PAIRING_KEY = 'ruvo_codex_pairing_v1';
 const STORAGE_AVATAR_KEY = 'ruvo_selected_avatar_v1';
 const STORAGE_NEXT_FOCUS_KEY = 'ruvo_next_study_focus_v1';
@@ -490,6 +492,10 @@ export function loadLocalNextFocus(dateKey: string): NextStudyFocusState {
     return {
       dateKey,
       activeTaskId: typeof parsed.activeTaskId === 'string' ? parsed.activeTaskId : null,
+      activeSubtaskId:
+        typeof parsed.activeSubtaskId === 'string' && parsed.activeSubtaskId.length > 0
+          ? parsed.activeSubtaskId
+          : null,
       dismissedTaskIds: Array.isArray(parsed.dismissedTaskIds)
         ? parsed.dismissedTaskIds.filter((x): x is string => typeof x === 'string')
         : [],
@@ -687,6 +693,29 @@ export function saveLocalMissionHistory(entries: DailyMissionHistoryEntry[]): vo
     window.localStorage.setItem(
       STORAGE_MISSION_HISTORY_KEY,
       JSON.stringify(sanitizeDailyMissionHistory(entries))
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadLocalOtherStuffOrder(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_OTHER_STUFF_ORDER_KEY);
+    if (!raw) return [];
+    return sanitizeOtherStuffOrder(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalOtherStuffOrder(order: ReadonlyArray<string>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_OTHER_STUFF_ORDER_KEY,
+      JSON.stringify(sanitizeOtherStuffOrder(order))
     );
   } catch {
     // Ignore storage quota errors gracefully

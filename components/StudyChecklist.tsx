@@ -86,6 +86,7 @@ interface StudyChecklistProps {
   localFocusPausedAtMs?: number | null;
   templates: StudyTemplate[];
   nextTaskId?: string | null;
+  nextSubtaskId?: string | null;
   onSetNextTask?: (taskId: string) => void;
   onDismissNextTask?: (taskId: string) => void;
   onAddTask: (
@@ -164,6 +165,7 @@ export function StudyChecklist({
   localFocusPausedAtMs = null,
   templates,
   nextTaskId = null,
+  nextSubtaskId = null,
   onSetNextTask,
   onDismissNextTask,
   onAddTask,
@@ -2166,6 +2168,12 @@ export function StudyChecklist({
                                 <ul className="space-y-1.5" aria-label={`Subtasks for ${task.title}`}>
                                   {subtasks.map((sub, subIdx) => {
                                     const isCancelled = Boolean(sub.cancelled);
+                                    const isNextSubtask =
+                                      isNext &&
+                                      !isCancelled &&
+                                      !sub.completed &&
+                                      Boolean(nextSubtaskId) &&
+                                      sub.id === nextSubtaskId;
                                     const isEditingSub =
                                       editingSubtask?.taskId === task.id &&
                                       editingSubtask?.subtaskId === sub.id;
@@ -2238,6 +2246,8 @@ export function StudyChecklist({
                                             ? 'bg-violet-500/15 border-violet-500/60 ring-1 ring-violet-500'
                                             : isCancelled
                                             ? 'opacity-65 bg-slate-50/40 dark:bg-white/[0.015] border-dashed border-slate-200/60 dark:border-white/[0.05]'
+                                            : isNextSubtask
+                                            ? 'bg-violet-500/[0.08] border-violet-500/45 border-l-2 border-l-violet-500'
                                             : sub.isBonus
                                             ? 'bg-amber-500/[0.04] border-amber-500/20'
                                             : 'bg-slate-50/70 dark:bg-white/[0.025] border-slate-200/70 dark:border-white/[0.06] hover:border-slate-300/90 dark:hover:border-white/[0.12]'
@@ -2355,8 +2365,16 @@ export function StudyChecklist({
                                                         {sub.title}
                                                       </span>
                                                     </label>
-                                                    {(sub.isBonus || subDur.label) && (
+                                                    {(isNextSubtask || sub.isBonus || subDur.label) && (
                                                       <div className="pl-6 pt-0.5 flex flex-wrap items-center gap-1.5">
+                                                        {isNextSubtask && (
+                                                          <span className="text-[10px] font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-300 whitespace-nowrap">
+                                                            Next
+                                                          </span>
+                                                        )}
+                                                        {isNextSubtask && (sub.isBonus || subDur.label) && (
+                                                          <span className="text-slate-400" aria-hidden="true">·</span>
+                                                        )}
                                                         {sub.isBonus && (
                                                           <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-300 whitespace-nowrap">
                                                             Bonus

@@ -273,11 +273,175 @@ export function sanitizeMissionRoutineTemplates(
   return out;
 }
 
+export const MAX_OTHER_STUFF_ORDER = 500;
+
+export function sanitizeOtherStuffOrder(rawOrder: unknown): string[] {
+  if (!Array.isArray(rawOrder)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < rawOrder.length && out.length < MAX_OTHER_STUFF_ORDER; i++) {
+    const raw = rawOrder[i];
+    if (typeof raw !== 'string') continue;
+    const clean = raw.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, LIMITS.MAX_TASK_ID_LEN);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+export function sortOtherStuffByOrder(
+  items: ReadonlyArray<OtherStuffItem>,
+  savedOrder: ReadonlyArray<string>
+): OtherStuffItem[] {
+  const prioRank: Record<OtherStuffPriority, number> = {
+    high: 0,
+    medium: 1,
+    low: 2,
+    none: 3,
+  };
+  const orderIndex = new Map<string, number>();
+  savedOrder.forEach((id, idx) => {
+    if (!orderIndex.has(id)) orderIndex.set(id, idx);
+  });
+  return [...items].sort((a, b) => {
+    const ai = orderIndex.get(a.id);
+    const bi = orderIndex.get(b.id);
+    if (ai !== undefined && bi !== undefined) return ai - bi;
+    if (ai !== undefined) return -1;
+    if (bi !== undefined) return 1;
+    const pr = prioRank[a.priority] - prioRank[b.priority];
+    if (pr !== 0) return pr;
+    return a.createdAtMs - b.createdAtMs;
+  });
+}
+
+export function mergeOtherStuffOrder(
+  savedOrder: ReadonlyArray<string>,
+  items: ReadonlyArray<Pick<OtherStuffItem, 'id'>>
+): string[] {
+  const validIds = new Set(items.map((item) => item.id));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of savedOrder) {
+    if (validIds.has(id) && !seen.has(id) && out.length < MAX_OTHER_STUFF_ORDER) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  for (const item of items) {
+    if (!seen.has(item.id) && out.length < MAX_OTHER_STUFF_ORDER) {
+      seen.add(item.id);
+      out.push(item.id);
+    }
+  }
+  return out;
+}
+
+export function swapOtherStuffOrderIds(
+  currentSortedItems: ReadonlyArray<Pick<OtherStuffItem, 'id'>>,
+  itemId: string,
+  swapWithId: string
+): string[] | null {
+  const ids = currentSortedItems.map((i) => i.id);
+  const aPos = ids.indexOf(itemId);
+  const bPos = ids.indexOf(swapWithId);
+  if (aPos < 0 || bPos < 0 || aPos === bPos) return null;
+  const next = [...ids];
+  [next[aPos], next[bPos]] = [next[bPos], next[aPos]];
+  return sanitizeOtherStuffOrder(next);
+}
+
+export function selectNewTemplateSteps(
+  existingItems: ReadonlyArray<Pick<OtherStuffItem, 'title' | 'subject' | 'dateKey'>>,
+  template: MissionRoutineTemplate,
+  targetDateKey: string
+): MissionRoutineStep[] {
+  const sectionKey = template.name.trim().slice(0, 48).toLowerCase();
+  const existingKeys = new Set(
+    existingItems
+      .filter((i) => i.dateKey === targetDateKey)
+      .map((i) => `${(i.subject ?? '').trim().toLowerCase()}::${i.title.trim().toLowerCase()}`)
+  );
+  const toAdd: MissionRoutineStep[] = [];
+  for (const step of template.steps) {
+    const titleKey = step.title.trim().toLowerCase();
+    if (!titleKey) continue;
+    const composite = `${sectionKey}::${titleKey}`;
+    if (existingKeys.has(composite)) continue;
+    existingKeys.add(composite);
+    toAdd.push(step);
+  }
+  return toAdd;
+}
+
+export interface RoutineAndTodoOverview {
+  routinesDone: number;
+  routinesTotal: number;
+  routinesPct: number;
+  todosDone: number;
+  todosTotal: number;
+  todosActive: number;
+  total: number;
+  done: number;
+  active: number;
+  pct: number;
+}
+
+/**
+ * Single shared progress calculation used by BOTH the Daily Routines & To-Dos card
+ * and the Insights tab so counts and percentages always match (including carried-over
+ * one-off to-dos from earlier days).
+ */
+export function computeRoutineAndTodoOverview(
+  items: ReadonlyArray<OtherStuffItem>,
+  routineTemplates: ReadonlyArray<{ name: string }> = []
+): RoutineAndTodoOverview {
+  let routinesTotal = 0;
+  let routinesDone = 0;
+  let todosTotal = 0;
+  let todosDone = 0;
+
+  for (const item of items) {
+    if (isOtherStuffDailyRoutine(item, routineTemplates)) {
+      routinesTotal += 1;
+      if (item.completed) routinesDone += 1;
+    } else {
+      todosTotal += 1;
+      if (item.completed) todosDone += 1;
+    }
+  }
+
+  const total = routinesTotal + todosTotal;
+  const done = routinesDone + todosDone;
+  const active = total - done;
+  const routinesPct = routinesTotal > 0 ? Math.round((routinesDone / routinesTotal) * 100) : 0;
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+
+  return {
+    routinesDone,
+    routinesTotal,
+    routinesPct,
+    todosDone,
+    todosTotal,
+    todosActive: todosTotal - todosDone,
+    total,
+    done,
+    active,
+    pct,
+  };
+}
+
 export function computeDailyMissionsStats(
   items: OtherStuffItem[],
-  dateKey?: string
+  dateKey?: string,
+  routineTemplates: ReadonlyArray<{ name: string }> = []
 ): { done: number; total: number; pct: number } {
-  const scoped = dateKey ? items.filter((i) => i.dateKey === dateKey) : items;
+  const scoped = dateKey
+    ? items.filter(
+        (i) => i.dateKey === dateKey || !isOtherStuffDailyRoutine(i, routineTemplates)
+      )
+    : items;
   const total = scoped.length;
   const done = scoped.filter((i) => i.completed).length;
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
@@ -458,16 +622,15 @@ export function resetDailyRoutinesForDate(
   const updatedItems: OtherStuffItem[] = [];
   const nextItems = items.map((item) => {
     const isRoutine = isOtherStuffDailyRoutine(item, routineTemplates);
-    const itemSection = (item.subject ?? '').trim() || 'General To-Do';
-    const matchesSection = targetSection ? itemSection === targetSection : isRoutine;
+    if (!isRoutine) return item;
 
-    if (!matchesSection) return item;
-    if (!targetSection && !isRoutine) return item;
+    const itemSection = (item.subject ?? '').trim() || 'General To-Do';
+    if (targetSection && itemSection !== targetSection) return item;
 
     const needsReset =
       item.completed ||
       item.dateKey !== cleanTargetKey ||
-      (targetSection ? false : typeof item.isRoutine !== 'boolean');
+      typeof item.isRoutine !== 'boolean';
 
     if (!needsReset) return item;
 
@@ -475,7 +638,7 @@ export function resetDailyRoutinesForDate(
       ...item,
       completed: false,
       dateKey: cleanTargetKey,
-      ...(isRoutine || targetSection ? { isRoutine: isRoutine || item.isRoutine === true } : {}),
+      isRoutine: true,
       updatedAtMs: Math.max(item.createdAtMs, item.updatedAtMs, nowMs),
     };
     updatedItems.push(updated);

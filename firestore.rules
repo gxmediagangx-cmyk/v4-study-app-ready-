@@ -116,6 +116,7 @@ service cloud.firestore {
         && nf.keys().hasAll(['dateKey', 'activeTaskId', 'dismissedTaskIds'])
         && nf.dateKey is string && (nf.dateKey == '' || nf.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
         && nf.activeTaskId is string && nf.activeTaskId.size() <= 128
+        && (!('activeSubtaskId' in nf) || (nf.activeSubtaskId is string && nf.activeSubtaskId.size() <= 128))
         && nf.dismissedTaskIds is list && nf.dismissedTaskIds.size() <= 200;
     }
 
@@ -147,6 +148,7 @@ service cloud.firestore {
         && (!('backlogSubjects' in data) || isValidBacklogSubjectsMap(data.backlogSubjects))
         && (!('missionTemplates' in data) || (data.missionTemplates is list && data.missionTemplates.size() <= 100))
         && (!('missionHistory' in data) || (data.missionHistory is list && data.missionHistory.size() <= 1000))
+        && (!('otherStuffOrder' in data) || (data.otherStuffOrder is list && data.otherStuffOrder.size() <= 500))
         && (!('sleepGoalMinutes' in data) || (data.sleepGoalMinutes is number && data.sleepGoalMinutes >= 60 && data.sleepGoalMinutes <= 1440))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
