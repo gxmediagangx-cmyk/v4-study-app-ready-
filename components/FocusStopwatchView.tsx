@@ -38,6 +38,7 @@ import {
   resolveCurrentStopwatchSubtask,
   resolveStopwatchDialDisplay,
   resolveTaskDuration,
+  shouldKeepContinuousTaskDial,
   splitSecondsToLoggedMinutes,
   type RetainedDeletedTaskTimer,
   type StopwatchDialDisplayMode,
@@ -611,10 +612,25 @@ export function FocusStopwatchView({
     : 0;
   const showStepGoalCard = Boolean(subtaskPlannedSec || currentSub);
 
-  // When a subtask is selected, drive the main watch dial directly from that
-  // subtask's own independent focus clock and goal so switching steps updates
-  // both the watch face and the step card together.
-  const showSubtaskOnWatch = Boolean(currentSub && activeSubBreakdown);
+  // When a subtask is explicitly selected (and no subtask has been auto-advanced
+  // after completion), drive the main dial from that subtask's own clock. Once a
+  // subtask or task is finished, keep the main watch dial continuous on the full
+  // task Focused Time so it never appears to reset back to 00:00.
+  const explicitPreferredSubId = preferredSubtaskByTask[currentTask.id] ?? null;
+  const hasExplicitSubtaskSelection = Boolean(
+    explicitPreferredSubId &&
+      activeSubtasks.some((s) => s.id === explicitPreferredSubId)
+  );
+  const hasCompletedSubtask = activeSubtasks.some((s) => s.completed);
+  const keepContinuousTaskDial = shouldKeepContinuousTaskDial({
+    taskCompleted: Boolean(currentTask.completed),
+    hasSubtask: Boolean(currentSub && activeSubBreakdown),
+    hasCompletedSubtask,
+    hasExplicitSubtaskSelection,
+  });
+  const showSubtaskOnWatch = Boolean(
+    currentSub && activeSubBreakdown && !keepContinuousTaskDial
+  );
   const dialDisplay = resolveStopwatchDialDisplay({
     displayMode: dialDisplayMode,
     taskFocusedSec: timing.focusedSec,
@@ -1954,11 +1970,13 @@ export function FocusStopwatchView({
               <>
                 <button
                   type="button"
-                  onClick={() => onStartTaskTimer(currentTask.id)}
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  data-testid="stopwatch-continue-focus"
+                  onClick={() => (onContinueTaskFocus ?? onResumeTaskFocus)(currentTask.id)}
+                  title="Continue this task keeping its saved Elapsed and Focused time"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
-                  <Play className="w-4 h-4" aria-hidden="true" />
-                  <span>Start Again</span>
+                  <Play className="w-4 h-4 text-current" aria-hidden="true" />
+                  <span>Continue Focus</span>
                 </button>
                 {visibleButtons.reopenTask && (
                   <button
@@ -1968,6 +1986,17 @@ export function FocusStopwatchView({
                   >
                     <Check className="w-4 h-4" aria-hidden="true" />
                     <span>Reopen Task</span>
+                  </button>
+                )}
+                {visibleButtons.startFresh && (
+                  <button
+                    type="button"
+                    onClick={() => onStartTaskTimer(currentTask.id)}
+                    title="Start a brand new focus clock from 00:00 on this task while keeping logged minutes"
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-medium text-violet-700 dark:text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Play className="w-4 h-4" aria-hidden="true" />
+                    <span>Start Fresh</span>
                   </button>
                 )}
               </>
@@ -2141,7 +2170,7 @@ export function FocusStopwatchView({
                 </div>
                 <div>
                   <span className="font-semibold text-emerald-700 dark:text-emerald-300">Finish Task:</span>{' '}
-                  Saves focus time and checks off the task — Elapsed keeps running until Save &amp; Stop.
+                  Saves focus time and checks off the task without resetting the watch — press Continue Focus anytime to pick up right where you stopped. Elapsed keeps running until Save &amp; Stop.
                 </div>
                 <div>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">Resets:</span>{' '}

@@ -3827,3 +3827,26 @@ export function resolveStopwatchDialDisplay(
     ringKeyPrefix: 'Focused',
   };
 }
+
+export interface StopwatchMainDialContext {
+  taskCompleted: boolean;
+  hasSubtask: boolean;
+  hasCompletedSubtask: boolean;
+  hasExplicitSubtaskSelection: boolean;
+}
+
+/**
+ * Prevents the main circular watch dial from dropping back to 00:00 when a
+ * task or subtask is finished:
+ * - Completed tasks always display full task Focused Time (never an unstarted Bonus step).
+ * - After any subtask is finished (with no explicit step clicked), the main dial
+ *   stays on continuous task Focused Time while each step keeps tracking independently.
+ * - Clicking a subtask row explicitly focuses that step's clock on the dial.
+ */
+export function shouldKeepContinuousTaskDial(params: StopwatchMainDialContext): boolean {
+  if (params.taskCompleted) return true;
+  if (!params.hasSubtask) return true;
+  if (params.hasCompletedSubtask && !params.hasExplicitSubtaskSelection) return true;
+  return false;
+}
+

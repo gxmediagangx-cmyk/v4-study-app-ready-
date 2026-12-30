@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  completeSubtaskWithFocusSplit,
   computeBreakTimerState,
   computeCurrentFocusSplitSec,
   computeSharedStudySessionStats,
   computeStudyTaskTimings,
   computeSubjectTimeStats,
   computeSubtaskFocusBreakdown,
+  continueStudyTaskFocus,
   finishStudyTaskTimer,
   normalizeStopwatchDialDisplayMode,
   recordStudyTaskFocusSplit,
   resolveDisplayedActualMinutes,
   resolveStopwatchDialDisplay,
   sanitizeStudyTasks,
+  shouldKeepContinuousTaskDial,
   startStudyTaskTimer,
   syncFocusSecondsToLoggedMinutes,
   type StudyTask,
@@ -368,4 +371,109 @@ test('resolveStopwatchDialDisplay switches cleanly between Default and Current S
   assert.equal(backToDefault.watchFocusLabel, 'Step 1 Focus');
   assert.equal(backToDefault.watchOverTarget, true);
 });
+
+test('shouldKeepContinuousTaskDial prevents main dial from resetting to 00:00 on finish task or finish subtask', () => {
+  assert.equal(
+    shouldKeepContinuousTaskDial({
+      taskCompleted: true,
+      hasSubtask: true,
+      hasCompletedSubtask: true,
+      hasExplicitSubtaskSelection: true,
+    }),
+    true
+  );
+  assert.equal(
+    shouldKeepContinuousTaskDial({
+      taskCompleted: false,
+      hasSubtask: false,
+      hasCompletedSubtask: false,
+      hasExplicitSubtaskSelection: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldKeepContinuousTaskDial({
+      taskCompleted: false,
+      hasSubtask: true,
+      hasCompletedSubtask: true,
+      hasExplicitSubtaskSelection: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldKeepContinuousTaskDial({
+      taskCompleted: false,
+      hasSubtask: true,
+      hasCompletedSubtask: true,
+      hasExplicitSubtaskSelection: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldKeepContinuousTaskDial({
+      taskCompleted: false,
+      hasSubtask: true,
+      hasCompletedSubtask: false,
+      hasExplicitSubtaskSelection: false,
+    }),
+    false
+  );
+});
+
+test('finishing a subtask or full task keeps focus and elapsed time intact for Continue Focus', () => {
+  const t0 = 1_760_000_000_000;
+  const started = startStudyTaskTimer(
+    {
+      id: 't_continue_1',
+      title: 'Thermodynamics Problems',
+      subject: 'Physics',
+      completed: false,
+      subtasks: [
+        { id: 's1', title: 'Part 1', completed: false },
+        { id: 's2', title: 'Part 2', completed: false },
+        { id: 's_bonus', title: 'Bonus', completed: false, isBonus: true },
+      ],
+    },
+    t0,
+    's1'
+  );
+
+  const afterS1 = completeSubtaskWithFocusSplit(started, 's1', t0 + 120_000);
+  assert.equal(afterS1.completedTask, false);
+  assert.equal(computeStudyTaskTimings(afterS1.task, t0 + 120_000).focusedSec, 120);
+  assert.equal(computeStudyTaskTimings(afterS1.task, t0 + 150_000).focusedSec, 150);
+  assert.equal(
+    shouldKeepContinuousTaskDial({
+      taskCompleted: afterS1.task.completed,
+      hasSubtask: true,
+      hasCompletedSubtask: true,
+      hasExplicitSubtaskSelection: false,
+    }),
+    true
+  );
+
+  const afterS2 = completeSubtaskWithFocusSplit(afterS1.task, 's2', t0 + 180_000);
+  assert.equal(afterS2.completedTask, true);
+  assert.equal(afterS2.task.completed, true);
+  assert.equal(computeStudyTaskTimings(afterS2.task, t0 + 180_000).focusedSec, 180);
+  assert.equal(computeStudyTaskTimings(afterS2.task, t0 + 180_000).elapsedSec, 180);
+  assert.equal(
+    shouldKeepContinuousTaskDial({
+      taskCompleted: afterS2.task.completed,
+      hasSubtask: true,
+      hasCompletedSubtask: true,
+      hasExplicitSubtaskSelection: false,
+    }),
+    true
+  );
+
+  const continued = continueStudyTaskFocus(afterS2.task, t0 + 240_000);
+  assert.equal(continued.completed, false);
+  assert.equal(continued.timerFinishedAt, undefined);
+  assert.equal(computeStudyTaskTimings(continued, t0 + 240_000).focusedSec, 180);
+  assert.equal(computeStudyTaskTimings(continued, t0 + 240_000).elapsedSec, 240);
+  assert.equal(computeStudyTaskTimings(continued, t0 + 270_000).focusedSec, 210);
+  assert.equal(computeStudyTaskTimings(continued, t0 + 270_000).elapsedSec, 270);
+});
+
 

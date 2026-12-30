@@ -1823,31 +1823,29 @@ export function StudyChecklist({
                                         </span>
                                       </div>
                                       <div className="flex flex-wrap items-center gap-1 ml-auto">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            (onContinueTaskFocus ?? onResumeTaskFocus)(task.id)
+                                          }
+                                          aria-label={`Continue focus session for '${task.title}'`}
+                                          title="Continue this session keeping shared Elapsed and prior Focused time"
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded-md transition-colors whitespace-nowrap"
+                                        >
+                                          <Play className="w-2.5 h-2.5 text-current" aria-hidden="true" />
+                                          <span>Continue</span>
+                                        </button>
                                         {!task.completed && (
-                                          <>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                (onContinueTaskFocus ?? onResumeTaskFocus)(task.id)
-                                              }
-                                              aria-label={`Continue focus session for '${task.title}'`}
-                                              title="Continue this session keeping shared Elapsed and prior Focused time"
-                                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-violet-600 text-white hover:bg-violet-500 rounded-md transition-colors whitespace-nowrap"
-                                            >
-                                              <Play className="w-2.5 h-2.5 text-current" aria-hidden="true" />
-                                              <span>Continue</span>
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => onStartTaskTimer(task.id)}
-                                              aria-label={`Start fresh timer for '${task.title}'`}
-                                              title="Start a brand new focus clock from 00:00 while keeping logged minutes"
-                                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-violet-700 dark:text-violet-300 hover:bg-violet-500/15 rounded-md transition-colors whitespace-nowrap"
-                                            >
-                                              <Play className="w-2.5 h-2.5" aria-hidden="true" />
-                                              <span>Start Fresh</span>
-                                            </button>
-                                          </>
+                                          <button
+                                            type="button"
+                                            onClick={() => onStartTaskTimer(task.id)}
+                                            aria-label={`Start fresh timer for '${task.title}'`}
+                                            title="Start a brand new focus clock from 00:00 while keeping logged minutes"
+                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-violet-700 dark:text-violet-300 hover:bg-violet-500/15 rounded-md transition-colors whitespace-nowrap"
+                                          >
+                                            <Play className="w-2.5 h-2.5" aria-hidden="true" />
+                                            <span>Start Fresh</span>
+                                          </button>
                                         )}
                                         {onResetTaskTimer && (
                                           <>

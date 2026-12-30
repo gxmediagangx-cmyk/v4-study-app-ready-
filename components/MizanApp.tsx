@@ -78,6 +78,7 @@ import {
   normalizeSubject,
   noteStudyTaskActivity,
   pauseStudyTaskFocus,
+  pickStopwatchTask,
   QUESTION_MISSION_LIMITS,
   recordStudyTaskFocusSplit,
   removeWaveFromMission,
@@ -926,6 +927,15 @@ function MizanWorkspace() {
       });
     }
     if (becomingCompleted) {
+      const currentStopwatchTask = pickStopwatchTask(
+        dailyState.studyTasks,
+        selectedStopwatchTaskId,
+        activeNextTaskId
+      );
+      if (currentStopwatchTask?.id === id) {
+        commitSelectStopwatchTask(id);
+        commitPreferredSubtaskPref(id, null);
+      }
       updateNextFocusState((prev) =>
         advanceNextAfterTaskCompleted(prev, id, nextTasks, dailyState.dateKey)
       );
@@ -2145,6 +2155,15 @@ function MizanWorkspace() {
         });
       }
     }
+    const currentStopwatchTask = pickStopwatchTask(
+      dailyState.studyTasks,
+      selectedStopwatchTaskId,
+      activeNextTaskId
+    );
+    if (currentStopwatchTask?.id === id) {
+      commitSelectStopwatchTask(id);
+      commitPreferredSubtaskPref(id, null);
+    }
     updateNextFocusState((prev) =>
       advanceNextAfterTaskCompleted(prev, id, nextTasks, dailyState.dateKey)
     );
@@ -2361,6 +2380,14 @@ function MizanWorkspace() {
     }
 
     if (completedWholeTask) {
+      const currentStopwatchTask = pickStopwatchTask(
+        dailyState.studyTasks,
+        selectedStopwatchTaskId,
+        activeNextTaskId
+      );
+      if (currentStopwatchTask?.id === taskId) {
+        commitSelectStopwatchTask(taskId);
+      }
       commitPreferredSubtaskPref(taskId, null);
       updateNextFocusState((prev) =>
         advanceNextAfterTaskCompleted(prev, taskId, nextTasks, dailyState.dateKey)
@@ -2381,10 +2408,9 @@ function MizanWorkspace() {
         preferredSubtaskByTask[taskId] === subtaskId ||
         nextFocusState.activeTaskId === taskId
       ) {
-        commitPreferredSubtaskPref(
-          taskId,
-          nextFocusState.activeTaskId === taskId ? nextFocusState.activeSubtaskId ?? null : null
-        );
+        // Clear explicit step selection so the main watch dial stays continuous on task Focused Time
+        // instead of jumping back to 00:00 on the next unstarted subtask.
+        commitPreferredSubtaskPref(taskId, null);
       }
       if (subTitle) {
         showToast(
@@ -4255,6 +4281,14 @@ function MizanWorkspace() {
     const updatedTask = nextTasks.find((t) => t.id === taskId);
     if (updatedTask) {
       if (!wasCompleted && updatedTask.completed) {
+        const currentStopwatchTask = pickStopwatchTask(
+          dailyState.studyTasks,
+          selectedStopwatchTaskId,
+          activeNextTaskId
+        );
+        if (currentStopwatchTask?.id === taskId) {
+          commitSelectStopwatchTask(taskId);
+        }
         commitPreferredSubtaskPref(taskId, null);
         updateNextFocusState((prev) =>
           advanceNextAfterTaskCompleted(prev, taskId, nextTasks, dailyState.dateKey)
@@ -4268,14 +4302,9 @@ function MizanWorkspace() {
           dailyState.dateKey
         );
         updateNextFocusState(() => nextFocusState);
-        if (
-          preferredSubtaskByTask[taskId] === subtaskId ||
-          nextFocusState.activeTaskId === taskId
-        ) {
-          commitPreferredSubtaskPref(
-            taskId,
-            nextFocusState.activeTaskId === taskId ? nextFocusState.activeSubtaskId ?? null : null
-          );
+        if (preferredSubtaskByTask[taskId] === subtaskId) {
+          // Keep main watch dial on continuous task Focused Time instead of jumping to 00:00.
+          commitPreferredSubtaskPref(taskId, null);
         }
       }
     }
